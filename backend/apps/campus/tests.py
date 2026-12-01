@@ -195,7 +195,9 @@ class ContactTests(APITestCase):
         self.a = make_school("a")
 
     def test_contact_enquiry_routes_to_school_inbox(self):
-        res = self.client.post("/api/v1/support-requests/", {"name": "Ravi", "phone": "9876543210", "email": "ravi@example.com", "category": "admission", "subject": "Admission Class 6", "message": "Please share the admission process.", "school_code": "A"}, format="json")
+        from apps.stre.security import make_test_captcha_fields
+
+        res = self.client.post("/api/v1/support-requests/", {"name": "Ravi", "phone": "9876543210", "email": "ravi@example.com", "category": "admission", "subject": "Admission Class 6", "message": "Please share the admission process.", "school_code": "A", **make_test_captcha_fields()}, format="json")
         self.assertEqual(res.status_code, 201, res.data)
         ticket = SupportRequest.objects.get()
         self.assertEqual(ticket.school, self.a["school"])

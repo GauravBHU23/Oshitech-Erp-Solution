@@ -1,4 +1,4 @@
-export type Role = "super_admin" | "school_admin" | "teacher" | "student" | "exam_controller" | "stre_admin";
+export type Role = "super_admin" | "school_admin" | "teacher" | "student" | "parent" | "exam_controller" | "stre_admin";
 
 export interface User {
   id: string;
@@ -26,6 +26,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   school_admin: "School Admin",
   teacher: "Teacher",
   student: "Student",
+  parent: "Parent",
   exam_controller: "Exam Controller",
   stre_admin: "Exam Portal Admin",
 };

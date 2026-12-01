@@ -101,7 +101,7 @@ class PasswordManagementTests(APITestCase):
         self.assertTrue(
             BlacklistedToken.objects.filter(token__jti=old_refresh["jti"]).exists()
         )
-        new_refresh = RefreshToken(response.cookies["refresh_token"].value)
+        new_refresh = RefreshToken(response.cookies[settings.AUTH_COOKIE_REFRESH].value)
         self.assertFalse(
             BlacklistedToken.objects.filter(token__jti=new_refresh["jti"]).exists()
         )
@@ -245,7 +245,7 @@ class SessionTimeoutTests(APITestCase):
         r = self.refresh()
         self.assertEqual(r.status_code, 200, r.data)
         from rest_framework_simplejwt.tokens import RefreshToken
-        token = RefreshToken(self.client.cookies["refresh_token"].value)
+        token = RefreshToken(self.client.cookies[settings.AUTH_COOKIE_REFRESH].value)
         self.assertTrue(token.get("auth_time"))
         self.assertTrue(token.get("sid"))
 
@@ -254,7 +254,7 @@ class SessionTimeoutTests(APITestCase):
         from django.test import Client
 
         first_device = self.login()
-        first_access_cookie = first_device.cookies["access_token"].value
+        first_access_cookie = first_device.cookies[settings.AUTH_COOKIE_ACCESS].value
 
         # Dusre device se same account se login
         self.client.cookies.clear()
@@ -263,7 +263,7 @@ class SessionTimeoutTests(APITestCase):
         # Pehle device ka access cookie ab bhi cryptographically valid hai, lekin server-side
         # session revoke ho chuka hai -- isliye agli request turant reject honi chahiye.
         first_device_client = Client()
-        first_device_client.cookies["access_token"] = first_access_cookie
+        first_device_client.cookies[settings.AUTH_COOKIE_ACCESS] = first_access_cookie
         res = first_device_client.get("/api/v1/auth/me/")
         self.assertEqual(res.status_code, 401, res.content)
 
@@ -277,7 +277,7 @@ class SessionTimeoutTests(APITestCase):
         from rest_framework_simplejwt.tokens import AccessToken
 
         self.login()
-        token = AccessToken(self.client.cookies["access_token"].value)
+        token = AccessToken(self.client.cookies[settings.AUTH_COOKIE_ACCESS].value)
         cache.delete(f"auth:session:{token['user_id']}:{token['sid']}")
         self.assertEqual(self.client.get("/api/v1/auth/me/").status_code, 401)
 
@@ -288,14 +288,14 @@ class SessionTimeoutTests(APITestCase):
         with mock.patch("time.time", return_value=time.time() + 13 * 3600):
             r = self.refresh()
         self.assertEqual(r.status_code, 401)
-        self.assertEqual(self.client.cookies["refresh_token"].value, "")
+        self.assertEqual(self.client.cookies[settings.AUTH_COOKIE_REFRESH].value, "")
 
     def test_old_token_without_auth_time_rejected(self):
         from rest_framework_simplejwt.tokens import RefreshToken
         from django.contrib.auth import get_user_model
         user = get_user_model().objects.get(email="admin@s.com")
         self.client.get("/api/v1/auth/csrf/")
-        self.client.cookies["refresh_token"] = str(RefreshToken.for_user(user))
+        self.client.cookies[settings.AUTH_COOKIE_REFRESH] = str(RefreshToken.for_user(user))
         self.assertEqual(self.refresh().status_code, 401)
 
 
@@ -345,21 +345,21 @@ class ForgotPasswordTests(APITestCase):
         reuse = self.client.post("/api/v1/auth/forgot-password/confirm/", {"email": "s1@f.com", "code": code, "new_password": "Another-Pass-88", "portal": "student"}, format="json")
         self.assertEqual(reuse.status_code, 400)
 
-    def test_unknown_email_and_wrong_portal_get_same_no_account_response(self):
+    def test_unknown_email_and_wrong_portal_get_same_generic_response(self):
         from django.core import mail
         a = self.reset_request(email="nobody@f.com", portal="student")
         b = self.reset_request(email="s1@f.com", portal="teacher")
-        self.assertEqual(a.status_code, 400)
+        self.assertEqual(a.status_code, 200)
         self.assertEqual(a.data, b.data)
-        self.assertIn("No account found for this sign-in", str(a.data))
+        self.assertIn("If this email matches an account", str(a.data))
         self.assertNotIn("teacher", str(a.data).lower())
         self.assertEqual(len(mail.outbox), 0)
 
     def test_wrong_portal_gets_generic_response_and_no_code(self):
         from django.core import mail
         res = self.reset_request(email="s1@f.com", portal="teacher")
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("No account found for this sign-in", str(res.data))
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("If this email matches an account", str(res.data))
         self.assertEqual(len(mail.outbox), 0)
 
     def test_wrong_code_attempts_limited(self):

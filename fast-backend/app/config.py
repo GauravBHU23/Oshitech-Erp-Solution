@@ -2,6 +2,7 @@
 same defaults) so both backends read the same .env files without surprises."""
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -37,8 +38,8 @@ class Settings(BaseSettings):
     access_token_lifetime_minutes: int = 15
 
     # ---------- Cookie auth ----------
-    auth_cookie_access: str = "access_token"
-    auth_cookie_refresh: str = "refresh_token"
+    auth_cookie_access: str = "__Host-oshitech_access"
+    auth_cookie_refresh: str = "__Secure-oshitech_refresh"
     auth_cookie_secure: bool = True
     auth_cookie_samesite: str = "lax"
     auth_cookie_domain: str | None = None
@@ -105,3 +106,22 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def validate_production_security(settings: Settings | None = None) -> None:
+    """Refuse to start FastAPI with signing keys or browser auth flags left unsafe."""
+    current = settings or get_settings()
+    if current.debug:
+        return
+    if len(current.django_secret_key) < 50 or current.django_secret_key.startswith(("dev-insecure", "change-me")):
+        raise RuntimeError("Production FastAPI requires the same strong DJANGO_SECRET_KEY as Django (50+ characters).")
+    if not current.auth_cookie_secure:
+        raise RuntimeError("Production authentication cookies must use Secure.")
+    if current.auth_cookie_domain:
+        raise RuntimeError("Production authentication cookies must be host-only; leave AUTH_COOKIE_DOMAIN unset.")
+    if not current.allowed_hosts_list or "*" in current.allowed_hosts_list:
+        raise RuntimeError("Production FastAPI requires explicit allowed hosts.")
+    if not current.database_url.startswith(("postgres://", "postgresql://", "postgresql+asyncpg://")):
+        raise RuntimeError("Production FastAPI must use PostgreSQL.")
+    if not current.cors_allowed_origins_list or any(urlsplit(origin).scheme != "https" for origin in current.cors_allowed_origins_list):
+        raise RuntimeError("Production CORS origins must be explicit HTTPS origins.")

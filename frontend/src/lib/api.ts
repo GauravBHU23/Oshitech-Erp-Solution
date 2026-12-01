@@ -86,7 +86,7 @@ function refresh() {
 
 export async function api<T = any>(
   path: string,
-  opts: { method?: string; body?: unknown; headers?: Record<string, string>; retried?: boolean; silent?: boolean } = {}
+  opts: { method?: string; body?: unknown; headers?: Record<string, string>; retried?: boolean; silent?: boolean; keepalive?: boolean } = {}
 ): Promise<T> {
   const method = opts.method ?? "GET";
   const unsafe = method !== "GET";
@@ -103,6 +103,7 @@ export async function api<T = any>(
       method,
       cache: "no-store",
       credentials: "include",
+      keepalive: opts.keepalive,
       headers,
       body: opts.body === undefined ? undefined : isFormData ? opts.body as FormData : JSON.stringify(opts.body),
     });

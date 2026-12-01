@@ -35,6 +35,7 @@ export default function ContactPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
+  const [trackingToken, setTrackingToken] = useState("");
   const [captcha, setCaptcha] = useState<CaptchaValue>({ captcha_id: "", captcha: "" });
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileKey, setTurnstileKey] = useState(0);
@@ -52,8 +53,9 @@ export default function ContactPage() {
     setBusy(true);
     setError("");
     try {
-      const res = await api<{ id: string }>("/support-requests/", { method: "POST", body: { ...form, ...captcha, turnstile_token: turnstileToken } });
+      const res = await api<{ id: string; tracking_token: string }>("/support-requests/", { method: "POST", body: { ...form, ...captcha, turnstile_token: turnstileToken } });
       setDone(res.id);
+      setTrackingToken(res.tracking_token);
       toast.success("Message sent. The office will reply by email.");
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Unable to send your message. Please try again.");
@@ -114,6 +116,7 @@ export default function ContactPage() {
               <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-emerald-50 text-emerald-700"><Icon name="check" size={26} /></div>
               <h2 className="mt-4 text-xl font-semibold text-slate-900">Message sent</h2>
               <p className="mt-2 text-sm text-slate-500">Thank you. The office will reply to {form.email}. Reference: <span className="font-mono">{done.slice(0, 8).toUpperCase()}</span></p>
+              <Link href={`/support/track/${done}#key=${encodeURIComponent(trackingToken)}`} className="btn-primary mt-5 inline-flex items-center gap-2">Track this request<Icon name="arrow" size={15} /></Link>
               <button className="btn-ghost mt-6" onClick={() => { setDone(""); setForm((f) => ({ ...f, subject: "", message: "" })); }}>Send another message</button>
             </div>
           ) : (

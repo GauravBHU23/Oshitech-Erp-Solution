@@ -13,6 +13,9 @@ export interface NavGroup {
 
 const m = (key: string, label: string): NavItem => ({ href: `/manage/${key}`, label });
 const dash: NavItem = { href: "/dashboard", label: "Dashboard" };
+const parentDash: NavItem = { href: "/parent-dashboard", label: "Family Overview" };
+const parentIdCards: NavItem = { href: "/id-cards", label: "Children’s ID Cards" };
+const parentAdmitCards: NavItem = { href: "/admit-cards", label: "Children’s Admit Cards" };
 const cards: NavItem = { href: "/admit-cards", label: "Admit Cards" };
 const profile: NavItem = { href: "/profile", label: "My Profile" };
 const studentsImport: NavItem = { href: "/students-import", label: "Import Students" };
@@ -82,6 +85,7 @@ export function navFor(role: Role): NavItem[] {
         promotion,
         m("teachers", "Teachers"),
         m("students", "Students"),
+        m("parents", "Parent Access"),
         studentsImport,
         idCards,
         attendance,
@@ -108,6 +112,8 @@ export function navFor(role: Role): NavItem[] {
       return [dash, { href: "/stre-admin/registrations", label: "STRE Registrations" }, { href: "/stre-admin/results", label: "Results & Merit" }, { href: "/stre-admin/support", label: "STRE Support" }, m("stre-notices", "STRE Notices"), m("stre-exams", "Exams & Fees"), m("stre-exam-slots", "Exam Slots"), m("stre-subjects", "STRE Subjects"), profile, passwordReset];
     case "student":
       return [dash, m("students", "Student record"), myIdCard, myAttendance, myTimetable, homework, notices, myFees, { href: "/manage/leave-requests", label: "Leave Applications" }, m("teacher-feedback", "Rate Teachers"), m("exams", "Exams"), m("schedules", "Exam Schedule"), cards, m("results", "My Results"), myReportCard, profile, passwordReset];
+    case "parent":
+      return [parentDash, parentIdCards, parentAdmitCards, profile, passwordReset];
   }
 }
 
@@ -123,7 +129,7 @@ export function canAccessPath(role: Role, pathname: string, hasSchool = true): b
 
 export function navGroupsFor(role: Role): { dashboard: NavItem; groups: NavGroup[] } {
   const items = navFor(role);
-  const dashboard = items.find((item) => item.href === "/dashboard") ?? dash;
+  const dashboard = items.find((item) => item.href === "/dashboard" || (role === "parent" && item.href === "/parent-dashboard")) ?? dash;
   const group = (label: string, icon: string, labels: string[]): NavGroup => ({
     label,
     icon,
@@ -134,7 +140,7 @@ export function navGroupsFor(role: Role): { dashboard: NavItem; groups: NavGroup
     return {
       dashboard,
       groups: [
-        group("School & People", "users", ["Schools", "School Profile", "Accounts & Access", "People & Accounts", "Teachers", "Students", "Import Students", "ID Cards", "Attendance", "Exam Controllers"]),
+        group("School & People", "users", ["Schools", "School Profile", "Accounts & Access", "People & Accounts", "Teachers", "Students", "Parent Access", "Import Students", "ID Cards", "Attendance", "Exam Controllers"]),
         group("Academics", "book", ["Academic Years", "Courses", "Subjects", "Classrooms", "Teacher Assignments", "Promote Students"]),
         group("Examinations", "exam", ["Exams", "Exam Schedule", "Admit Cards", "Results", "Bulk Marks Entry", "Report Cards"]),
         group("Campus", "calendar", ["Notice Board", "Weekly Timetable", "Timetable Setup", "Homework", "Leave Requests"]),
@@ -166,6 +172,7 @@ export function navGroupsFor(role: Role): { dashboard: NavItem; groups: NavGroup
       group("My Account", "settings", ["My Profile", "Password Reset"]),
     ] };
   }
+  if (role === "parent") return { dashboard: parentDash, groups: [group("Family", "users", ["Family Overview", "Children’s ID Cards", "Children’s Admit Cards"]), group("My Account", "settings", ["My Profile", "Password Reset"])] };
   return { dashboard, groups: [
     group("My Learning", "book", ["Student record", "My ID Card", "My Attendance", "My Timetable", "Homework", "Notice Board", "Leave Applications", "Rate Teachers"]),
     group("Fees", "wallet", ["My Fees"]),
@@ -218,5 +225,7 @@ export function dashCardsFor(role: Role): DashCard[] {
         c("My Admit Cards", "/exams/admit-cards/", "/admit-cards"),
         c("My Results", "/exams/results/", "/manage/results"),
       ];
+    case "parent":
+      return [];
   }
 }

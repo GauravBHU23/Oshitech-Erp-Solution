@@ -48,7 +48,7 @@ def create_otp(email):
     return code
 
 
-def verify_otp(email, code):
+def verify_otp(email, code, token_salt=EMAIL_TOKEN_SALT):
     """OTP sahi ho to signed email token do (registration ke saath bhejna hota hai)."""
     otp = StreEmailOtp.objects.filter(email=email, verified=False).order_by("-created_at").first()
     if otp is None:
@@ -64,16 +64,16 @@ def verify_otp(email, code):
         raise ValidationError({"code": f"Wrong OTP. {left} attempt{'s' if left != 1 else ''} left." if left else "Too many wrong attempts. Request a new OTP."})
     otp.verified = True
     otp.save(update_fields=["verified"])
-    return make_email_token(email)
+    return make_email_token(email, token_salt=token_salt)
 
 
-def make_email_token(email):
-    return signing.dumps({"e": email.lower()}, salt=EMAIL_TOKEN_SALT)
+def make_email_token(email, token_salt=EMAIL_TOKEN_SALT):
+    return signing.dumps({"e": email.lower()}, salt=token_salt)
 
 
-def check_email_token(email, token):
+def check_email_token(email, token, token_salt=EMAIL_TOKEN_SALT):
     try:
-        data = signing.loads(token or "", salt=EMAIL_TOKEN_SALT, max_age=EMAIL_TOKEN_MAX_AGE)
+        data = signing.loads(token or "", salt=token_salt, max_age=EMAIL_TOKEN_MAX_AGE)
     except signing.SignatureExpired as exc:
         raise ValidationError({"email": "Email verification expired. Please verify your email again."}) from exc
     except signing.BadSignature as exc:
@@ -144,7 +144,6 @@ def _captcha_svg(text):
 
 
 def new_captcha():
-    StreCaptcha.objects.filter(expires_at__lt=timezone.now()).delete()  # purane saaf
     alphabet = list(GLYPHS)
     text = "".join(random.SystemRandom().choice(alphabet) for _ in range(CAPTCHA_LENGTH))
     captcha = StreCaptcha.objects.create(answer_hash=_hash(text), expires_at=timezone.now() + timedelta(minutes=CAPTCHA_VALID_MINUTES))

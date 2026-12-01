@@ -9,6 +9,9 @@ auth_file = /etc/pgbouncer/userlist.txt
 pool_mode = transaction
 max_client_conn = 200
 default_pool_size = 20
+# SQLAlchemy's asyncpg driver prepares statements; PgBouncer must virtualize
+# named statements when clients are assigned a different server per transaction.
+max_prepared_statements = 100
 admin_users = {user}
 logfile = /var/log/pgbouncer/pgbouncer.log
 pidfile = /var/run/pgbouncer/pgbouncer.pid

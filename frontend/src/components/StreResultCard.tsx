@@ -6,7 +6,7 @@ import Icon from "@/components/Icon";
 export type StreResultData = {
   roll_no: string; registration_no: string; full_name: string; exam_title: string; exam_date: string; total_marks: number;
   marks: number | null; is_absent: boolean; rank: number | null; percentage: number | null; award: string; candidates: number;
-  father_name?: string; school_name?: string; class_level?: string; subject?: string; certificate_code?: string; access_token?: string; published_at?: string;
+  father_name?: string; school_name?: string; class_level?: string; subject?: string; certificate_code?: string; published_at?: string;
 };
 
 export default function ResultCard({ r }: { r: StreResultData }) {
@@ -39,7 +39,7 @@ export default function ResultCard({ r }: { r: StreResultData }) {
               <p className="font-semibold text-slate-900">{merit ? "Congratulations! " : ""}You have earned a {r.award}</p>
               <p className="text-xs text-slate-600">Download and print it. Anyone can check it is genuine by scanning its QR code.</p>
             </div>
-            {r.access_token && <Link href={`/stre/certificate/${r.access_token}`} className="btn-primary w-full !py-3 sm:w-auto"><Icon name="download" size={15} className="mr-2" />Download certificate</Link>}
+            {r.certificate_code && <Link href={`/stre/certificate/${encodeURIComponent(r.certificate_code)}`} className="btn-primary w-full !py-3 sm:w-auto"><Icon name="download" size={15} className="mr-2" />Download certificate</Link>}
           </div>
         )}
       </div>

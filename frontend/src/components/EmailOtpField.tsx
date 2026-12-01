@@ -8,13 +8,16 @@ import Spinner from "@/components/Spinner";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Email + OTP verify. Verify hone par bagal me hara tick; token parent ko milta hai. */
-export default function EmailOtpField({ value, onChange, token, onToken, error, id = "stre-email" }: {
+export default function EmailOtpField({ value, onChange, token, onToken, error, id = "stre-email", name = "email", endpointPrefix = "/stre/otp", sendData = {} }: {
   value: string;
   onChange: (email: string) => void;
   token: string;
   onToken: (token: string) => void;
   error?: string;
   id?: string;
+  name?: string;
+  endpointPrefix?: string;
+  sendData?: Record<string, string>;
 }) {
   const [sent, setSent] = useState(false);
   const [code, setCode] = useState("");
@@ -35,7 +38,7 @@ export default function EmailOtpField({ value, onChange, token, onToken, error, 
     setBusy("send");
     setLocalError("");
     try {
-      const res = await api<{ detail: string; resend_after: number }>("/stre/otp/send/", { method: "POST", body: { email }, silent: true });
+      const res = await api<{ detail: string; resend_after: number }>(`${endpointPrefix}/send/`, { method: "POST", body: { email, ...sendData }, silent: true });
       setSent(true);
       setCode("");
       setWait(res.resend_after || 60);
@@ -54,7 +57,7 @@ export default function EmailOtpField({ value, onChange, token, onToken, error, 
     setBusy("verify");
     setLocalError("");
     try {
-      const res = await api<{ email_token: string }>("/stre/otp/verify/", { method: "POST", body: { email: value.trim().toLowerCase(), code }, silent: true });
+      const res = await api<{ email_token: string }>(`${endpointPrefix}/verify/`, { method: "POST", body: { email: value.trim().toLowerCase(), code }, silent: true });
       onToken(res.email_token);
       setSent(false);
       toast.success("Email verified ✓");
@@ -79,8 +82,10 @@ export default function EmailOtpField({ value, onChange, token, onToken, error, 
         <span className="relative min-w-0 flex-1">
           <input
             id={id}
+            name={name}
             className={`input ${verified ? "!border-emerald-400 !pr-10" : ""}`}
             type="email"
+            required
             inputMode="email"
             autoComplete="email"
             placeholder="name@example.com"

@@ -20,7 +20,7 @@ from rest_framework.views import APIView
 
 from apps.accounts.authentication import OptionalCookieJWTAuthentication
 
-from apps.core.audit import log_action
+from apps.core.audit import get_client_ip, log_action
 from apps.core.roles import Role
 from apps.core.throttles import AtomicAnonRateThrottle, AtomicScopedRateThrottle
 
@@ -218,7 +218,7 @@ class RegisterView(APIView):
     def post(self, request):
         security.check_captcha_and_turnstile(
             request.data.get("captcha_id"), request.data.get("captcha"),
-            request.data.get("turnstile_token"), request.META.get("REMOTE_ADDR"),
+            request.data.get("turnstile_token"), get_client_ip(request),
         )
         exam = current_exam()
         if exam is None:
@@ -263,14 +263,14 @@ class StatusView(APIView):
             "results_published": reg.exam.results_published,
         }
 
-    def get(self, request):
-        reg, _ = try_auto_confirm(_by_token(request.query_params.get("token", "")))
-        return Response(self._status_data(reg))
-
     def post(self, request):
+        token = str(request.data.get("token", ""))
+        if token:
+            reg, _ = try_auto_confirm(_by_token(token))
+            return Response(self._status_data(reg))
         security.check_captcha_and_turnstile(
             request.data.get("captcha_id"), request.data.get("captcha"),
-            request.data.get("turnstile_token"), request.META.get("REMOTE_ADDR"),
+            request.data.get("turnstile_token"), get_client_ip(request),
         )
         reg_no = str(request.data.get("registration_no", "")).strip().upper()
         mobile = re.sub(r"\D", "", str(request.data.get("mobile", "")))[-10:]
@@ -293,7 +293,7 @@ class PayOrderView(APIView):
         if reg.is_paid or reg.status == StreRegistration.Status.CANCELLED:
             raise ValidationError({"detail": "No payment is due for this registration."})
         if payments.cashfree_enabled():
-            return_url = f"{getattr(settings, 'SITE_URL', '').rstrip('/')}/stre/status?token={reg.access_token}&cf_order={{order_id}}"
+            return_url = f"{getattr(settings, 'SITE_URL', '').rstrip('/')}/stre/status?cf_order={{order_id}}#token={reg.access_token}"
             try:
                 order_id, session_id = payments.create_cashfree_order(reg, return_url=return_url)
             except payments.PaymentError as exc:
@@ -470,13 +470,14 @@ class AdmitCardView(APIView):
     authentication_classes = []
     throttle_classes = [StreThrottle]
 
-    def get(self, request, token):
+    def post(self, request):
+        token = str(request.data.get("token", ""))
         reg = _by_token(token)
         if not reg.roll_no or reg.status != StreRegistration.Status.ADMIT_CARD_ISSUED:
             raise ValidationError({"detail": "The admit card has not been issued yet."})
         security.check_captcha_and_turnstile(
-            request.query_params.get("captcha_id"), request.query_params.get("captcha"),
-            request.query_params.get("turnstile_token"), request.META.get("REMOTE_ADDR"),
+            request.data.get("captcha_id"), request.data.get("captcha"),
+            request.data.get("turnstile_token"), get_client_ip(request),
         )
         if not reg.roll_no or reg.status != StreRegistration.Status.ADMIT_CARD_ISSUED:
             raise ValidationError({"detail": "The admit card has not been issued yet."})
@@ -487,8 +488,6 @@ class AdmitCardView(APIView):
             "father_name": reg.father_name, "email": reg.email, "mobile": reg.mobile, "subject": reg.subject,
             "school_name": reg.school_name, "address": reg.address, "class_level": reg.class_level,
             "aadhaar_last4": reg.aadhaar_last4, "issued_at": reg.admit_card_issued_at,
-            "photo_url": f"/api/v1/stre/files/{reg.access_token}/photo/",
-            "signature_url": f"/api/v1/stre/files/{reg.access_token}/signature/",
             "exam": {
                 "title": exam.title, "code": exam.code, "exam_date": exam.exam_date,
                 "exam_time": (slot.slot_time if slot else "") or exam.exam_time,
@@ -506,7 +505,8 @@ class AdmitCardDownloadView(APIView):
     authentication_classes = []
     throttle_classes = [StreThrottle]
 
-    def get(self, request, token):
+    def post(self, request):
+        token = str(request.data.get("token", ""))
         reg = _by_token(token)
         if not reg.roll_no or reg.status != StreRegistration.Status.ADMIT_CARD_ISSUED:
             raise ValidationError({"detail": "The admit card has not been issued yet."})
@@ -527,7 +527,8 @@ class RegistrationDownloadView(APIView):
 
     PAID_STATUSES = (StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED)
 
-    def get(self, request, token):
+    def post(self, request):
+        token = str(request.data.get("token", ""))
         reg = _by_token(token)
         if reg.status not in self.PAID_STATUSES:
             raise ValidationError({"detail": "Your payment has not been confirmed yet. Please complete payment first."})
@@ -1060,7 +1061,7 @@ class StreSupportCreateView(APIView):
     def post(self, request):
         security.check_captcha_and_turnstile(
             request.data.get("captcha_id"), request.data.get("captcha"),
-            request.data.get("turnstile_token"), request.META.get("REMOTE_ADDR"),
+            request.data.get("turnstile_token"), get_client_ip(request),
         )
         serializer = StreSupportCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

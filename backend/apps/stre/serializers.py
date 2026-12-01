@@ -279,7 +279,8 @@ class StreAdminRegistrationSerializer(serializers.ModelSerializer):
 
     def get_aadhaar_number(self, obj):
         try:
-            return decrypt_aadhaar(obj.aadhaar_encrypted) if obj.aadhaar_encrypted else ""
+            aadhaar = decrypt_aadhaar(obj.aadhaar_encrypted) if obj.aadhaar_encrypted else ""
+            return f"XXXX XXXX {aadhaar[-4:]}" if aadhaar else ""
         except Exception:  # noqa: BLE001
             return f"XXXX XXXX {obj.aadhaar_last4}"
 

@@ -67,7 +67,11 @@ Production settings now refuse to start with sample secrets, an invalid Aadhaar 
 PostgreSQL password, localhost-only hosts, an HTTP `SITE_URL`, or the default/placeholder admin path.
 Set `REDIS_CACHE_URL` to a Redis instance reachable by every backend replica; DRF throttles and shared
 cache locks use it; public STRE metadata is cached for 30 seconds. Terminate HTTPS at the public load
-balancer and forward `X-Forwarded-Proto: https`.
+balancer and forward `X-Forwarded-Proto: https`. The Nginx origin accepts requests only from
+Cloudflare's published IPv4/IPv6 ranges (plus loopback for its health check), so keep the site's DNS
+proxied through Cloudflare and keep `allow` entries in `nginx.conf.template` synchronized with
+https://www.cloudflare.com/ips/. At the hosting firewall/security-group level, also allow inbound
+port 80 only from Cloudflare's ranges where possible.
 Outgoing email uses GoDaddy Professional Email SMTP by default (`smtpout.secureserver.net:465` with SSL). Set
 `EMAIL_HOST_USER=admin@oshitech.in` and store the Titan mailbox password in `EMAIL_HOST_PASSWORD`
 through the hosting provider's secret settings. Do not commit the password. Production refuses to start

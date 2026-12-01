@@ -50,10 +50,15 @@ class UserBackedSerializer(TenantSerializer):
     user = UserSerializer(read_only=True)
 
     def validate_email(self, value):
-        qs = User.objects.filter(email__iexact=value)
-        if self.instance is not None and self.instance.user_id:
-            qs = qs.exclude(pk=self.instance.user_id)
-        if qs.exists():
+        cached_emails = self.context.get("existing_emails")
+        if cached_emails is not None:
+            exists = value.lower() in cached_emails
+        else:
+            qs = User.objects.filter(email__iexact=value)
+            if self.instance is not None and self.instance.user_id:
+                qs = qs.exclude(pk=self.instance.user_id)
+            exists = qs.exists()
+        if exists:
             raise serializers.ValidationError("An account with this email already exists.")
         return value.lower()
 

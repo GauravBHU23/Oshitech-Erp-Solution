@@ -23,5 +23,7 @@ urlpatterns = [
     path("profile-photos/<uuid:user_id>/", views.ProfilePhotoView.as_view()),
     path("registration-photos/<uuid:registration_id>/", views.RegistrationPhotoView.as_view()),
     path("registration-options/", views.RegistrationOptionsView.as_view()),
+    path("registration-otp/send/", views.RegistrationOtpSendView.as_view()),
+    path("registration-otp/verify/", views.RegistrationOtpVerifyView.as_view()),
     path("register/", views.RegistrationCreateView.as_view()),
 ] + router.urls

@@ -27,6 +27,7 @@ export default function SupportPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [ticketId, setTicketId] = useState("");
+  const [trackingToken, setTrackingToken] = useState("");
   const [captcha, setCaptcha] = useState<CaptchaValue>({ captcha_id: "", captcha: "" });
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileKey, setTurnstileKey] = useState(0);
@@ -42,11 +43,12 @@ export default function SupportPage() {
     setBusy(true);
     setError("");
     try {
-      const ticket = await api<{ id: string }>("/support-requests/", {
+      const ticket = await api<{ id: string; tracking_token: string }>("/support-requests/", {
         method: "POST",
         body: { email, category, subject, message, ...captcha, turnstile_token: turnstileToken },
       });
       setTicketId(ticket.id);
+      setTrackingToken(ticket.tracking_token);
       toast.success("Report submitted. An administrator will review it.");
     } catch (submitError) {
       setError(submitError instanceof ApiError ? submitError.message : "Unable to submit your report. Please try again.");
@@ -74,6 +76,7 @@ export default function SupportPage() {
             <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-emerald-50 text-emerald-700"><Icon name="check" size={22} /></span>
             <h2 className="mt-4 text-lg font-semibold text-slate-900">Report sent</h2>
             <p className="mt-2 text-sm text-slate-500">The admin team has received your message. Reference: <span className="font-mono font-semibold text-slate-700">{ticketId.slice(0, 8).toUpperCase()}</span></p>
+            <Link href={`/support/track/${ticketId}#key=${encodeURIComponent(trackingToken)}`} className="btn-primary mt-6 inline-flex items-center gap-2">Track this request<Icon name="arrow" size={15} /></Link>
             <Link href="/" className="btn-primary mt-6 inline-flex">Back to home</Link>
           </div>
         ) : (

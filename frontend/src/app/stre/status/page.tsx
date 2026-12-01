@@ -33,12 +33,14 @@ export default function StreStatusPage() {
   }, []);
 
   useEffect(() => {
+    const hashParams = new URLSearchParams(window.location.hash.slice(1));
     const params = new URLSearchParams(window.location.search);
-    const token = params.get("token");
+    const token = hashParams.get("token") || params.get("token");
     const cfOrder = params.get("cf_order");
     if (token) {
+      window.history.replaceState(null, "", "/stre/status");
       setLoadingToken(true);
-      api<RegistrationStatus>(`/stre/status/?token=${encodeURIComponent(token)}`)
+      api<RegistrationStatus>("/stre/status/", { method: "POST", body: { token } })
         .then(async (data) => {
           // Cashfree / UPI app se wapas aaye: payment server se confirm karo
           if (cfOrder && data.status === "payment_pending") {
@@ -47,7 +49,6 @@ export default function StreStatusPage() {
               data = updated;
             } catch { /* api() shows why (e.g. still processing) */ }
           }
-          if (cfOrder) window.history.replaceState(null, "", `/stre/status?token=${token}`);
           setReg(data);
         })
         .catch(() => toast.error("This link is not valid. Search with your registration number instead."))
@@ -68,7 +69,7 @@ export default function StreStatusPage() {
     try {
       const data = await api<RegistrationStatus>("/stre/status/", { method: "POST", body: { registration_no: regNo.trim().toUpperCase(), mobile, ...captcha, turnstile_token: turnstileToken }, silent: true });
       setReg(data);
-      window.history.replaceState(null, "", `/stre/status?token=${data.access_token}`);
+      window.history.replaceState(null, "", `/stre/status#token=${encodeURIComponent(data.access_token)}`);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message.replace(/^captcha:s*/, "") : "Could not find the registration.";
       if (err instanceof ApiError && /captcha/i.test(err.message)) setErrors((x) => ({ ...x, captcha: msg }));
@@ -79,11 +80,13 @@ export default function StreStatusPage() {
     }
   };
 
-  const downloadPdf = async (urlPath: string, filename: string, failMessage: string) => {
+  const downloadPdf = async (urlPath: string, token: string, filename: string, failMessage: string) => {
     const response = await fetch(urlPath, {
+      method: "POST",
       cache: "no-store",
       credentials: "same-origin",
-      headers: NGROK_SKIP_BROWSER_WARNING_HEADERS,
+      headers: { ...NGROK_SKIP_BROWSER_WARNING_HEADERS, "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
     });
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => null);
@@ -109,7 +112,8 @@ export default function StreStatusPage() {
     setDownloadingAdmitCard(true);
     try {
       await downloadPdf(
-        `/api/v1/stre/admit-card/${encodeURIComponent(reg.access_token)}/download/`,
+        "/api/v1/stre/admit-card/download/",
+        reg.access_token,
         "STRE-Admit-Card.pdf",
         "Could not download the admit card. Please try again.",
       );
@@ -125,7 +129,8 @@ export default function StreStatusPage() {
     setDownloadingRegistration(true);
     try {
       await downloadPdf(
-        `/api/v1/stre/registration/${encodeURIComponent(reg.access_token)}/download/`,
+        "/api/v1/stre/registration/download/",
+        reg.access_token,
         "STRE-Registration.pdf",
         "Could not download the registration PDF. Please try again.",
       );

@@ -3,7 +3,7 @@ import secrets
 import uuid
 from decimal import Decimal
 
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 from apps.core.demographics import CASTE_CATEGORY_CHOICES, STATE_CHOICES
@@ -182,12 +182,17 @@ class StreRegistration(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.registration_no:
-            # STRE26-000123 (exam code + sequence)
-            last = StreRegistration.objects.filter(exam=self.exam).order_by("-created_at").values_list("registration_no", flat=True).first()
-            seq = int(last.rsplit("-", 1)[-1]) + 1 if last else 1
-            while StreRegistration.objects.filter(registration_no=f"{self.exam.code}-{seq:06d}").exists():
-                seq += 1
-            self.registration_no = f"{self.exam.code}-{seq:06d}"
+            # Lock the parent exam so two simultaneous registrations cannot
+            # reserve the same next number before the unique constraint runs.
+            with transaction.atomic():
+                exam = StreExam.objects.select_for_update().get(pk=self.exam_id)
+                last = StreRegistration.objects.filter(exam_id=self.exam_id).order_by("-created_at").values_list("registration_no", flat=True).first()
+                seq = int(last.rsplit("-", 1)[-1]) + 1 if last else 1
+                while StreRegistration.objects.filter(registration_no=f"{exam.code}-{seq:06d}").exists():
+                    seq += 1
+                self.registration_no = f"{exam.code}-{seq:06d}"
+                super().save(*args, **kwargs)
+            return
         super().save(*args, **kwargs)
 
     def mark_paid(self, method, reference=""):
@@ -271,14 +276,24 @@ class StreSupportTicket(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.ticket_no:
-            n = StreSupportTicket.objects.count() + 1
-            while StreSupportTicket.objects.filter(ticket_no=f"STRE-T{n:05d}").exists():
-                n += 1
-            self.ticket_no = f"STRE-T{n:05d}"
+            with transaction.atomic():
+                counter = StreSupportTicketCounter.objects.select_for_update().get(name="tickets")
+                self.ticket_no = f"STRE-T{counter.next_value:05d}"
+                counter.next_value += 1
+                counter.save(update_fields=["next_value"])
+                super().save(*args, **kwargs)
+            return
         super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.ticket_no} {self.subject}"
+
+
+class StreSupportTicketCounter(models.Model):
+    """Single transactional counter for unique, sequential support ticket numbers."""
+
+    name = models.CharField(max_length=20, primary_key=True)
+    next_value = models.PositiveBigIntegerField(default=1)
 
 
 class StreNotice(models.Model):
@@ -309,7 +324,7 @@ class StreEmailOtp(models.Model):
     code_hash = models.CharField(max_length=64)
     attempts = models.PositiveSmallIntegerField(default=0)
     verified = models.BooleanField(default=False)
-    expires_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -321,7 +336,7 @@ class StreCaptcha(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     answer_hash = models.CharField(max_length=64)
-    expires_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
 

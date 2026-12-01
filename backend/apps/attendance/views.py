@@ -1,7 +1,5 @@
-from collections import defaultdict
-
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -12,6 +10,7 @@ from rest_framework.response import Response
 from apps.academics.models import ClassRoom
 from apps.core.audit import log_action
 from apps.core.roles import ADMIN_ONLY, Role
+from apps.core.student_parent_alerts import notify_absence_batch
 from apps.core.viewsets import TenantModelViewSet
 from apps.students.models import Student
 
@@ -72,27 +71,44 @@ class AttendanceViewSet(TenantModelViewSet):
         if data["date"] > timezone.localdate():
             raise ValidationError({"date": "Attendance cannot be marked for a future date."})
         classroom = self._classroom_for(request, data["classroom"])
+        # If a client repeats a student in one payload, preserve the old
+        # sequential behavior: the last entry wins, but write it only once.
+        entries = {entry["student"]: entry for entry in data["entries"]}
         students = {
-            s.pk: s for s in Student.objects.filter(classroom=classroom, pk__in=[e["student"] for e in data["entries"]])
+            s.pk: s for s in Student.objects.filter(classroom=classroom, pk__in=entries).select_related("user")
         }
-        invalid = [str(e["student"]) for e in data["entries"] if e["student"] not in students]
+        invalid = [str(student_id) for student_id in entries if student_id not in students]
         if invalid:
             raise ValidationError({"entries": "Some students are not placed in this classroom."})
-        saved = 0
+        previous_statuses = dict(Attendance.objects.filter(
+            student_id__in=entries, date=data["date"],
+        ).values_list("student_id", "status"))
+        rows = [
+            Attendance(
+                school_id=classroom.school_id,
+                student=students[student_id],
+                classroom=classroom,
+                date=data["date"],
+                status=entry["status"],
+                remarks=entry.get("remarks", ""),
+                marked_by=request.user,
+            )
+            for student_id, entry in entries.items()
+        ]
         with transaction.atomic():
-            for entry in data["entries"]:
-                Attendance.objects.update_or_create(
-                    student=students[entry["student"]],
-                    date=data["date"],
-                    defaults={
-                        "school_id": classroom.school_id,
-                        "classroom": classroom,
-                        "status": entry["status"],
-                        "remarks": entry.get("remarks", ""),
-                        "marked_by": request.user,
-                    },
-                )
-                saved += 1
+            Attendance.objects.bulk_create(
+                rows,
+                update_conflicts=True,
+                unique_fields=["student", "date"],
+                update_fields=["school", "classroom", "status", "remarks", "marked_by"],
+            )
+            notify_absence_batch([
+                (students[student_id], data["date"])
+                for student_id, entry in entries.items()
+                if entry["status"] == Attendance.Status.ABSENT
+                and previous_statuses.get(student_id) != Attendance.Status.ABSENT
+            ])
+        saved = len(rows)
         log_action(request, "attendance_marked", classroom, {"date": data["date"].isoformat(), "count": saved})
         return Response({"saved": saved, "detail": f"Attendance saved for {saved} students."})
 
@@ -109,23 +125,31 @@ class AttendanceViewSet(TenantModelViewSet):
             students = Student.objects.filter(classroom=classroom).select_related("user")
         else:
             students = Student.objects.filter(user=user).select_related("user")
-        counts = defaultdict(lambda: defaultdict(int))
-        for row in qs.values("student_id", "status"):
-            counts[row["student_id"]][row["status"]] += 1
+        counts = {
+            row["student_id"]: row
+            for row in qs.values("student_id").annotate(
+                present=Count("pk", filter=Q(status=Attendance.Status.PRESENT)),
+                absent=Count("pk", filter=Q(status=Attendance.Status.ABSENT)),
+                late=Count("pk", filter=Q(status=Attendance.Status.LATE)),
+                leave=Count("pk", filter=Q(status=Attendance.Status.LEAVE)),
+            )
+        }
         results = []
         for student in students:
             c = counts.get(student.pk, {})
-            total = sum(c.values())
-            attended = c.get("present", 0) + c.get("late", 0)
+            present, absent = c.get("present", 0), c.get("absent", 0)
+            late, leave = c.get("late", 0), c.get("leave", 0)
+            total = present + absent + late + leave
+            attended = present + late
             results.append({
                 "student": str(student.pk),
                 "student_name": student.user.get_full_name(),
                 "admission_no": student.admission_no,
                 "roll_no": student.roll_no,
-                "present": c.get("present", 0),
-                "absent": c.get("absent", 0),
-                "late": c.get("late", 0),
-                "leave": c.get("leave", 0),
+                "present": present,
+                "absent": absent,
+                "late": late,
+                "leave": leave,
                 "total": total,
                 "percentage": round(attended * 100 / total, 1) if total else None,
             })

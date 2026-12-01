@@ -3,17 +3,22 @@ import hmac
 import logging
 import secrets
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import EmailMessage
 from django.core.validators import validate_email
-from rest_framework import serializers
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
+from django.db.models import Count, Q
+from django.http import Http404
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import serializers, status
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from django.shortcuts import get_object_or_404
 
 from apps.academics.models import AcademicYear, ClassRoom, Course
 from apps.accounts.models import RegistrationRequest, User
@@ -25,6 +30,7 @@ from apps.teachers.models import Teacher
 from .audit import get_client_ip
 from .pagination import StandardPagination
 from .models import AuditLog, SiteVisitor, SupportMessage, SupportRequest
+from .support_bot import automated_support_reply
 from .permissions import AdminEmailPermission, RoleAccess
 from .roles import ADMIN_ONLY, Role
 from .throttles import AtomicAnonRateThrottle, AtomicScopedRateThrottle
@@ -42,14 +48,32 @@ from .viewsets import TenantModelViewSet
 log = logging.getLogger(__name__)
 
 
+class LiveChatExpired(APIException):
+    status_code = status.HTTP_410_GONE
+    default_detail = "This chat has expired. Start a new chat."
+    default_code = "chat_expired"
+
+
+class LiveChatClosed(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Reopen this chat before sending a message."
+    default_code = "chat_closed"
+
+
 class SiteVisitorView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
     throttle_classes = [AtomicAnonRateThrottle]
 
     def post(self, request):
-        key = serializers.UUIDField().run_validation(request.data.get("visitor_key"))
-        visitor_hash = hashlib.sha256(key.bytes).hexdigest()
+        # A browser-supplied UUID is easy to rotate, so it must not control the
+        # visitor count. Store one stable, pseudonymous record per source IP.
+        client_ip = get_client_ip(request) or request.META.get("REMOTE_ADDR", "unknown")
+        visitor_hash = "v2:" + hmac.new(
+            settings.SECRET_KEY.encode("utf-8"),
+            f"site-visitor:{client_ip}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()[:61]
         SiteVisitor.objects.get_or_create(visitor_hash=visitor_hash)
         return Response({"total_visitors": SiteVisitor.objects.count()})
 
@@ -188,27 +212,57 @@ class SupportRequestCollectionView(APIView):
 
             captcha_security.check_captcha_and_turnstile(
                 request.data.get("captcha_id"), request.data.get("captcha"),
-                request.data.get("turnstile_token"), request.META.get("REMOTE_ADDR"),
+                request.data.get("turnstile_token"), get_client_ip(request),
             )
         serializer = SupportRequestCreateSerializer(
             data=request.data, context={"request": request}
         )
         serializer.is_valid(raise_exception=True)
-        ticket = serializer.save()
+        tracking_token = secrets.token_urlsafe(32)
+        tracking_hash = hashlib.sha256(tracking_token.encode("utf-8")).hexdigest()
+        ticket = serializer.save(tracking_token_hash=tracking_hash)
+        ticket.tracking_token = tracking_token
         return Response(
-            {"id": str(ticket.pk), "status": ticket.status},
+            {"id": str(ticket.pk), "status": ticket.status, "tracking_token": tracking_token},
             status=201,
         )
 
 
+class PublicSupportRequestTrackingView(APIView):
+    """Read-only ticket status protected by the one-time tracking capability."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [SupportRequestRateThrottle]
+
+    def get(self, request, request_id):
+        ticket = get_object_or_404(SupportRequest, pk=request_id)
+        supplied_token = request.headers.get("X-Ticket-Token", "")
+        supplied_hash = hashlib.sha256(supplied_token.encode("utf-8")).hexdigest()
+        if not ticket.tracking_token_hash or not hmac.compare_digest(
+            ticket.tracking_token_hash, supplied_hash
+        ):
+            # Do not reveal whether the ticket reference exists.
+            raise Http404
+        return Response({
+            "id": str(ticket.pk),
+            "category": ticket.get_category_display(),
+            "subject": ticket.subject,
+            "status": ticket.status,
+            "created_at": ticket.created_at,
+            "updated_at": ticket.updated_at,
+        })
+
+
 def _support_thread(ticket):
-    messages = [{
-        "id": f"initial-{ticket.pk}",
-        "sender_type": SupportMessage.SenderType.VISITOR,
-        "sender_name": ticket.name or "Visitor",
-        "body": ticket.message,
-        "created_at": ticket.created_at,
-    }]
+    messages = []
+    if ticket.message:
+        messages.append({
+            "id": f"initial-{ticket.pk}",
+            "sender_type": SupportMessage.SenderType.VISITOR,
+            "sender_name": ticket.name or "Visitor",
+            "body": ticket.message,
+            "created_at": ticket.created_at,
+        })
     messages.extend(SupportMessageSerializer(ticket.messages.all(), many=True).data)
     return messages
 
@@ -225,7 +279,7 @@ class WebsiteLiveChatStartView(APIView):
             request.data.get("captcha_id"),
             request.data.get("captcha"),
             request.data.get("turnstile_token"),
-            request.META.get("REMOTE_ADDR"),
+            get_client_ip(request),
         )
         serializer = LiveChatStartSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -240,6 +294,12 @@ class WebsiteLiveChatStartView(APIView):
             subject="Website live chat",
             message=details["message"],
             chat_token_hash=hashlib.sha256(access_token.encode("utf-8")).hexdigest(),
+        )
+        SupportMessage.objects.create(
+            conversation=ticket,
+            sender_type=SupportMessage.SenderType.STAFF,
+            sender_name="Oshitech Assistant",
+            body=automated_support_reply(details["message"]),
         )
         return Response(
             {
@@ -268,6 +328,8 @@ class WebsiteLiveChatMessagesView(APIView):
             ticket.chat_token_hash, token_hash
         ):
             raise PermissionDenied("A valid chat access token is required.")
+        if ticket.chat_closed_at and ticket.chat_closed_at <= timezone.now() - timedelta(minutes=5):
+            raise LiveChatExpired()
         return ticket
 
     def get(self, request, request_id):
@@ -276,6 +338,8 @@ class WebsiteLiveChatMessagesView(APIView):
 
     def post(self, request, request_id):
         ticket = self.get_conversation(request, request_id)
+        if ticket.chat_closed_at:
+            raise LiveChatClosed()
         serializer = SupportMessageCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         message = SupportMessage.objects.create(
@@ -284,9 +348,77 @@ class WebsiteLiveChatMessagesView(APIView):
             sender_name=ticket.name or "Visitor",
             body=serializer.validated_data["body"],
         )
+        SupportMessage.objects.create(
+            conversation=ticket,
+            sender_type=SupportMessage.SenderType.STAFF,
+            sender_name="Oshitech Assistant",
+            body=automated_support_reply(serializer.validated_data["body"]),
+        )
         ticket.status = SupportRequest.Status.OPEN
-        ticket.save(update_fields=["status", "updated_at"])
+        ticket.save(update_fields=["status", "chat_closed_at", "updated_at"])
         return Response(SupportMessageSerializer(message).data, status=201)
+
+
+class WebsiteLiveChatCloseView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [LiveChatMessageRateThrottle]
+
+    def post(self, request, request_id):
+        ticket = WebsiteLiveChatMessagesView().get_conversation(request, request_id)
+        SupportRequest.objects.filter(pk=ticket.pk, chat_closed_at__isnull=True).update(
+            chat_closed_at=timezone.now(), updated_at=timezone.now()
+        )
+        return Response(status=204)
+
+
+class WebsiteLiveChatReopenView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [LiveChatMessageRateThrottle]
+
+    def post(self, request, request_id):
+        with transaction.atomic():
+            ticket = get_object_or_404(
+                SupportRequest.objects.select_for_update(), pk=request_id
+            )
+            access_token = request.META.get("HTTP_X_CHAT_TOKEN", "")
+            token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
+            if not ticket.chat_token_hash or not hmac.compare_digest(
+                ticket.chat_token_hash, token_hash
+            ):
+                raise PermissionDenied("A valid chat access token is required.")
+            if ticket.chat_closed_at and ticket.chat_closed_at <= timezone.now() - timedelta(minutes=5):
+                raise LiveChatExpired()
+            if ticket.chat_closed_at:
+                ticket.chat_closed_at = None
+                ticket.save(update_fields=["chat_closed_at", "updated_at"])
+        return Response(status=204)
+
+
+class WebsiteLiveChatMessageDetailView(WebsiteLiveChatMessagesView):
+    http_method_names = ["delete", "options"]
+
+    def delete(self, request, request_id, message_id):
+        ticket = self.get_conversation(request, request_id)
+
+        # The opening message is stored on the support request itself instead
+        # of as a SupportMessage row.
+        if message_id == f"initial-{ticket.pk}":
+            if not ticket.message:
+                return Response(status=204)
+            ticket.message = ""
+            ticket.save(update_fields=["message", "updated_at"])
+            return Response(status=204)
+
+        message = get_object_or_404(
+            SupportMessage,
+            pk=message_id,
+            conversation=ticket,
+            sender_type=SupportMessage.SenderType.VISITOR,
+        )
+        message.delete()
+        return Response(status=204)
 
 
 class SupportRequestMessagesView(APIView):
@@ -374,27 +506,31 @@ class AdminOverviewView(APIView):
             from apps.schools.models import School
             school_count = School.objects.filter(is_active=True).count()
 
+        student_counts = students.aggregate(
+            total=Count("pk"),
+            active=Count("pk", filter=Q(is_active=True)),
+            inactive=Count("pk", filter=Q(is_active=False)),
+            boys=Count("pk", filter=Q(gender=Student.Gender.MALE)),
+            girls=Count("pk", filter=Q(gender=Student.Gender.FEMALE)),
+            other=Count("pk", filter=Q(gender=Student.Gender.OTHER)),
+            unspecified=Count("pk", filter=Q(gender="")),
+        )
+        teacher_counts = teachers.aggregate(
+            total=Count("pk"),
+            active=Count("pk", filter=Q(is_active=True)),
+            inactive=Count("pk", filter=Q(is_active=False)),
+        )
+        registration_counts = registrations.aggregate(
+            students=Count("pk", filter=Q(role="student")),
+            teachers=Count("pk", filter=Q(role="teacher")),
+            total=Count("pk"),
+        )
+
         return Response({
             "school_count": school_count,
-            "students": {
-                "total": students.count(),
-                "active": students.filter(is_active=True).count(),
-                "inactive": students.filter(is_active=False).count(),
-                "boys": students.filter(gender=Student.Gender.MALE).count(),
-                "girls": students.filter(gender=Student.Gender.FEMALE).count(),
-                "other": students.filter(gender=Student.Gender.OTHER).count(),
-                "unspecified": students.filter(gender="").count(),
-            },
-            "teachers": {
-                "total": teachers.count(),
-                "active": teachers.filter(is_active=True).count(),
-                "inactive": teachers.filter(is_active=False).count(),
-            },
-            "pending_registrations": {
-                "students": registrations.filter(role="student").count(),
-                "teachers": registrations.filter(role="teacher").count(),
-                "total": registrations.count(),
-            },
+            "students": student_counts,
+            "teachers": teacher_counts,
+            "pending_registrations": registration_counts,
             "academics": {
                 "academic_years": AcademicYear.objects.filter(school_id=school_id).count() if school_id else AcademicYear.objects.count(),
                 "courses": courses.count(),

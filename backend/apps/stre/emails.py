@@ -31,7 +31,7 @@ def _rows_html(rows):
     return "".join(out)
 
 
-def render(*, preheader, badge, badge_color, title, greeting, intro, highlight_label=None, highlight_value=None, rows=(), cta=None, note=None, custom_html="", show_cta_link=True):
+def render(*, preheader, badge, badge_color, title, greeting, intro, highlight_label=None, highlight_value=None, rows=(), cta=None, note=None, custom_html=""):
     """Ek hi premium layout sab STRE emails ke liye."""
     highlight = ""
     if highlight_value:
@@ -51,17 +51,12 @@ def render(*, preheader, badge, badge_color, title, greeting, intro, highlight_l
     button = ""
     if cta:
         label, url = cta
-        fallback_link = (
-            f"<div style='margin-top:12px;font:400 12px/18px Segoe UI,Roboto,Arial,sans-serif;color:#94a3b8'>Button not working? Copy this link:<br><a href='{escape(url)}' style='color:{ACCENT};word-break:break-all'>{escape(url)}</a></div>"
-            if show_cta_link else ""
-        )
         button = (
             "<tr><td align='center' style='padding:24px 32px 8px' class='px'>"
             "<table role='presentation' cellpadding='0' cellspacing='0' class='btn-wrap'><tr>"
             f"<td align='center' bgcolor='{ACCENT}' style='border-radius:12px;background:linear-gradient(135deg,#6366f1,#4338ca)'>"
             f"<a href='{escape(url)}' class='btn' style='display:inline-block;padding:15px 34px;font:700 15px/20px Segoe UI,Roboto,Arial,sans-serif;color:#ffffff;text-decoration:none;border-radius:12px'>{escape(label)} &rarr;</a>"
-            "</td></tr></table>"
-            f"{fallback_link}</td></tr>"
+            "</td></tr></table></td></tr>"
         )
     note_html = ""
     if note:
@@ -164,7 +159,7 @@ def _send(to, subject, text_lines, html, connection=None, inline_images=None):
 
 
 def status_link(reg):
-    return f"{_site()}/stre/status?token={reg.access_token}"
+    return f"{_site()}/stre/status#token={reg.access_token}"
 
 
 def _rupees(value):
@@ -200,13 +195,16 @@ def build_registration(reg, **_):
 
 
 def build_payment(reg, **_):
+    from django.utils import timezone
+
     reference = reg.payment_reference or reg.gateway_payment_id or reg.razorpay_payment_id or "—"
+    paid_on = timezone.localtime(reg.paid_at).strftime("%d %b %Y, %I:%M %p") if reg.paid_at else "—"
     rows = [
         ("Registration no.", reg.registration_no),
         *([("Roll no.", reg.roll_no)] if reg.roll_no else []),
         ("Candidate", reg.full_name),
         ("Payment reference", reference),
-        ("Paid on", f"{reg.paid_at:%d %b %Y, %I:%M %p}" if reg.paid_at else "—"),
+        ("Paid on", paid_on),
         ("Method", (reg.payment_method or "—").upper()),
     ]
     html = render(
@@ -287,7 +285,7 @@ def _admit_ticket_html(reg, has_photo):
 
 def build_admit_card(reg, **_):
     exam = reg.exam
-    link = f"{_site()}/api/v1/stre/admit-card/{reg.access_token}/download/"
+    link = f"{_site()}/stre/admit-card#token={reg.access_token}"
     photo = _photo_bytes(reg)
     html = render(
         preheader=f"Your STRE admit card is ready — Roll no. {reg.roll_no}, exam on {exam.exam_date:%d %b %Y}",
@@ -296,7 +294,6 @@ def build_admit_card(reg, **_):
         intro="Your admit card for the Student Talent Recognition Exam has been issued. Download it, print it and bring it to the exam centre with a valid photo ID.",
         custom_html=_admit_ticket_html(reg, bool(photo)),
         cta=("Download & print admit card", link),
-        show_cta_link=False,
         note=[
             "Reach the exam centre before the reporting time.",
             "Carry the printed admit card and a photo ID (Aadhaar / school ID card).",
@@ -332,7 +329,7 @@ def build_result(reg, **_):
 
     exam = reg.exam
     res = StreResult.objects.filter(registration=reg).first()
-    link = f"{_site()}/stre/result?token={reg.access_token}"
+    link = f"{_site()}/stre/result#token={reg.access_token}"
     if res is None or res.is_absent or res.marks is None:
         value, label = ("Absent" if res and res.is_absent else "—"), "Result"
         rows = [("Roll no.", reg.roll_no), ("Exam", exam.title)]
@@ -448,14 +445,32 @@ def send_support_reply(ticket):
 
 
 
-def send_otp(email, code):
+def send_otp(email, code, purpose="STRE registration"):
+    is_stre = purpose == "STRE registration"
+    product = "STRE" if is_stre else "Oshitech ERP"
+    intro = (
+        "Use this one-time password (OTP) to verify your email for STRE registration. It is valid for 10 minutes."
+        if is_stre else
+        f"Use this one-time password (OTP) to verify your email for {purpose}. It is valid for 10 minutes."
+    )
+    notes = (
+        ["Do not share this code with anyone. The exam cell will never ask for it.", "If you did not request this, you can ignore this email."]
+        if is_stre else
+        ["Do not share this code with anyone.", "If you did not request this, you can ignore this email."]
+    )
+    subject = f"{code} is your STRE verification code" if is_stre else f"{code} is your Oshitech ERP verification code"
+    text_lines = (
+        [f"Your STRE verification code is {code}.", "It is valid for 10 minutes. Do not share it with anyone."]
+        if is_stre else
+        [f"Your Oshitech ERP verification code is {code}.", f"It verifies your {purpose} email address.", "It is valid for 10 minutes. Do not share it with anyone."]
+    )
     html = render(
-        preheader=f"Your STRE verification code is {code}",
+        preheader=f"Your {product} verification code is {code}",
         badge="Email verification", badge_color="#7c3aed",
         title="Verify your email", greeting="Hello,",
-        intro="Use this one-time password (OTP) to verify your email for STRE registration. It is valid for 10 minutes.",
+        intro=intro,
         highlight_label="Your OTP", highlight_value=" ".join(code),
-        note=["Do not share this code with anyone. The exam cell will never ask for it.", "If you did not request this, you can ignore this email."],
+        note=notes,
     )
-    ok, _ = _send(email, f"{code} is your STRE verification code", [f"Your STRE verification code is {code}.", "It is valid for 10 minutes. Do not share it with anyone."], html)
+    ok, _ = _send(email, subject, text_lines, html)
     return ok

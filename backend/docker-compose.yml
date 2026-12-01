@@ -13,6 +13,8 @@ services:
       retries: 10
   redis:
     image: redis:7
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes: ["redisdata:/data"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -40,6 +42,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in backend/.env}
+      DJANGO_SETTINGS_MODULE: config.settings.prod
     depends_on:
       db:
         condition: service_healthy
@@ -84,7 +87,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --root-path /fast-api --proxy-headers --forwarded-allow-ips=*
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --root-path /fast-api --proxy-headers --forwarded-allow-ips=172.30.0.2
+    networks:
+      default: {}
+      app_proxy:
+        ipv4_address: 172.30.0.3
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=4)"]
       interval: 30s
@@ -97,6 +104,7 @@ services:
       DATABASE_URL: ${POOLED_DATABASE_URL:?Set POOLED_DATABASE_URL in backend/.env}
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
+      DJANGO_SETTINGS_MODULE: config.settings.prod
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -112,6 +120,7 @@ services:
       DATABASE_URL: ${POOLED_DATABASE_URL:?Set POOLED_DATABASE_URL in backend/.env}
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
+      DJANGO_SETTINGS_MODULE: config.settings.prod
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -125,6 +134,7 @@ services:
       context: ../frontend
       args:
         NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:?Set NEXT_PUBLIC_TURNSTILE_SITE_KEY in backend/.env (Cloudflare Turnstile site key)}
     environment:
       NODE_ENV: production
       API_URL: http://backend:8000
@@ -144,6 +154,10 @@ services:
       - backend
       - fast-backend
       - frontend
+    networks:
+      default: {}
+      app_proxy:
+        ipv4_address: 172.30.0.2
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/"]
       interval: 10s
@@ -157,7 +171,6 @@ services:
   docker-socket-proxy:
     image: tecnativa/docker-socket-proxy:3.4
     restart: unless-stopped
-    ports: ["127.0.0.1:${DOCKER_SOCKET_PROXY_PORT:-2376}:2375"]
     environment:
       CONTAINERS: "1"
       POST: "0"
@@ -166,14 +179,9 @@ services:
   netdata:
     image: netdata/netdata:stable
     restart: unless-stopped
-    pid: host
-    network_mode: host
-    cap_add: [SYS_PTRACE, SYS_ADMIN]
-    security_opt: ["apparmor:unconfined"]
+    ports: ["127.0.0.1:${NETDATA_PORT:-19999}:19999"]
     environment:
-      DOCKER_HOST: tcp://127.0.0.1:${DOCKER_SOCKET_PROXY_PORT:-2376}
-      NETDATA_HOST_PREFIX: /host
-      NETDATA_LISTENER_PORT: ${NETDATA_PORT:-19999}
+      DOCKER_HOST: tcp://docker-socket-proxy:2375
       DO_NOT_TRACK: "1"
     depends_on:
       - docker-socket-proxy
@@ -182,19 +190,18 @@ services:
       - ./netdata/netdata.conf:/etc/netdata/netdata.conf:ro
       - netdata_lib:/var/lib/netdata
       - netdata_cache:/var/cache/netdata
-      - /:/host/root:ro,rslave
-      - /etc/passwd:/host/etc/passwd:ro
-      - /etc/group:/host/etc/group:ro
       - /etc/localtime:/etc/localtime:ro
-      - /proc:/host/proc:ro
-      - /sys:/host/sys:ro
-      - /etc/os-release:/host/etc/os-release:ro
-      - /var/log:/host/var/log:ro
 volumes:
   pgdata:
+  redisdata:
   mediafiles:
   staticfiles:
   uptime_data:
   netdata_config:
   netdata_lib:
   netdata_cache:
+networks:
+  app_proxy:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

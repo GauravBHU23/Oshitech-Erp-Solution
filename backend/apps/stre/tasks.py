@@ -1,7 +1,9 @@
 import uuid
+from datetime import timedelta
 
 from celery import shared_task
 from django.core.cache import cache
+from django.utils import timezone
 
 from . import payments
 
@@ -30,3 +32,12 @@ def sync_stre_payments():
     finally:
         if cache.get(lock_key) == lock_token:
             cache.delete(lock_key)
+
+
+@shared_task(ignore_result=True, acks_late=True, reject_on_worker_lost=True)
+def purge_expired_security_records():
+    from .models import StreCaptcha, StreEmailOtp
+
+    now = timezone.now()
+    StreCaptcha.objects.filter(expires_at__lt=now).delete()
+    StreEmailOtp.objects.filter(expires_at__lt=now).delete()

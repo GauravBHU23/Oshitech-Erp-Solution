@@ -75,6 +75,8 @@ async function printStreOfflineForm(
   const fee = Number(exam.fee) > 0 ? `Rs. ${Number(exam.fee).toLocaleString("en-IN")}` : "Free";
   const confirmation = !!result;
   const photoDataUrl = await fileToDataUrl(files.photo);
+  const aadhaarDigits = (values.aadhaar_number ?? "").replace(/\D/g, "");
+  const maskedAadhaar = aadhaarDigits.length === 12 ? `XXXX XXXX ${aadhaarDigits.slice(-4)}` : "";
   const field = (label: string, value: string, wide = false) =>
     `<div class="field${wide ? " wide" : ""}"><span>${escapeHtml(label)}</span><b>${value || "&nbsp;"}</b></div>`;
 
@@ -126,7 +128,7 @@ async function printStreOfflineForm(
     .verification div:last-child { border-right:0 }
     .verification span { display:block; color:#7c3aed; font-size:6.8pt; font-weight:bold; letter-spacing:.06em; text-transform:uppercase }
     .verification b { display:block; margin-top:1.5mm; color:#1e1b4b; font-size:8pt; font-weight:normal; line-height:1.25 }
-    footer { display:grid; grid-template-columns:repeat(2,1fr); gap:12mm; margin:5mm 0 0 }
+    footer { display:grid; grid-template-columns:repeat(2,1fr); gap:12mm; margin:11mm 0 0 }
     footer div { height:9mm; border-top:1.5px solid #4338ca }
     footer span { display:block; margin-top:1.5mm; text-align:center; color:#44403c; font-size:7.5pt; font-weight:bold; letter-spacing:.03em; text-transform:uppercase }
     .foot-note { position:absolute; bottom:4mm; left:8mm; right:8mm; z-index:1; display:flex; justify-content:space-between; border-top:1px solid #d6d3d1; padding-top:1.5mm; font-family:Arial,sans-serif; color:#a8a29e; font-size:6.5pt; letter-spacing:.03em }
@@ -135,17 +137,17 @@ async function printStreOfflineForm(
   <section class="student-details"><h2><span class="num">1</span>Student Details</h2><div class="grid">
     ${field("First Name", confirmation ? escapeHtml(result.full_name) : v("first_name"), !confirmation)}
     ${!confirmation ? field("Last Name", v("last_name")) : ""}
-    ${field("Father's Name", confirmation ? "" : v("father_name"))}
+    ${field("Father's Name", v("father_name"))}
     ${field("Gender", streGenderLabel(v("gender")))}
     ${field("Caste Category", streCasteCategoryLabel(v("caste_category")))}
     ${field("State", streStateLabel(v("state_code")))}
-    ${field("Qualification", confirmation ? "" : escapeHtml(streClassLabel(values.class_level)))}
-    ${field(streSchoolFieldLabel(values.class_level), confirmation ? "" : v("school_name"), true)}
+    ${field("Qualification", escapeHtml(streClassLabel(values.class_level)))}
+    ${field(streSchoolFieldLabel(values.class_level), v("school_name"), true)}
     ${field("Mobile Number", confirmation ? escapeHtml(result.mobile) : v("mobile"))}
     ${field("Email", confirmation ? escapeHtml(result.email) : v("email"))}
-    ${field("Aadhaar Number", confirmation ? "" : v("aadhaar_number"))}
+    ${field("Aadhaar Number", confirmation ? escapeHtml(maskedAadhaar) : v("aadhaar_number"))}
     ${field("Subject", confirmation ? escapeHtml(result.subject) : v("subject"))}
-    ${field("Address", confirmation ? "" : v("address"), true)}
+    ${field("Address", v("address"), true)}
   </div><div class="photo-slot">${photoDataUrl ? `<img src="${photoDataUrl}" alt="Candidate photo">` : ""}<span>Passport-size photo</span></div></section>
   ${confirmation ? "" : `<section><h2><span class="num">2</span>Interests & Goals</h2><div class="grid">${field("Hobbies & Interests", escapeHtml(interests.join(", ")), true)}${field("Subject Interest", v("subject_interest"), true)}${field("Aim Of Life", v("aim_of_life"), true)}</div></section>`}
   <section><h2><span class="num">${confirmation ? "2" : "3"}</span>Exam Details</h2><div class="grid">${field("Exam Date (Tentative)", escapeHtml(formatDate(exam.exam_date)))}${field("Reporting / Exam Time", escapeHtml(exam.exam_time || "To Be Announced"))}${field("Registration Closes", escapeHtml(formatDate(exam.last_date)))}${field("Registration Fee", fee)}${field("Venue", escapeHtml(exam.venue || "To Be Announced"), true)}</div></section>
@@ -333,11 +335,11 @@ export default function StreRegisterPage() {
             </div>
             {info && <StrePayment reg={done} payment={info.payment} onUpdate={setDone} autoStart />}
             {done.status === "paid" && <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">Payment received — your registration is confirmed{done.roll_no ? ` (Roll no. ${done.roll_no})` : ""}. The admit card will be available after the exam cell issues it.</p>}
-            {done.status === "admit_card_issued" && <div className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800"><b className="block">Your admit card is ready — Roll no. {done.roll_no}</b><span className="block">The exam cell has issued it.</span><a href={`/api/v1/stre/admit-card/${encodeURIComponent(done.access_token)}/download/`} className="btn-primary mt-3 flex w-full sm:inline-flex sm:w-auto">Download admit card</a></div>}
+            {done.status === "admit_card_issued" && <div className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800"><b className="block">Your admit card is ready — Roll no. {done.roll_no}</b><span className="block">The exam cell has issued it.</span><Link href={`/stre/admit-card#token=${encodeURIComponent(done.access_token)}`} className="btn-primary mt-3 flex w-full sm:inline-flex sm:w-auto">Download admit card</Link></div>}
             <p className="text-xs leading-5 text-slate-500">Keep your registration number safe. You can check your status, pay the fee later and download your admit card any time using your registration number and mobile number.</p>
             <div className="flex flex-wrap gap-3">
-              <Link href={`/stre/status?token=${done.access_token}`} className="btn-primary">Open my status page</Link>
-              {info?.exam && <button type="button" className="btn-ghost" onClick={() => void printStreOfflineForm(info.exam, v, interests, done)}><Icon name="printer" size={16} className="mr-2" />Download / Print PDF</button>}
+              <Link href={`/stre/status#token=${encodeURIComponent(done.access_token)}`} className="btn-primary">Open my status page</Link>
+              {info?.exam && <button type="button" className="btn-ghost" onClick={() => void printStreOfflineForm(info.exam, v, interests, done, { photo, signature })}><Icon name="printer" size={16} className="mr-2" />Download / Print PDF</button>}
             </div>
           </div>
           {info?.exam && <StreOfflineForm exam={info.exam} result={done} values={v} interests={interests} />}

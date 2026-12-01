@@ -1,4 +1,5 @@
 "use client";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth";
 import Icon from "@/components/Icon";
@@ -26,6 +27,7 @@ const portals = [
   { icon: "teacher", title: "Teacher", text: "See assigned classes and students, check exam details and enter marks for assigned subjects.", tone: "bg-sky-50 text-sky-700" },
   { icon: "ticket", title: "Exam controller", text: "Coordinate exams, subject schedules, admit cards and the result publishing process.", tone: "bg-amber-50 text-amber-700" },
   { icon: "student", title: "Student", text: "Find your profile, exam timetable, personal admit cards and published results.", tone: "bg-emerald-50 text-emerald-700" },
+  { icon: "users", title: "Parent", text: "View linked children’s attendance, school notices and published results.", tone: "bg-rose-50 text-rose-700" },
   { icon: "school", title: "Platform administrator", text: "Manage school workspaces and review platform level audit activity.", tone: "bg-violet-50 text-violet-700" },
 ];
 const loginPortals = [
@@ -34,32 +36,61 @@ const loginPortals = [
   { title: "Teacher Admin Portal", href: "/login/teacher", icon: "teacher", tone: "bg-sky-50 text-sky-700" },
   { title: "Exam Controller Admin Portal", href: "/login/exam-controller", icon: "ticket", tone: "bg-amber-50 text-amber-700" },
   { title: "Student Login Portal", href: "/login/student", icon: "student", tone: "bg-emerald-50 text-emerald-700" },
+  { title: "Parent Login Portal", href: "/login/parent", icon: "users", tone: "bg-rose-50 text-rose-700" },
 ];
 
-function PreviewPanel() {
-  return <div className="relative mx-auto w-full max-w-[570px]">
-    <div className="home-preview__glow absolute -inset-5 rounded-[34px] blur-2xl" />
-    <div className="home-preview relative overflow-hidden rounded-[25px] border shadow-xl">
-      <div className="home-preview__header flex items-center justify-between border-b px-5 py-4"><div className="flex items-center gap-2"><span className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-500 text-sm font-bold text-white">O</span><div><div className="home-preview__brand text-xs font-semibold">Oshitech ERP</div><div className="home-preview__muted text-[10px]">School workspace</div></div></div><span className="home-preview__badge rounded-full border px-2.5 py-1 text-[10px]">Platform preview</span></div>
-      <div className="grid min-h-[350px] grid-cols-[112px_1fr] sm:grid-cols-[145px_1fr]">
-        <div className="home-preview__sidebar border-r p-3"><div className="home-preview__muted mb-3 px-2 text-[9px] font-semibold uppercase tracking-[.16em]">Workspace</div>{[["home", "Overview"], ["book", "Academics"], ["users", "People"], ["exam", "Examinations"], ["ticket", "Admit cards"]].map(([i, t], n) => <div key={t} className={`home-preview__nav-item mb-1 flex items-center gap-2 rounded-lg px-2 py-2 text-[10px] ${n === 0 ? "is-active" : ""}`}><Icon name={i} size={13} /><span className="truncate">{t}</span></div>)}</div>
-        <div className="p-4 sm:p-5"><div className="flex items-start justify-between"><div><div className="home-preview__muted text-[10px]">School administration</div><div className="home-preview__heading mt-1 text-base font-semibold">A connected school day</div></div><div className="h-7 w-7 rounded-full bg-gradient-to-br from-amber-200 to-orange-400" /></div>
-          <div className="mt-4 grid grid-cols-2 gap-2.5">{[["Academic years", "Courses · subjects", "calendar"], ["People", "Teachers · students", "users"], ["Classrooms", "Classes · assignments", "classroom"], ["Examinations", "Schedules · results", "exam"]].map(([a, b, icon], i) => <div key={a} className="home-preview__card rounded-xl border p-3"><div className={`home-preview__icon home-preview__icon--${["indigo", "sky", "violet", "amber"][i]} mb-3 grid h-7 w-7 place-items-center rounded-lg`}><Icon name={icon} size={14} /></div><div className="home-preview__card-title text-[11px] font-medium">{a}</div><div className="home-preview__muted mt-1 text-[9px]">{b}</div></div>)}</div>
-          <div className="home-preview__workflow mt-3 rounded-xl border p-3"><div className="mb-3 flex items-center justify-between"><span className="home-preview__workflow-title text-[10px] font-medium">A connected workflow</span><span className="home-preview__muted text-[9px]">ACADEMICS / EXAMS</span></div><div className="flex items-center gap-1.5">{["Courses", "Classes", "Exam", "Results"].map((t, i) => <div key={t} className="flex min-w-0 flex-1 items-center gap-1.5"><div className="home-preview__workflow-step min-w-0 flex-1 rounded-md px-1.5 py-2 text-center text-[8px] sm:text-[9px]">{t}</div>{i < 3 && <Icon name="arrow" size={11} className="home-preview__arrow" />}</div>)}</div></div>
-        </div>
-      </div>
-    </div>
-  </div>;
-}
+function HeroVideo() {
+  const videoRef = useRef<HTMLVideoElement>(null);
 
-function HeroSlideshow() {
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const mobileViewport = window.matchMedia("(max-width: 767px)");
+    const syncPlayback = () => {
+      if (motionPreference.matches) {
+        video.pause();
+        video.currentTime = 0;
+      } else {
+        void video.play().catch(() => {});
+      }
+    };
+    const syncSource = () => {
+      const isMobile = mobileViewport.matches;
+      const poster = isMobile
+        ? "/video/oshitech-mobile-1080x1100-poster.jpg"
+        : "/video/oshitech-desktop-1920x640-poster.jpg";
+      const format = isMobile || !video.canPlayType("video/webm") ? "mp4" : "webm";
+      const source = isMobile
+        ? `/video/oshitech-mobile-1080x1100.${format}`
+        : `/video/oshitech-desktop-1920x640.${format}`;
+      video.poster = poster;
+      video.src = source;
+      video.load();
+      syncPlayback();
+    };
+
+    syncSource();
+    motionPreference.addEventListener("change", syncPlayback);
+    mobileViewport.addEventListener("change", syncSource);
+    return () => {
+      motionPreference.removeEventListener("change", syncPlayback);
+      mobileViewport.removeEventListener("change", syncSource);
+    };
+  }, []);
+
   return (
     <div aria-hidden="true" className="hero-slideshow absolute inset-0 -z-10">
-      <span className="hero-slideshow__photo hero-slideshow__photo--classroom" />
-      <span className="hero-slideshow__photo hero-slideshow__photo--students" />
-      <span className="hero-slideshow__photo hero-slideshow__photo--classroom-alt" />
-      <span className="hero-slideshow__photo hero-slideshow__photo--teacher" />
-      <span className="hero-slideshow__photo hero-slideshow__photo--study" />
+      <video
+        ref={videoRef}
+        className="hero-slideshow__video"
+        muted
+        loop
+        playsInline
+        preload="metadata"
+        poster="/video/oshitech-desktop-1920x640-poster.jpg"
+      />
     </div>
   );
 }
@@ -71,26 +102,25 @@ export default function Home() {
     <PublicTicker />
 
     <section id="overview" className="scroll-mt-32 relative isolate overflow-hidden bg-[#f8fafc] text-slate-900">
-      <HeroSlideshow />
+      <HeroVideo />
       <div className="absolute inset-0 -z-10 opacity-30" style={{ backgroundImage: "radial-gradient(#8795b8 0.7px, transparent 0.7px)", backgroundSize: "20px 20px" }} />
       <div className="home-hero__glow home-hero__glow--indigo absolute -left-40 top-[-180px] -z-10 h-[480px] w-[480px] rounded-full bg-indigo-300/25 blur-[100px]" />
       <div className="home-hero__glow home-hero__glow--cyan absolute right-[-140px] bottom-[-260px] -z-10 h-[550px] w-[550px] rounded-full bg-cyan-300/20 blur-[110px]" />
-      <div className="mx-auto grid max-w-7xl items-center gap-8 px-4 py-9 sm:px-8 sm:py-14 lg:grid-cols-[.92fr_1.08fr] lg:gap-10 lg:py-16">
-        <div className="animate-rise-in">
+      <div className="mx-auto grid max-w-7xl items-center gap-8 px-4 py-9 sm:px-8 sm:py-14 lg:grid-cols-1 lg:py-16">
+        <div className="animate-rise-in mx-auto w-full max-w-4xl text-center">
           <div className="home-hero__eyebrow inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-white/80 px-3.5 py-1.5 text-[11px] font-medium text-indigo-800 backdrop-blur-sm"><span className="h-1.5 w-1.5 rounded-full bg-cyan-600" />A smarter school operations platform</div>
-          <h1 className="mt-4 max-w-2xl text-[32px] font-semibold leading-[1.1] tracking-[-.04em] text-slate-900 sm:mt-6 sm:text-5xl lg:text-[56px]">Every part of your school, <span className="home-hero__highlight bg-gradient-to-r from-indigo-700 via-sky-700 to-cyan-800 bg-clip-text text-transparent">working together.</span></h1>
-          <p className="home-hero__description mt-6 max-w-xl text-sm leading-7 text-slate-700 sm:text-base">Bring academic setup, people, classes and examinations into one connected ERP. Give administrators, teachers and students a portal built around what they need to do.</p>
-          <div className="mt-8 flex flex-wrap items-center gap-3">
+          <h1 className="mx-auto mt-4 max-w-4xl text-[32px] font-semibold leading-[1.1] tracking-[-.04em] text-slate-900 sm:mt-6 sm:text-5xl lg:text-[56px]">Every part of your school, <span className="home-hero__highlight bg-gradient-to-r from-indigo-700 via-sky-700 to-cyan-800 bg-clip-text text-transparent">working together.</span></h1>
+          <p className="home-hero__description mx-auto mt-6 max-w-2xl text-sm leading-7 text-slate-700 sm:text-base">Bring academic setup, people, classes and examinations into one connected ERP. Give administrators, teachers and students a portal built around what they need to do.</p>
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <Link href={user ? "/dashboard" : "/login"} className="home-hero__primary inline-flex items-center gap-2 rounded-xl bg-[#20274a] px-5 py-3 text-sm font-semibold text-white shadow-lg transition hover:-translate-y-0.5 hover:bg-indigo-700">{user ? "Go to your workspace" : "Sign in to your portal"}<Icon name="arrow" size={17} /></Link>
             <a href="#platform" className="home-hero__secondary rounded-xl border border-slate-300 bg-white/45 px-5 py-3 text-sm font-medium text-slate-700 backdrop-blur-sm transition hover:bg-white/75">Explore the platform</a>
           </div>
-          <div className="home-hero__proof mt-8 flex flex-wrap gap-x-5 gap-y-2 text-[11px] text-slate-700">
+          <div className="home-hero__proof mt-8 flex flex-wrap justify-center gap-x-5 gap-y-2 text-[11px] text-slate-700">
             <span className="inline-flex items-center gap-1.5"><Icon name="users" size={14} /> Separate role based portals</span>
             <span className="inline-flex items-center gap-1.5"><Icon name="school" size={14} /> School scoped records</span>
             <span className="inline-flex items-center gap-1.5"><Icon name="exam" size={14} /> Exam to result workflow</span>
           </div>
         </div>
-        <div className="hidden md:block"><PreviewPanel /></div>
       </div>
     </section>
 
@@ -101,6 +131,21 @@ export default function Home() {
     <section id="platform" className="scroll-mt-32 bg-[#f8f9fc] px-4 py-10 sm:px-8 sm:py-14"><div className="mx-auto max-w-7xl"><div className="mx-auto max-w-2xl text-center"><p className="text-[11px] font-bold uppercase tracking-[.2em] text-indigo-600">The platform</p><h2 className="mt-3 text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">The everyday work of a school, connected.</h2><p className="mt-4 text-sm leading-6 text-slate-500 sm:text-base">A clear structure for academic records and exams, with each person working from their own portal.</p></div><div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{modules.map((m) => <article key={m.n} className="group rounded-2xl border border-slate-200/80 bg-white p-5 transition hover:-translate-y-1 hover:border-indigo-200 hover:shadow-xl hover:shadow-indigo-100/50 sm:p-6"><div className="flex items-center justify-between"><span className="grid h-11 w-11 place-items-center rounded-xl bg-indigo-50 text-indigo-700 transition group-hover:bg-indigo-600 group-hover:text-white"><Icon name={m.icon} /></span><span className="text-xs font-semibold tracking-widest text-slate-300">{m.n}</span></div><h3 className="mt-5 text-base font-semibold text-slate-900">{m.title}</h3><p className="mt-2 text-sm leading-6 text-slate-500">{m.text}</p></article>)}</div></div></section>
 
     <section id="portals" className="scroll-mt-32 px-4 py-10 sm:px-8 sm:py-14"><div className="mx-auto max-w-7xl"><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="text-[11px] font-bold uppercase tracking-[.2em] text-indigo-600">One ERP · focused portals</p><h2 className="mt-3 max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl">Everyone sees what they need. Nothing extra.</h2></div><p className="max-w-md text-sm leading-6 text-slate-500">Role based access helps keep school records in the right hands, while common workflows stay connected.</p></div><div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{portals.map((p) => <article key={p.title} className="flex gap-4 rounded-2xl border border-slate-200/80 p-5 sm:p-6"><span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${p.tone}`}><Icon name={p.icon} /></span><div><h3 className="text-sm font-semibold text-slate-900">{p.title}</h3><p className="mt-2 text-xs leading-5 text-slate-500 sm:text-sm">{p.text}</p></div></article>)}</div></div></section>
+
+    <section id="faq" className="scroll-mt-32 bg-slate-50 px-4 py-10 sm:px-8 sm:py-14">
+      <div className="mx-auto max-w-4xl">
+        <div className="mx-auto max-w-2xl text-center"><p className="text-[11px] font-bold uppercase tracking-[.2em] text-indigo-600">Help and answers</p><h2 className="mt-3 text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">Frequently asked questions</h2><p className="mt-3 text-sm leading-6 text-slate-500">Quick answers about registration, sign-in and school access.</p></div>
+        <div className="mt-7 space-y-3">
+          {[
+            ["How does student or teacher registration get approved?", "The school reviews each registration. The account can sign in after the school approves it and assigns the required school details."],
+            ["Will a student receive a roll number automatically?", "The school system generates the roll number when the student is admitted or placed, following that school’s setup."],
+            ["When can students see exam results?", "Students can see results after the school publishes them. Draft or unpublished marks stay private."],
+            ["How does a parent get Parent Login Portal access?", "The school admin creates or links the parent account to the child. Parents only see children explicitly linked to their account."],
+            ["What should I do if I cannot sign in?", "Use the forgot-password option or contact the school office. School staff can check the account approval and portal role."],
+          ].map(([question, answer]) => <details key={question} className="group rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"><summary className="cursor-pointer list-none pr-8 text-sm font-semibold text-slate-800 marker:hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500">{question}<span className="float-right text-indigo-600 transition group-open:rotate-45">+</span></summary><p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">{answer}</p></details>)}
+        </div>
+      </div>
+    </section>
 
     <section id="about" className="scroll-mt-32 bg-slate-50 px-4 py-10 sm:px-8 sm:py-14">
       <div className="mx-auto max-w-7xl">

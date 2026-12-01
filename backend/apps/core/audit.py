@@ -5,6 +5,9 @@ from .models import AuditLog
 
 def get_client_ip(request):
     if settings.USE_X_FORWARDED_FOR:
+        cloudflare_ip = request.META.get("HTTP_CF_CONNECTING_IP")
+        if cloudflare_ip:
+            return cloudflare_ip.strip()
         fwd = request.META.get("HTTP_X_FORWARDED_FOR")
         if fwd:
             forwarded = [address.strip() for address in fwd.split(",") if address.strip()]

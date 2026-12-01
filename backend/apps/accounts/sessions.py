@@ -1,4 +1,4 @@
-"""Server-side state for revocable, idle-expiring JWT sessions."""
+"""Server-side state for revocable, idle-expiring, single-current-session JWTs."""
 import time
 
 from django.conf import settings
@@ -13,6 +13,10 @@ def _user_sessions_key(user_id):
     return f"auth:user-sessions:{user_id}"
 
 
+def _current_session_key(user_id):
+    return f"auth:current-session:{user_id}"
+
+
 def _idle_timeout():
     return settings.SESSION_IDLE_MINUTES * 60
 
@@ -22,9 +26,10 @@ def _session_list_timeout():
 
 
 def create_session(user_id, session_id):
-    """Register a stable session id carried by all rotated tokens."""
+    """Register the latest sid; every older sid stops authenticating immediately."""
     uid = str(user_id)
     cache.set(_session_key(uid, session_id), time.time(), timeout=_idle_timeout())
+    cache.set(_current_session_key(uid), session_id, timeout=_idle_timeout())
     key = _user_sessions_key(uid)
     session_ids = cache.get(key, [])
     if session_id not in session_ids:
@@ -38,14 +43,19 @@ def touch_session(user_id, session_id):
         return False
     uid = str(user_id)
     key = _session_key(uid, session_id)
-    if cache.get(key) is None:
+    current_key = _current_session_key(uid)
+    if cache.get(current_key) != session_id or cache.get(key) is None:
         return False
     cache.set(key, time.time(), timeout=_idle_timeout())
+    cache.set(current_key, session_id, timeout=_idle_timeout())
     return True
 
 
 def session_is_active(user_id, session_id):
-    return bool(user_id and session_id and cache.get(_session_key(str(user_id), session_id)) is not None)
+    if not user_id or not session_id:
+        return False
+    uid = str(user_id)
+    return cache.get(_current_session_key(uid)) == session_id and cache.get(_session_key(uid, session_id)) is not None
 
 
 def revoke_session(user_id, session_id):
@@ -53,6 +63,9 @@ def revoke_session(user_id, session_id):
         return
     uid = str(user_id)
     cache.delete(_session_key(uid, session_id))
+    current_key = _current_session_key(uid)
+    if cache.get(current_key) == session_id:
+        cache.delete(current_key)
     key = _user_sessions_key(uid)
     session_ids = cache.get(key, [])
     if session_id in session_ids:
@@ -66,6 +79,7 @@ def revoke_session(user_id, session_id):
 def revoke_user_sessions(user_id):
     uid = str(user_id)
     key = _user_sessions_key(uid)
+    cache.delete(_current_session_key(uid))
     for session_id in cache.get(key, []):
         cache.delete(_session_key(uid, session_id))
     cache.delete(key)

@@ -14,6 +14,7 @@ from django.views.decorators.cache import never_cache
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.request import Request
 
+from apps.core.audit import get_client_ip
 from apps.core.throttles import AtomicAnonRateThrottle
 from apps.stre import security as captcha_security
 
@@ -45,7 +46,7 @@ class AdminCaptchaAuthenticationForm(AdminAuthenticationForm):
 
         token = self.data.get("cf-turnstile-response", "")
         try:
-            captcha_security.check_turnstile(token, self.request.META.get("REMOTE_ADDR"))
+            captcha_security.check_turnstile(token, get_client_ip(self.request))
         except DRFValidationError as exc:
             _issue_captcha(self.request)
             raise ValidationError(_("Complete the ‘I'm not a robot’ check and try again.")) from exc

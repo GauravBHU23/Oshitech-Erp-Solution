@@ -178,6 +178,8 @@ REST_FRAMEWORK = {
         # and get their own tight budgets, separate from general STRE browsing traffic.
         "stre_otp_send": "5/hour",
         "stre_otp_verify": "10/min",
+        "registration_otp_send": "5/hour",
+        "registration_otp_verify": "10/min",
     },
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
@@ -204,8 +206,8 @@ SIMPLE_JWT = {
 }
 
 # ---------- Cookie auth ----------
-AUTH_COOKIE_ACCESS = "access_token"
-AUTH_COOKIE_REFRESH = "refresh_token"
+AUTH_COOKIE_ACCESS = "__Host-oshitech_access"
+AUTH_COOKIE_REFRESH = "__Secure-oshitech_refresh"
 AUTH_COOKIE_SECURE = True
 AUTH_COOKIE_SAMESITE = "Lax"
 AUTH_COOKIE_DOMAIN = env("AUTH_COOKIE_DOMAIN") or None
@@ -239,6 +241,26 @@ CELERY_BEAT_SCHEDULE = {
     "stre-payment-sync-every-two-minutes": {
         "task": "apps.stre.tasks.sync_stre_payments",
         "schedule": 120.0,
+    },
+    "purge-closed-website-chats-every-30-seconds": {
+        "task": "apps.core.tasks.purge_expired_website_chats",
+        "schedule": 30.0,
+    },
+    "send-family-notification-emails-every-minute": {
+        "task": "apps.core.tasks.send_pending_student_parent_notification_emails",
+        "schedule": 60.0,
+    },
+    "publish-due-family-notifications-every-five-minutes": {
+        "task": "apps.core.tasks.create_due_student_parent_notifications",
+        "schedule": 300.0,
+    },
+    "purge-expired-import-credentials-every-hour": {
+        "task": "apps.students.tasks.purge_expired_import_credentials",
+        "schedule": 3600.0,
+    },
+    "purge-expired-stre-security-records-every-hour": {
+        "task": "apps.stre.tasks.purge_expired_security_records",
+        "schedule": 3600.0,
     },
 }
 

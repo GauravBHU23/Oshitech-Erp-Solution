@@ -24,10 +24,13 @@ export default function StreResultPage() {
   const resultsOn = useStreResultsOn();
 
   useEffect(() => {
-    const token = new URLSearchParams(window.location.search).get("token");
+    const hashParams = new URLSearchParams(window.location.hash.slice(1));
+    const legacyParams = new URLSearchParams(window.location.search);
+    const token = hashParams.get("token") || legacyParams.get("token");
     if (!token) return;
+    window.history.replaceState(null, "", "/stre/result");
     setBusy(true);
-    api<StreResultData>(`/stre/result/?token=${encodeURIComponent(token)}`, { silent: true })
+    api<StreResultData>("/stre/result/", { method: "POST", body: { token }, silent: true })
       .then(setResult)
       .catch((e) => setNotice(e instanceof ApiError ? e.message.replace(/^detail:\s*/, "") : "Could not load the result."))
       .finally(() => setBusy(false));

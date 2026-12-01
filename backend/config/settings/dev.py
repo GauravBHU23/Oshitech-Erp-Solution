@@ -17,6 +17,10 @@ if "test" in sys.argv:
     TURNSTILE_SECRET_KEY = "1x0000000000000000000000000000000AA"  # noqa: F405
 ALLOWED_HOSTS = ["*"]
 AUTH_COOKIE_SECURE = False
+# __Host-/__Secure- cookie names require the Secure attribute. Local HTTP/LAN
+# development deliberately disables Secure, so use ordinary names in dev only.
+AUTH_COOKIE_ACCESS = "oshitech_access"
+AUTH_COOKIE_REFRESH = "oshitech_refresh"
 # SMTP credentials missing hon to dev me email terminal par print karo;
 # production always requires authenticated SMTP.
 _configured_email_backend = env("EMAIL_BACKEND")  # noqa: F405
@@ -35,6 +39,7 @@ USE_X_FORWARDED_HOST = True
 CSRF_TRUSTED_ORIGINS = list(dict.fromkeys(CSRF_TRUSTED_ORIGINS + [  # noqa: F405
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+    "https://oshitech.in",
     # ngrok HTTPS tunnels
     "https://*.ngrok-free.app",
     "https://*.ngrok-free.dev",

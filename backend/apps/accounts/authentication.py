@@ -44,6 +44,12 @@ class CookieJWTAuthentication(JWTAuthentication):
             raise exceptions.AuthenticationFailed("Your session has expired. Please sign in again.")
         return user, validated
 
+    def get_user(self, validated_token):
+        user = super().get_user(validated_token)
+        if user.school_id and not user.school.is_active:
+            raise exceptions.AuthenticationFailed("This school account is inactive.")
+        return user
+
 
 
 class OptionalCookieJWTAuthentication(CookieJWTAuthentication):

@@ -42,9 +42,10 @@ const roleIcon: Record<Role, string> = {
   school_admin: "school",
   teacher: "teacher",
   student: "student",
+  parent: "users",
   exam_controller: "ticket",
 };
-const DETAIL_LABELS: Record<string, string> = { admission_no: "Admission number", roll_no: "Roll number", class_level: "Class level", classroom: "Classroom", date_of_birth: "Date of birth", gender: "Gender", father_name: "Father's name", mother_name: "Mother's name", guardian_phone: "Parent phone", address: "Address", employee_id: "Employee ID", qualification: "Qualification", joining_date: "Joining date", public_profile: "Public teacher profile", profile_active: "School profile active" };
+const DETAIL_LABELS: Record<string, string> = { admission_no: "Admission number", roll_no: "Roll number", class_level: "Class level", classroom: "Classroom", date_of_birth: "Date of birth", gender: "Gender", father_name: "Father's name", mother_name: "Mother's name", guardian_phone: "Parent phone", address: "Address", employee_id: "Employee ID", qualification: "Qualification", experience: "Teaching experience", joining_date: "Joining date", public_profile: "Public teacher profile", profile_active: "School profile active" };
 
 export default function PeopleAccountsPage({ initialRole = "" }: { initialRole?: string }) {
   const { user: currentUser } = useAuth();

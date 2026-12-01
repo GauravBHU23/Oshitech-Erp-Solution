@@ -2,10 +2,12 @@
 backend uses (see migration plan: shared schema, no separate DB, no data migration)."""
 import re
 from collections.abc import AsyncGenerator
+from uuid import uuid4
 from urllib.parse import quote
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.pool import NullPool
 
 from app.config import get_settings
 
@@ -33,7 +35,15 @@ def _async_url(database_url: str) -> str:
 
 
 settings = get_settings()
-engine = create_async_engine(_async_url(settings.database_url), pool_pre_ping=True)
+_engine_url = _async_url(settings.database_url)
+_engine_url += "&" if "?" in _engine_url else "?"
+_engine_url += "prepared_statement_cache_size=0"
+engine = create_async_engine(
+    _engine_url,
+    poolclass=NullPool,  # PgBouncer owns the pool; don't keep asyncpg clients pinned.
+    pool_pre_ping=True,
+    connect_args={"prepared_statement_name_func": lambda: f"__asyncpg_{uuid4()}__"},
+)
 async_session_maker = async_sessionmaker(engine, expire_on_commit=False)
 
 

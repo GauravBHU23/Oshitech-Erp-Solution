@@ -49,6 +49,8 @@ CSRF_COOKIE_SECURE = True
 SESSION_COOKIE_HTTPONLY = True
 X_FRAME_OPTIONS = "DENY"
 AUTH_COOKIE_SECURE = True
+if AUTH_COOKIE_DOMAIN:  # noqa: F405
+    raise ImproperlyConfigured("Production auth cookies must be host-only; leave AUTH_COOKIE_DOMAIN unset.")
 
 # DRF throttles and app-wide cache locks must be shared by every Gunicorn worker
 # and backend replica. Redis is already a required service for the worker queue.
@@ -61,6 +63,7 @@ CACHES = {
     }
 }
 
-# Behind the public edge proxy and the internal Nginx load balancer. Set this
-# to the exact number of trusted proxy hops represented in X-Forwarded-For.
+# Nginx accepts only Cloudflare and replaces X-Forwarded-For with its verified
+# CF-Connecting-IP value, so DRF sees exactly one trusted visitor IP.
+USE_X_FORWARDED_FOR = True
 REST_FRAMEWORK["NUM_PROXIES"] = int(env("DRF_NUM_PROXIES", "1"))  # noqa: F405

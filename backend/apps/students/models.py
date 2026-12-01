@@ -57,6 +57,22 @@ class Student(TenantModel):
         return f"{self.admission_no} - {self.user.get_full_name()}"
 
 
+class ParentStudentLink(TenantModel):
+    """A school-approved, read-only relationship between a parent account and student."""
+
+    parent = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="parent_student_links")
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="parent_links")
+    linked_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="created_parent_links")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["school", "parent", "student"], name="uniq_parent_student_link")]
+        ordering = ["student__user__first_name", "student__user__last_name"]
+
+    def __str__(self):
+        return f"{self.parent} → {self.student}"
+
+
 def _new_card_code():
     return secrets.token_hex(6).upper()
 

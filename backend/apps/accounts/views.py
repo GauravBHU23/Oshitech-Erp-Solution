@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.core.cache import cache
 import uuid
 from django.http import FileResponse
 from django.core.files.base import ContentFile
@@ -27,12 +28,12 @@ from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from apps.academics.models import Course
-from apps.core.audit import log_action
+from apps.core.audit import get_client_ip, log_action
 from apps.core.permissions import RoleAccess
 from apps.core.roles import ADMIN_ONLY, Role
-from apps.core.throttles import AtomicAnonRateThrottle
+from apps.core.throttles import AtomicAnonRateThrottle, AtomicScopedRateThrottle
 from apps.schools.models import School
-from apps.students.models import Student
+from apps.students.models import ParentStudentLink, Student
 from apps.students.serializers import StudentSerializer
 from apps.teachers.models import Teacher
 from apps.teachers.serializers import TeacherSerializer
@@ -41,6 +42,7 @@ from apps.stre import security as captcha_security
 from .authentication import enforce_csrf
 from .sessions import create_session, revoke_session, revoke_user_sessions, session_is_active, touch_session
 from .models import User, RegistrationRequest
+from .email_verification import REGISTRATION_EMAIL_TOKEN_SALT
 from .serializers import LoginSerializer, PasswordChangeSerializer, UserSerializer, AccountDirectorySerializer, CreateTeacherProfileSerializer, SelfProfileUpdateSerializer, RegistrationRequestCreateSerializer, RegistrationRequestReadSerializer, validate_profile_photo_file
 
 User = get_user_model()
@@ -48,6 +50,14 @@ User = get_user_model()
 
 class LoginRateThrottle(AtomicAnonRateThrottle):
     scope = "login"
+
+
+class RegistrationOtpSendThrottle(AtomicScopedRateThrottle):
+    scope = "registration_otp_send"
+
+
+class RegistrationOtpVerifyThrottle(AtomicScopedRateThrottle):
+    scope = "registration_otp_verify"
 
 
 def _set_cookies(response, access, refresh=None):
@@ -68,6 +78,9 @@ def _set_cookies(response, access, refresh=None):
             path=settings.AUTH_REFRESH_COOKIE_PATH,
             **common,
         )
+    # Clear pre-hardening names so old browser cookies cannot shadow auth state.
+    response.delete_cookie("access_token", path="/", domain=settings.AUTH_COOKIE_DOMAIN)
+    response.delete_cookie("refresh_token", path=settings.AUTH_REFRESH_COOKIE_PATH, domain=settings.AUTH_COOKIE_DOMAIN)
 
 
 def _session_info(refresh=None):
@@ -100,6 +113,8 @@ def _clear_cookies(response):
         path=settings.AUTH_REFRESH_COOKIE_PATH,
         domain=settings.AUTH_COOKIE_DOMAIN,
     )
+    response.delete_cookie("access_token", path="/", domain=settings.AUTH_COOKIE_DOMAIN)
+    response.delete_cookie("refresh_token", path=settings.AUTH_REFRESH_COOKIE_PATH, domain=settings.AUTH_COOKIE_DOMAIN)
 
 
 def _validate_password(password, user, field_name):
@@ -157,7 +172,7 @@ class LoginView(APIView):
         # the password, so every login attempt follows the same challenge.
         captcha_security.check_captcha_and_turnstile(
             s.validated_data["captcha_id"], s.validated_data["captcha"],
-            s.validated_data["turnstile_token"], request.META.get("REMOTE_ADDR"),
+            s.validated_data["turnstile_token"], get_client_ip(request),
         )
         email = s.validated_data["email"].lower()
         password = s.validated_data["password"]
@@ -261,6 +276,18 @@ class RefreshView(APIView):
             return response
         if not session_is_active(current.get("user_id"), current.get("sid")):
             response = Response({"detail": "Your session has expired. Please sign in again."}, status=status.HTTP_401_UNAUTHORIZED)
+            _clear_cookies(response)
+            return response
+        refresh_lock = f"auth:refresh-lock:{current.get('jti', '')}"
+        if not current.get("jti") or not cache.add(refresh_lock, "1", timeout=60):
+            return Response({"detail": "This refresh token is already being used. Please retry shortly."}, status=status.HTTP_409_CONFLICT)
+        user = User.objects.select_related("school").filter(pk=current.get("user_id")).first()
+        if user is None or not user.is_active or (user.school_id and not user.school.is_active):
+            if user is not None:
+                _revoke_user_refresh_tokens(user)
+            else:
+                revoke_session(current.get("user_id"), current.get("sid"))
+            response = Response({"detail": "Your account is no longer active. Please contact your administrator."}, status=status.HTTP_401_UNAUTHORIZED)
             _clear_cookies(response)
             return response
         ser = TokenRefreshSerializer(data={"refresh": token})
@@ -517,6 +544,7 @@ class ProfileView(APIView):
         data = UserSerializer(user).data
         teacher = Teacher.objects.filter(user=user).first() if user.role == Role.TEACHER else None
         data["qualification"] = teacher.qualification if teacher else ""
+        data["experience"] = teacher.get_experience_display() if teacher and teacher.experience else ""
         data["is_public"] = teacher.is_public if teacher else False
         return data
 
@@ -560,6 +588,15 @@ class ProfilePhotoView(APIView):
         is_super_admin = request.user.role == Role.SUPER_ADMIN
         is_school_admin = request.user.role == Role.SCHOOL_ADMIN and request.user.school_id == user.school_id
         is_exam_controller = request.user.role == Role.EXAM_CONTROLLER and request.user.school_id == user.school_id
+        is_linked_parent = (
+            request.user.role == Role.PARENT
+            and user.role == Role.STUDENT
+            and request.user.school_id == user.school_id
+            and ParentStudentLink.objects.filter(
+                parent=request.user, student__user=user, school_id=request.user.school_id,
+                student__is_active=True, is_active=True,
+            ).exists()
+        )
         is_teacher_of_student = (
             request.user.role == Role.TEACHER
             and request.user.school_id == user.school_id
@@ -568,7 +605,7 @@ class ProfilePhotoView(APIView):
                 Q(classroom__class_teacher__user=request.user) | Q(classroom__assignments__teacher__user=request.user)
             ).exists()
         )
-        if not user.profile_photo or not (is_owner or is_super_admin or is_school_admin or is_exam_controller or is_teacher_of_student):
+        if not user.profile_photo or not (is_owner or is_super_admin or is_school_admin or is_exam_controller or is_teacher_of_student or is_linked_parent):
             return Response(status=status.HTTP_404_NOT_FOUND)
         extension = user.profile_photo.name.rsplit(".", 1)[-1].lower()
         content_type = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp"}.get(extension, "application/octet-stream")
@@ -606,6 +643,54 @@ class RegistrationOptionsView(APIView):
         return Response({"school": {"name": school.name, "code": school.code}, "courses": list(Course.objects.filter(school=school, is_active=True).values("id", "name", "code")), "academic_years": list(AcademicYear.objects.filter(school=school).values("id", "name"))})
 
 
+class RegistrationOtpSendView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [RegistrationOtpSendThrottle]
+
+    def post(self, request):
+        from django.core.validators import validate_email
+        from apps.stre import emails as registration_emails
+
+        email = str(request.data.get("email", "")).strip().lower()
+        role = str(request.data.get("role", "")).strip().lower()
+        if role not in (Role.STUDENT, Role.TEACHER):
+            raise ValidationError({"role": "Choose student or teacher registration."})
+        try:
+            validate_email(email)
+        except DjangoValidationError as exc:
+            raise ValidationError({"email": "Enter a valid email address."}) from exc
+        pending = RegistrationRequest.objects.filter(
+            email__iexact=email, status=RegistrationRequest.Status.PENDING
+        ).exists()
+        if User.objects.filter(email__iexact=email).exists() or pending:
+            raise ValidationError({"email": "This email is already linked to an account or pending registration."})
+
+        code = captcha_security.create_otp(email)
+        if not registration_emails.send_otp(email, code, purpose=f"{role} registration"):
+            raise ValidationError({"email": "Could not send the OTP email. Please check the address and try again."})
+        return Response({
+            "detail": f"OTP sent to {email}. It is valid for {captcha_security.OTP_VALID_MINUTES} minutes.",
+            "resend_after": captcha_security.OTP_RESEND_SECONDS,
+        })
+
+
+class RegistrationOtpVerifyView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [RegistrationOtpVerifyThrottle]
+
+    def post(self, request):
+        email = str(request.data.get("email", "")).strip().lower()
+        code = "".join(ch for ch in str(request.data.get("code", "")) if ch.isdigit())
+        if len(code) != 6:
+            raise ValidationError({"code": "Enter the 6-digit OTP from your email."})
+        token = captcha_security.verify_otp(
+            email, code, token_salt=REGISTRATION_EMAIL_TOKEN_SALT
+        )
+        return Response({"email_token": token, "detail": "Email verified."})
+
+
 class RegistrationCreateView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -615,7 +700,7 @@ class RegistrationCreateView(APIView):
     def post(self, request):
         captcha_security.check_captcha_and_turnstile(
             request.data.get("captcha_id"), request.data.get("captcha"),
-            request.data.get("turnstile_token"), request.META.get("REMOTE_ADDR"),
+            request.data.get("turnstile_token"), get_client_ip(request),
         )
         serializer = RegistrationRequestCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -670,7 +755,18 @@ class RegistrationRequestViewSet(viewsets.ModelViewSet):
                 if application.role == Role.STUDENT:
                     Student.objects.create(school=application.school, user=user, admission_no=f"REG-{str(application.pk)[:8].upper()}", roll_no=generated_roll_no, class_level=details["class_level"], date_of_birth=details["date_of_birth"], gender=details.get("gender", ""), caste_category=details.get("caste_category", ""), state_code=details.get("state_code", ""), father_name=details.get("father_name") or details.get("guardian_name", ""), mother_name=details.get("mother_name", ""), guardian_phone=details["guardian_phone"], address=details["address"], is_active=False)
                 else:
-                    Teacher.objects.create(school=application.school, user=user, employee_id=f"REG-{str(application.pk)[:8].upper()}", phone=application.phone, qualification=details["qualification"], is_active=False)
+                    Teacher.objects.create(
+                        school=application.school,
+                        user=user,
+                        employee_id=f"REG-{str(application.pk)[:8].upper()}",
+                        phone=application.phone,
+                        qualification=details["qualification"],
+                        experience=details.get("experience", ""),
+                        gender=details.get("gender", ""),
+                        caste_category=details.get("caste_category", ""),
+                        state_code=details.get("state_code", ""),
+                        is_active=False,
+                    )
                 # Keep Aadhaar only while an application is pending review.
                 details.pop("aadhaar_encrypted", None)
                 application.details = details

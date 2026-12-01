@@ -11,6 +11,8 @@ from .models import RegistrationRequest
 from .pii import encrypt_aadhaar, decrypt_aadhaar
 from apps.core.validators import normalize_mobile, validate_birth_date, validate_person_name
 from apps.core.demographics import CASTE_CATEGORY_CHOICES, STATE_CHOICES
+from apps.stre import security as email_security
+from .email_verification import REGISTRATION_EMAIL_TOKEN_SALT
 
 MAX_IMAGE_DIMENSION = 4000  # pixels, either side
 
@@ -148,6 +150,10 @@ class AccountDirectorySerializer(serializers.ModelSerializer):
             return {
                 "employee_id": profile.employee_id,
                 "qualification": profile.qualification,
+                "experience": profile.get_experience_display() if profile.experience else "",
+                "gender": profile.get_gender_display() if profile.gender else "",
+                "caste_category": profile.get_caste_category_display() if profile.caste_category else "",
+                "state": profile.get_state_code_display() if profile.state_code else "",
                 "joining_date": profile.joining_date,
                 "public_profile": profile.is_public,
                 "profile_active": profile.is_active,
@@ -201,6 +207,7 @@ class RegistrationRequestCreateSerializer(serializers.Serializer):
     school_code = serializers.CharField(max_length=20)
     role = serializers.ChoiceField(choices=[Role.STUDENT, Role.TEACHER])
     email = serializers.EmailField()
+    email_token = serializers.CharField(write_only=True)
     password = serializers.CharField(write_only=True)
     first_name = serializers.CharField(max_length=150)
     last_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
@@ -219,6 +226,7 @@ class RegistrationRequestCreateSerializer(serializers.Serializer):
     course_id = serializers.UUIDField(required=False)
     academic_year_id = serializers.UUIDField(required=False)
     qualification = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    experience = serializers.ChoiceField(choices=Teacher.Experience.choices, required=False, allow_blank=True, default="")
     course_ids = serializers.ListField(child=serializers.UUIDField(), required=False, allow_empty=True)
 
     def validate_profile_photo(self, value):
@@ -252,6 +260,10 @@ class RegistrationRequestCreateSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         attrs["email"] = attrs["email"].lower()
+        email_security.check_email_token(
+            attrs["email"], attrs.pop("email_token", ""),
+            token_salt=REGISTRATION_EMAIL_TOKEN_SALT,
+        )
         school = School.objects.filter(code__iexact=attrs["school_code"], is_active=True).first()
         if not school:
             raise serializers.ValidationError({"school_code": "Enter a valid code for an active school."})
@@ -284,13 +296,13 @@ class RegistrationRequestCreateSerializer(serializers.Serializer):
             if attrs.get("aadhaar_number"):
                 details["aadhaar_encrypted"] = encrypt_aadhaar(attrs["aadhaar_number"])
         else:
-            missing = [name for name in ("phone", "qualification") if not attrs.get(name)]
+            missing = [name for name in ("phone", "qualification", "experience", "gender", "caste_category", "state_code") if not attrs.get(name)]
             if missing:
                 raise serializers.ValidationError({name: "This field is required." for name in missing})
             courses = Course.objects.filter(pk__in=attrs.get("course_ids", []), school=school, is_active=True)
             if not attrs.get("course_ids") or courses.count() != len(set(attrs["course_ids"])):
                 raise serializers.ValidationError({"course_ids": "Select at least one active course from this school."})
-            details = {"qualification": attrs["qualification"], "course_ids": [str(course.pk) for course in courses], "course_names": [course.name for course in courses]}
+            details = {"qualification": attrs["qualification"].strip(), "experience": attrs["experience"], "gender": attrs["gender"], "caste_category": attrs["caste_category"], "state_code": attrs["state_code"], "course_ids": [str(course.pk) for course in courses], "course_names": [course.name for course in courses]}
         attrs["school"] = school
         attrs["details"] = details
         return attrs
@@ -321,6 +333,9 @@ class RegistrationRequestReadSerializer(serializers.ModelSerializer):
         details = data.get("details") or {}
         encrypted = details.pop("aadhaar_encrypted", None)
         if encrypted:
-            details["aadhaar_number"] = decrypt_aadhaar(encrypted)
+            # The admin review UI only needs to confirm the applicant's record.
+            # Do not send the full Aadhaar number to the browser/DevTools.
+            aadhaar = decrypt_aadhaar(encrypted)
+            details["aadhaar_number"] = f"XXXX XXXX {aadhaar[-4:]}" if aadhaar else ""
         data["details"] = details
         return data

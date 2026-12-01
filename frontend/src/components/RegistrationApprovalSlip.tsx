@@ -18,6 +18,10 @@ export type RegistrationApprovalSlipData =
       role: "teacher";
       phone: string;
       qualification: string;
+      experience: string;
+      gender: string;
+      casteCategory: string;
+      state: string;
       courses: string[];
     })
   | (RegistrationSlipBase & {
@@ -131,6 +135,10 @@ export default function RegistrationApprovalSlip({ data }: { data: RegistrationA
             </div>
           </> : <>
             <Field label="Highest qualification" value={data.qualification} />
+            <Field label="Teaching experience" value={data.experience} />
+            <Field label="Gender" value={{ M: "Male", F: "Female", O: "Other" }[data.gender] ?? "—"} />
+            <Field label="Category" value={data.casteCategory} />
+            <Field label="State" value={data.state} />
             <div className="col-span-2 border-b border-slate-300 py-3">
               <p className="text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">Courses the applicant can teach</p>
               <ul className="mt-2 list-disc space-y-1 pl-5 text-sm font-semibold text-slate-900">

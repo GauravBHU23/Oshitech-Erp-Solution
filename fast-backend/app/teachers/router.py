@@ -36,6 +36,7 @@ from app.core.pagination import Page, PageParams, paginate
 from app.core.roles import ADMIN_ONLY, STAFF_ROLES, Role
 from app.core.security.password_validation import validate_password_strength
 from app.core.security.passwords import hash_password
+from app.core.security.rate_limit import shared_ip_rate_limit
 from app.students.models import Student
 from app.teachers.models import Teacher, TeacherRating
 from app.teachers.schemas import TeacherCreate, TeacherOut, TeacherRatingSubmissionIn, TeacherUpdate
@@ -115,7 +116,10 @@ async def create_teacher(
 
 # ---------- Public teacher directory (unauthenticated) ----------
 
-@router.get("/teachers/directory/")
+@router.get(
+    "/teachers/directory/",
+    dependencies=[Depends(shared_ip_rate_limit(scope="public-teacher-directory", limit=60, window_seconds=60))],
+)
 async def public_teacher_directory(
     request: Request,
     params: PageParams = Depends(),

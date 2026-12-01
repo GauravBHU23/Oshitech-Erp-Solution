@@ -1058,30 +1058,40 @@ body:has(.stre-page) .theme-toggle-floating { display: none; }
 }
 @media print { footer, .portal-shell main { padding-bottom: 0 !important; } }
 
-/* Home page hero: cross-fading local Unsplash photos. Photo opacity and the fade
-   overlay below are both deliberately light so the HD photo actually reads as a
-   photo instead of a washed-out haze; the gradient is strongest on the left (under
-   the headline text) and lightest on the right (behind the translucent-but-opaque
-   platform-preview card, which provides its own contrast). */
-@keyframes home-hero-photo-cycle {
-  0%, 2% { opacity: 0; }
-  6%, 19% { opacity: .96; }
-  23%, 100% { opacity: 0; }
-}
-.hero-slideshow { overflow: hidden; }
-.hero-slideshow__photo {
-  position: absolute;
-  inset: 0;
+/* Home page hero video and its contrast overlay. */
+.hero-slideshow {
+  overflow: hidden;
+  background-color: #dbeafe;
+  background-image: url("/video/oshitech-desktop-1920x640-poster.jpg");
   background-position: center;
+  background-repeat: no-repeat;
   background-size: cover;
-  opacity: 0;
-  animation: home-hero-photo-cycle 30s ease-in-out infinite;
 }
-.hero-slideshow__photo--classroom { background-image: url("/images/hero-classroom-1.jpg"); animation-delay: 0s; }
-.hero-slideshow__photo--students { background-image: url("/images/hero-students.jpg"); animation-delay: -6s; }
-.hero-slideshow__photo--classroom-alt { background-image: url("/images/hero-classroom-2.jpg"); animation-delay: -12s; }
-.hero-slideshow__photo--teacher { background-image: url("/images/hero-teacher.jpg"); animation-delay: -18s; }
-.hero-slideshow__photo--study { background-image: url("/images/hero-study.jpg"); animation-delay: -24s; }
+.home-page #overview { min-height: max(520px, 33.3334vw); }
+.hero-slideshow__video {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: block;
+  width: 100%;
+  height: auto;
+  transform: translate(-50%, -50%);
+}
+@media (max-width: 767px) {
+  .hero-slideshow {
+    background-image: url("/video/oshitech-mobile-1080x1100-poster.jpg");
+    background-size: contain;
+  }
+  .home-page #overview { min-height: 0; }
+  .hero-slideshow__video {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    object-fit: contain;
+    transform: none;
+  }
+}
 .hero-slideshow::after {
   position: absolute;
   inset: 0;
@@ -1089,9 +1099,16 @@ body:has(.stre-page) .theme-toggle-floating { display: none; }
   background: linear-gradient(90deg, rgb(248 250 252 / 82%) 0%, rgb(248 250 252 / 55%) 38%, rgb(241 245 249 / 20%) 65%, rgb(241 245 249 / 12%) 100%);
   content: "";
 }
-@media (prefers-reduced-motion: reduce) {
-  .hero-slideshow__photo { animation: none; }
-  .hero-slideshow__photo--classroom { opacity: .78; }
+.home-page #overview .home-hero__description,
+.home-page #overview .home-hero__proof {
+  color: #111827;
+  font-weight: 550;
+  text-shadow: 0 1px 3px rgb(255 255 255 / 90%);
+}
+.home-page #overview .home-hero__secondary {
+  background-color: rgb(255 255 255 / 78%);
+  border-color: rgb(148 163 184 / 70%);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 10%);
 }
 html[data-theme="dark"] .home-page #overview {
   background-color: #0e172a !important;
@@ -1111,7 +1128,14 @@ html[data-theme="dark"] .home-page #overview .home-hero__highlight {
   background-image: linear-gradient(to right, #a5b4fc, #bae6fd, #a5f3fc) !important;
 }
 html[data-theme="dark"] .home-page #overview .home-hero__description,
-html[data-theme="dark"] .home-page #overview .home-hero__proof { color: #cbd5e1 !important; }
+html[data-theme="dark"] .home-page #overview .home-hero__proof {
+  color: #f1f5f9 !important;
+  text-shadow: 0 1px 3px rgb(15 23 42 / 90%);
+}
+html[data-theme="dark"] .home-page #overview .home-hero__description {
+  color: #f1f5f9 !important;
+  text-shadow: 0 1px 3px rgb(15 23 42 / 90%);
+}
 html[data-theme="dark"] .home-page #overview .home-hero__primary {
   background-color: #fff !important;
   color: #172238 !important;
@@ -1125,39 +1149,45 @@ html[data-theme="dark"] .home-page #overview .home-hero__secondary:hover { backg
 
 .home-preview {
   border-color: #cbd5e1;
-  background-color: #fff;
+  background-color: rgb(255 255 255 / 76%);
   box-shadow: 0 28px 80px -32px rgb(15 23 42 / 38%);
+  -webkit-backdrop-filter: blur(16px) saturate(125%);
+  backdrop-filter: blur(16px) saturate(125%);
 }
 .home-preview__glow { background: linear-gradient(135deg, rgb(99 102 241 / 26%), rgb(129 140 248 / 12%), rgb(6 182 212 / 18%)); }
 .home-preview__header,
-.home-preview__sidebar { border-color: #e2e8f0; }
+.home-preview__sidebar { border-color: rgb(148 163 184 / 35%); background-color: rgb(255 255 255 / 48%); }
 .home-preview__brand,
 .home-preview__heading { color: #172238; }
-.home-preview__muted { color: #64748b; }
+.home-preview__muted { color: #475569; }
 .home-preview__badge { border-color: #bbf7d0; background-color: #f0fdf4; color: #15803d; }
 .home-preview__nav-item { color: #64748b; }
 .home-preview__nav-item.is-active { background-color: #e0e7ff; color: #3730a3; }
-.home-preview__card { border-color: #e2e8f0; background-color: #f8fafc; }
+.home-preview__card { border-color: rgb(148 163 184 / 38%); background-color: rgb(248 250 252 / 72%); }
 .home-preview__card-title { color: #334155; }
 .home-preview__icon--indigo { background-color: #eef2ff; color: #4f46e5; }
 .home-preview__icon--sky { background-color: #f0f9ff; color: #0284c7; }
 .home-preview__icon--violet { background-color: #f5f3ff; color: #7c3aed; }
 .home-preview__icon--amber { background-color: #fffbeb; color: #b45309; }
-.home-preview__workflow { border-color: #e2e8f0; background-color: #f8fafc; }
+.home-preview__workflow { border-color: rgb(148 163 184 / 38%); background-color: rgb(248 250 252 / 66%); }
 .home-preview__workflow-title { color: #334155; }
 .home-preview__workflow-step { background-color: #fff; color: #475569; }
 .home-preview__arrow { color: #4f46e5; }
 html[data-theme="dark"] .home-preview {
   border-color: rgb(255 255 255 / 15%);
-  background-color: #111b30;
+  background-color: rgb(17 27 48 / 80%);
   box-shadow: 0 28px 80px -32px rgb(30 41 59 / 80%);
+  -webkit-backdrop-filter: blur(16px) saturate(125%);
+  backdrop-filter: blur(16px) saturate(125%);
 }
 html[data-theme="dark"] .home-preview__glow { background: linear-gradient(135deg, rgb(139 92 246 / 30%), rgb(99 102 241 / 14%), rgb(34 211 238 / 18%)); }
 html[data-theme="dark"] .home-preview__header,
 html[data-theme="dark"] .home-preview__sidebar { border-color: rgb(255 255 255 / 8%); }
+html[data-theme="dark"] .home-preview__header { background-color: rgb(17 27 48 / 48%); }
+html[data-theme="dark"] .home-preview__sidebar { background-color: rgb(17 27 48 / 68%); }
 html[data-theme="dark"] .home-preview__brand,
 html[data-theme="dark"] .home-preview__heading { color: #f8fafc; }
-html[data-theme="dark"] .home-preview__muted { color: #64748b; }
+html[data-theme="dark"] .home-preview__muted { color: #b1bfd4; }
 html[data-theme="dark"] .home-preview__badge { border-color: rgb(110 231 183 / 15%); background-color: rgb(110 231 183 / 10%); color: #a7f3d0; }
 html[data-theme="dark"] .home-preview__nav-item { color: #64748b; }
 html[data-theme="dark"] .home-preview__nav-item.is-active { background-color: rgb(99 102 241 / 20%); color: #fff; }
@@ -1171,6 +1201,23 @@ html[data-theme="dark"] .home-preview__workflow { border-color: rgb(255 255 255 
 html[data-theme="dark"] .home-preview__workflow-title { color: #cbd5e1; }
 html[data-theme="dark"] .home-preview__workflow-step { background-color: rgb(255 255 255 / 5%); color: #94a3b8; }
 html[data-theme="dark"] .home-preview__arrow { color: #a5b4fc; }
+
+@media (max-width: 640px) {
+  .home-preview {
+    background-color: rgb(255 255 255 / 84%);
+    -webkit-backdrop-filter: blur(13px) saturate(125%);
+    backdrop-filter: blur(13px) saturate(125%);
+  }
+  .home-preview__sidebar { background-color: rgb(255 255 255 / 66%); }
+  .home-preview__card,
+  .home-preview__workflow { background-color: rgb(248 250 252 / 82%); }
+  .home-preview__card-title { font-size: 12px; }
+  .home-preview__card .home-preview__muted { font-size: 10px; }
+  html[data-theme="dark"] .home-preview { background-color: rgb(17 27 48 / 86%); }
+  html[data-theme="dark"] .home-preview__sidebar { background-color: rgb(17 27 48 / 72%); }
+  html[data-theme="dark"] .home-preview__card,
+  html[data-theme="dark"] .home-preview__workflow { background-color: rgb(17 27 48 / 78%); }
+}
 
 /* Portal login panels: one themed photo per portal (set inline via portal.photo in
    PortalLoginForm.tsx), darkened by this shade gradient so the overlaid text stays

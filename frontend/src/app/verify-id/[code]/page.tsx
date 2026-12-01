@@ -6,11 +6,10 @@ import Icon from "@/components/Icon";
 import { NGROK_SKIP_BROWSER_WARNING_HEADERS } from "@/lib/api";
 
 type Verification = {
+  found: boolean;
   valid: boolean;
-  holder_name?: string;
   holder_type?: string;
   school?: string;
-  class_level?: string;
   valid_until?: string;
   status?: "active" | "inactive" | "revoked";
 } | null;
@@ -23,11 +22,11 @@ export default function VerifyIdPage() {
     fetch(`/api/v1/id-cards/verify/${encodeURIComponent(code)}/`, { headers: NGROK_SKIP_BROWSER_WARNING_HEADERS })
       .then((response) => response.json())
       .then(setResult)
-      .catch(() => setResult({ valid: false }))
+      .catch(() => setResult({ found: false, valid: false }))
       .finally(() => setLoading(false));
   }, [code]);
 
-  const found = !!result?.holder_name;
+  const found = !!result?.found;
   const reason = result?.status === "revoked" ? "This card has been revoked by the school." : "This card has expired or the holder is no longer active.";
 
   return (
@@ -53,8 +52,7 @@ export default function VerifyIdPage() {
             <h1 className="mt-2 text-2xl font-semibold text-slate-900">{result?.valid ? "Valid identity card" : "Card is not valid"}</h1>
             {!result?.valid && <p className="mt-2 text-sm leading-6 text-slate-500">{reason}</p>}
             <div className="mt-6 rounded-2xl border border-slate-100 bg-slate-50 p-4 text-left">
-              <p className="text-base font-semibold text-slate-900">{result?.holder_name}</p>
-              <p className="mt-1 text-sm text-slate-600">{[result?.holder_type, result?.class_level].filter(Boolean).join(" · ")}</p>
+              <p className="text-base font-semibold text-slate-900">Verified {result?.holder_type?.toLowerCase() || "identity"} card</p>
               <p className="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">School</p>
               <p className="mt-1 text-sm text-slate-700">{result?.school}</p>
               {result?.valid_until && (

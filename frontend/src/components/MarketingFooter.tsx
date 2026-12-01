@@ -20,7 +20,7 @@ export default function MarketingFooter() {
           <p className="mt-4 text-xs leading-6 text-slate-600">One connected workspace for school academics, teachers, students and examinations.</p>
           <div className="marketing-footer__notice mt-4 flex max-w-sm items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5">
             <Icon name="shield" size={15} className="marketing-footer__notice-icon mt-0.5 shrink-0 text-indigo-600" />
-            <p className="text-[11px] leading-5 text-slate-600">Student and teacher registrations need school approval. For admin or exam-controller access, contact your school office.</p>
+            <p className="text-[11px] leading-5 text-slate-600">Student and teacher registrations need school approval. Parent accounts are created and linked to children by the school.</p>
           </div>
         </div>
         <div>
@@ -42,6 +42,7 @@ export default function MarketingFooter() {
             <li><Link href="/#notices" className="text-xs text-slate-600 transition hover:text-indigo-700">Upcoming Exams</Link></li>
             <li><Link href="/login/student" className="text-xs text-slate-600 transition hover:text-indigo-700">Student Login Portal</Link></li>
             <li><Link href="/login/teacher" className="text-xs text-slate-600 transition hover:text-indigo-700">Teacher Admin Portal</Link></li>
+            <li><Link href="/login/parent" className="text-xs text-slate-600 transition hover:text-indigo-700">Parent Login Portal</Link></li>
             <li><Link href="/login/school-admin" className="text-xs text-slate-600 transition hover:text-indigo-700">School Admin Portal</Link></li>
             <li><Link href="/login/super-admin" className="text-xs text-slate-600 transition hover:text-indigo-700">Super Admin Portal</Link></li>
             <li><Link href="/login/exam-controller" className="text-xs text-slate-600 transition hover:text-indigo-700">Exam Controller Admin Portal</Link></li>

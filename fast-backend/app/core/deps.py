@@ -21,6 +21,7 @@ from app.core.security import csrf
 from app.core.security.jwt import TokenError, auth_time_expired, decode_token
 from app.core.security.sessions import touch_session
 from app.db.base import get_db
+from app.schools.models import School
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
@@ -47,10 +48,12 @@ async def get_current_user(
     db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> AuthenticatedUser:
-    auth_header = request.headers.get("authorization", "")
-    via_header = auth_header.lower().startswith("bearer ")
-    if via_header:
+    auth_header = request.headers.get("authorization")
+    via_header = auth_header is not None
+    if via_header and auth_header.lower().startswith("bearer "):
         raw = auth_header[7:].strip()
+    elif via_header:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, {"detail": "Invalid authorization header."})
     else:
         raw = request.cookies.get(settings.auth_cookie_access)
 
@@ -71,12 +74,15 @@ async def get_current_user(
         except csrf.CsrfError as exc:
             raise HTTPException(status.HTTP_403_FORBIDDEN, {"detail": f"CSRF check failed: {exc}"})
 
-    if not await touch_session(payload.get("user_id"), payload.get("sid")):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, {"detail": "Your session has expired. Please sign in again."})
-
     user_id = payload.get("user_id")
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if user is None or not user.is_active:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, {"detail": "Your session has expired. Please sign in again."})
+    if user.school_id:
+        school_active = await db.scalar(select(School.is_active).where(School.id == user.school_id))
+        if not school_active:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, {"detail": "Your school account is inactive."})
+    if not await touch_session(payload.get("user_id"), payload.get("sid")):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, {"detail": "Your session has expired. Please sign in again."})
 
     return AuthenticatedUser(user, payload)

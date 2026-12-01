@@ -51,7 +51,11 @@ class StudentSerializer(UserBackedSerializer):
         classroom = attrs.get("classroom", getattr(self.instance, "classroom", None))
         if classroom is not None and "classroom" in attrs:
             limit = classroom.capacity or 0
-            taken = classroom.students.exclude(pk=getattr(self.instance, "pk", None)).count()
+            cached_counts = self.context.get("_classroom_student_counts")
+            if cached_counts is not None:
+                taken = cached_counts.get(classroom.pk, 0)
+            else:
+                taken = classroom.students.exclude(pk=getattr(self.instance, "pk", None)).count()
             if limit and taken >= limit:
                 raise serializers.ValidationError({"classroom": f"This classroom is full ({limit} students)."})
         return attrs

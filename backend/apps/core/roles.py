@@ -6,6 +6,7 @@ class Role(models.TextChoices):
     SCHOOL_ADMIN = "school_admin", "School Admin"
     TEACHER = "teacher", "Teacher"
     STUDENT = "student", "Student"
+    PARENT = "parent", "Parent"
     EXAM_CONTROLLER = "exam_controller", "Exam Controller"
     STRE_ADMIN = "stre_admin", "Exam Portal Admin"  # STRE (talent exam) portal; school data se alag
 

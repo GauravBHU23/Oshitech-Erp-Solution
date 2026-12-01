@@ -4,6 +4,18 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { Paginated, Row } from "@/lib/types";
 
+async function fetchAll(path: string): Promise<Row[]> {
+  const rows: Row[] = [];
+  const separator = path.includes("?") ? "&" : "?";
+  let page = 1;
+  while (true) {
+    const result = await api<Paginated<Row>>(`${path}${separator}page_size=200&page=${page}`);
+    rows.push(...result.results);
+    if (!result.next) return rows;
+    page += 1;
+  }
+}
+
 function formatDate(value: unknown) {
   if (typeof value !== "string" || !value) return "—";
   return new Date(`${value}T00:00:00`).toLocaleDateString("en-IN", {
@@ -34,29 +46,38 @@ export default function AdmitCardsPage() {
   const [origin, setOrigin] = useState("");
 
   useEffect(() => {
-    api<Paginated<Row>>("/exams/exams/?page_size=200").then((d) => setExams(d.results)).catch(() => {});
-    api<Paginated<Row>>("/academics/subjects/?page_size=200")
-      .then((d) => setSubjects(Object.fromEntries(d.results.map((s) => [s.id, s.name]))))
-      .catch(() => {});
-    api<Paginated<Row>>("/academics/courses/?page_size=200")
-      .then((d) => setCourses(Object.fromEntries(d.results.map((c) => [c.id, c.name]))))
-      .catch(() => {});
+    Promise.all([
+      fetchAll("/exams/exams/"),
+      fetchAll("/academics/subjects/"),
+      fetchAll("/academics/courses/"),
+    ]).then(([examRows, subjectRows, courseRows]) => {
+      setExams(examRows);
+      setSubjects(Object.fromEntries(subjectRows.map((subject) => [subject.id, subject.name])));
+      setCourses(Object.fromEntries(courseRows.map((course) => [course.id, course.name])));
+    }).catch(() => {});
   }, []);
 
   useEffect(() => {
     setCards(null);
     setError("");
-    const qs = examId ? `&exam=${examId}` : "";
-    api<Paginated<Row>>(`/exams/admit-cards/?page_size=200${qs}`)
-      .then(async (d) => {
-        setCards(d.results);
-        const ids = Array.from(new Set(d.results.map((c) => c.exam as string)));
-        const entries = await Promise.all(
-          ids.map(async (id) => [id, (await api<Paginated<Row>>(`/exams/schedules/?exam=${id}&page_size=200`)).results] as const)
-        );
-        setSchedules(Object.fromEntries(entries));
+    let active = true;
+    const examFilter = examId ? `?exam=${encodeURIComponent(examId)}` : "";
+    Promise.all([
+      fetchAll(`/exams/admit-cards/${examFilter}`),
+      fetchAll(`/exams/schedules/${examFilter}`),
+    ])
+      .then(([cardRows, scheduleRows]) => {
+        if (!active) return;
+        setCards(cardRows);
+        const grouped: Record<string, Row[]> = {};
+        for (const schedule of scheduleRows) {
+          const id = String(schedule.exam);
+          (grouped[id] ??= []).push(schedule);
+        }
+        setSchedules(grouped);
       })
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Unable to load admit cards."));
+      .catch((e) => { if (active) setError(e instanceof ApiError ? e.message : "Unable to load admit cards."); });
+    return () => { active = false; };
   }, [examId]);
 
   useEffect(() => {

@@ -14,7 +14,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.core.audit import log_action
+from apps.core.audit import get_client_ip, log_action
 from apps.core.throttles import AtomicAnonRateThrottle
 
 from . import security
@@ -111,7 +111,7 @@ def result_payload(res, full=True):
     if full:
         data.update({
             "father_name": reg.father_name, "school_name": reg.school_name, "class_level": reg.class_level, "subject": reg.subject,
-            "certificate_code": res.certificate_code if res.award else "", "access_token": reg.access_token,
+            "certificate_code": res.certificate_code if res.award else "",
             "published_at": exam.results_published_at,
         })
     return data
@@ -326,20 +326,20 @@ def _published_result(reg):
 
 
 class PublicResultView(APIView):
-    """Roll no + mobile + captcha se, ya status page ke token se result."""
+    """Roll no + mobile + captcha se, ya POST body token se result."""
 
     permission_classes = [AllowAny]
     authentication_classes = []
     throttle_classes = [ResultThrottle]
 
-    def get(self, request):
-        reg = get_object_or_404(StreRegistration.objects.select_related("exam"), access_token=str(request.query_params.get("token", "")))
-        return Response(result_payload(_published_result(reg)))
-
     def post(self, request):
+        token = str(request.data.get("token", ""))
+        if token:
+            reg = get_object_or_404(StreRegistration.objects.select_related("exam"), access_token=token)
+            return Response(result_payload(_published_result(reg)))
         security.check_captcha_and_turnstile(
             request.data.get("captcha_id"), request.data.get("captcha"),
-            request.data.get("turnstile_token"), request.META.get("REMOTE_ADDR"),
+            request.data.get("turnstile_token"), get_client_ip(request),
         )
         roll = str(request.data.get("roll_no", "")).strip().upper()
         mobile = re.sub(r"\D", "", str(request.data.get("mobile", "")))[-10:]
@@ -360,4 +360,4 @@ class CertificateVerifyView(APIView):
         res = StreResult.objects.select_related("registration", "exam").filter(certificate_code=str(code).upper(), exam__results_published=True).first()
         if res is None or not res.award:
             return Response({"valid": False}, status=404)
-        return Response({"valid": True, **result_payload(res, full=False), "award": res.award})
+        return Response({"valid": True, **result_payload(res, full=False), "certificate_code": res.certificate_code, "award": res.award})

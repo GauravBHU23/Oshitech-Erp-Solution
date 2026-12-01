@@ -12,8 +12,7 @@ upstream backend_pool {
 }
 
 upstream fast_backend_pool {
-    zone fast_backend_pool 64k;
-    server fast-backend:8000 resolve;
+    server 172.30.0.3:8000;
     keepalive 32;
 }
 
@@ -27,6 +26,36 @@ server {
     server_tokens off;
     client_max_body_size 20m;
 
+    # The public DNS for oshitech.in is proxied through Cloudflare. Trust the
+    # X-Forwarded-Proto and CF-Connecting-IP values only on requests arriving
+    # from Cloudflare; reject direct-origin requests before they reach an app.
+    # Keep this list in sync with https://www.cloudflare.com/ips/ when changed.
+    allow 127.0.0.1;
+    allow ::1;
+    allow 103.21.244.0/22;
+    allow 103.22.200.0/22;
+    allow 103.31.4.0/22;
+    allow 104.16.0.0/13;
+    allow 104.24.0.0/14;
+    allow 108.162.192.0/18;
+    allow 131.0.72.0/22;
+    allow 141.101.64.0/18;
+    allow 162.158.0.0/15;
+    allow 172.64.0.0/13;
+    allow 173.245.48.0/20;
+    allow 188.114.96.0/20;
+    allow 190.93.240.0/20;
+    allow 197.234.240.0/22;
+    allow 198.41.128.0/17;
+    allow 2400:cb00::/32;
+    allow 2606:4700::/32;
+    allow 2803:f800::/32;
+    allow 2405:b500::/32;
+    allow 2405:8100::/32;
+    allow 2a06:98c0::/29;
+    allow 2c0f:f248::/32;
+    deny all;
+
     gzip on;
     gzip_vary on;
     gzip_proxied any;
@@ -39,8 +68,9 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+        proxy_set_header X-Real-IP $http_cf_connecting_ip;
+        proxy_set_header X-Forwarded-For $http_cf_connecting_ip;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
     }
 
@@ -53,8 +83,9 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+        proxy_set_header X-Real-IP $http_cf_connecting_ip;
+        proxy_set_header X-Forwarded-For $http_cf_connecting_ip;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
     }
 
@@ -63,8 +94,9 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+        proxy_set_header X-Real-IP $http_cf_connecting_ip;
+        proxy_set_header X-Forwarded-For $http_cf_connecting_ip;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
     }
 

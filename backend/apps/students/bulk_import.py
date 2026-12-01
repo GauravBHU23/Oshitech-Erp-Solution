@@ -1,18 +1,24 @@
 """Students ka bulk admission: Excel (.xlsx) / CSV file -> check (dry run) -> background me accounts banana."""
 import csv
+import base64
+import hashlib
 import io
+import json
 import re
 import secrets
-import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from uuid import UUID
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
 from django.db import close_old_connections, transaction
+from django.db.models import Count
+from django.db.models.functions import Lower
 from django.utils import timezone
+from cryptography.fernet import Fernet
 from rest_framework.exceptions import ValidationError
 
 from apps.academics.models import ClassRoom
@@ -160,10 +166,25 @@ def validate_rows(request, school, rows):
     for room in ClassRoom.objects.filter(school=school, academic_year__is_current=True).select_related("course"):
         level = room.course.name.lower().replace("class", "").strip()
         rooms[(level, room.section.strip().lower())] = room
+    classroom_ids = [room.pk for room in rooms.values()]
+    classroom_counts = dict(
+        Student.objects.filter(classroom_id__in=classroom_ids)
+        .values("classroom_id").annotate(total=Count("pk"))
+        .values_list("classroom_id", "total")
+    )
     seats = {}
     existing_adm = set(Student.objects.filter(school=school).values_list("admission_no", flat=True))
     adm_count = Counter(_text(v.get("admission_no")) for _, v in rows)
     email_count = Counter(_text(v.get("email")).lower() for _, v in rows if _text(v.get("email")))
+    candidate_emails = {
+        (_text(values.get("email")) or _login_id(_text(values.get("admission_no")), school)).lower()
+        for _, values in rows
+    }
+    existing_emails = set(
+        User.objects.annotate(email_lower=Lower("email"))
+        .filter(email_lower__in=candidate_emails)
+        .values_list("email_lower", flat=True)
+    )
 
     valid, errors = [], []
     for line, values in rows:
@@ -205,12 +226,16 @@ def validate_rows(request, school, rows):
             if room is None:
                 problems["section"] = f"No Class {level} - {section.upper()} classroom in the current session."
             else:
-                seats[room.pk] = seats.get(room.pk, room.students.count()) + 1
+                seats[room.pk] = seats.get(room.pk, classroom_counts.get(room.pk, 0)) + 1
                 if room.capacity and seats[room.pk] > room.capacity:
                     problems["section"] = f"Class {level} - {section.upper()} is full ({room.capacity} seats)."
                 data["classroom"] = str(room.pk)
         data = {k: v for k, v in data.items() if v != ""}
-        ser = StudentSerializer(data=data, context={"request": request})
+        ser = StudentSerializer(data=data, context={
+            "request": request,
+            "existing_emails": existing_emails,
+            "_classroom_student_counts": classroom_counts,
+        })
         if not ser.is_valid():
             for field, msgs in ser.errors.items():
                 msg = msgs[0] if isinstance(msgs, list) else msgs
@@ -231,20 +256,85 @@ def preview(valid, errors, total):
     return {"total": total, "valid": len(valid), "invalid": len(errors), "errors": errors[:300], "preview": sample}
 
 
-def _create_all(job_id, school_id, valid, background=False):
+def _serialize_valid(valid):
+    """Convert validated rows to JSON-safe Celery task arguments."""
+    serialized = []
+    for item in valid:
+        data = {}
+        for key, value in item["data"].items():
+            if isinstance(value, ClassRoom):
+                data[key] = {"model": "classroom", "id": str(value.pk)}
+            elif isinstance(value, (date, datetime)):
+                data[key] = value.isoformat()
+            elif isinstance(value, UUID):
+                data[key] = str(value)
+            else:
+                data[key] = value
+        serialized.append({
+            "row": item["row"], "data": data, "password": item["password"],
+            "generated": item["generated"], "room_id": str(item["room"].pk) if item["room"] else None,
+        })
+    return serialized
+
+
+def _deserialize_valid(serialized, school_id):
+    room_ids = {item["room_id"] for item in serialized if item.get("room_id")}
+    classrooms = {
+        str(room.pk): room
+        for room in ClassRoom.objects.filter(pk__in=room_ids, school_id=school_id)
+    }
+    if len(classrooms) != len(room_ids):
+        raise ValueError("A classroom for this import no longer exists.")
+
+    valid = []
+    for item in serialized:
+        data = dict(item["data"])
+        for key, value in list(data.items()):
+            if isinstance(value, dict) and value.get("model") == "classroom":
+                data[key] = classrooms.get(value["id"])
+                if data[key] is None:
+                    raise ValueError("A classroom for this import no longer exists.")
+            elif key == "date_of_birth" and value:
+                data[key] = date.fromisoformat(value)
+        valid.append({
+            "row": item["row"], "data": data, "password": item["password"],
+            "generated": item["generated"], "room": classrooms.get(item.get("room_id")),
+        })
+    return valid
+
+
+def _import_payload_cipher():
+    # Keep passwords encrypted in the persistent Celery/Redis queue.
+    key = base64.urlsafe_b64encode(
+        hashlib.sha256((settings.SECRET_KEY + ":student-import-task").encode()).digest()
+    )
+    return Fernet(key)
+
+
+def _decrypt_import_payload(encrypted_payload):
+    return json.loads(_import_payload_cipher().decrypt(encrypted_payload.encode()).decode())
+
+
+def _create_all(job_id, school_id, serialized_valid, background=False, raise_on_error=False):
     """Background: pehle passwords hash (slow, parallel), phir ek transaction me sab accounts."""
     if background:
         close_old_connections()
-    job = StudentImportJob.objects.get(pk=job_id)
     try:
+        valid = _deserialize_valid(serialized_valid, school_id)
+        job = StudentImportJob.objects.get(pk=job_id)
+        if job.status == StudentImportJob.Status.DONE:
+            return
         hashes = [None] * len(valid)
         with ThreadPoolExecutor(max_workers=4) as pool:
             for i, h in enumerate(pool.map(lambda v: make_password(v["password"]), valid)):
                 hashes[i] = h
-                if i % 10 == 9 or i == len(valid) - 1:
+                if i % 50 == 49 or i == len(valid) - 1:
                     StudentImportJob.objects.filter(pk=job_id).update(done=i + 1)
         credentials = []
         with transaction.atomic():
+            job = StudentImportJob.objects.select_for_update().get(pk=job_id)
+            if job.status == StudentImportJob.Status.DONE:
+                return
             for v, pw_hash in zip(valid, hashes):
                 d = dict(v["data"])
                 for k in ("password", "profile_photo"):
@@ -261,26 +351,43 @@ def _create_all(job_id, school_id, valid, background=False):
                     "section": v["room"].section if v["room"] else "", "email": user.email,
                     "password": v["password"] if v["generated"] else "(as given in file)",
                 })
-        job.credentials = credentials
-        job.status = StudentImportJob.Status.DONE
-        job.done = len(valid)
-        job.save(update_fields=["credentials", "status", "done", "updated_at"])
-    except Exception as exc:  # noqa: BLE001 — job fail dikhana hai, server crash nahi
-        job.status = StudentImportJob.Status.FAILED
-        job.error = "Import failed and nothing was saved. " + (str(exc)[:300] or exc.__class__.__name__)
-        job.save(update_fields=["status", "error", "updated_at"])
+            job.credentials = credentials
+            job.status = StudentImportJob.Status.DONE
+            job.done = len(valid)
+            job.save(update_fields=["credentials", "status", "done", "updated_at"])
+    except Exception:  # noqa: BLE001 — job fail dikhana hai, server crash nahi
+        StudentImportJob.objects.filter(pk=job_id).exclude(status=StudentImportJob.Status.DONE).update(
+            status=StudentImportJob.Status.FAILED,
+            error="Import failed and nothing was saved. Please review the file and try again.",
+        )
+        if raise_on_error:
+            raise
     finally:
         if background:
             close_old_connections()
 
 
 def start_import(request, school, valid, file_name):
+    task_payload = _serialize_valid(valid)
     job = StudentImportJob.objects.create(school=school, file_name=file_name[:200], total=len(valid), created_by=request.user)
     if getattr(settings, "STUDENT_IMPORT_SYNC", False):
-        _create_all(job.pk, school.pk, valid)
+        _create_all(str(job.pk), str(school.pk), task_payload)
         job.refresh_from_db()
     else:
-        transaction.on_commit(lambda: threading.Thread(target=_create_all, args=(job.pk, school.pk, valid), kwargs={"background": True}, daemon=True).start())
+        from .tasks import create_student_import
+
+        encrypted_payload = _import_payload_cipher().encrypt(json.dumps(task_payload).encode()).decode()
+
+        def enqueue():
+            try:
+                create_student_import.delay(str(job.pk), str(school.pk), encrypted_payload)
+            except Exception:
+                StudentImportJob.objects.filter(
+                    pk=job.pk, status=StudentImportJob.Status.RUNNING
+                ).update(status=StudentImportJob.Status.FAILED, error="Import queue is unavailable. Please retry later.")
+                raise
+
+        transaction.on_commit(enqueue)
     return job
 
 

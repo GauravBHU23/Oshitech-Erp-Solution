@@ -437,7 +437,9 @@ class WebsiteLiveChatTests(APITestCase):
         ticket = SupportRequest.objects.get(pk=started.data["id"])
         access_token = started.data["access_token"]
         self.assertNotEqual(ticket.chat_token_hash, access_token)
-        self.assertEqual(len(started.data["messages"]), 1)
+        self.assertEqual(len(started.data["messages"]), 2)
+        self.assertEqual(started.data["messages"][1]["sender_type"], "staff")
+        self.assertEqual(started.data["messages"][1]["sender_name"], "Oshitech Assistant")
 
         messages_url = f"/api/v1/live-chat/{ticket.pk}/messages/"
         denied = self.client.get(messages_url)
@@ -469,12 +471,63 @@ class WebsiteLiveChatTests(APITestCase):
         self.assertEqual(thread.status_code, 200, thread.data)
         self.assertEqual(
             [message["sender_type"] for message in thread.data],
-            ["visitor", "visitor", "staff"],
+            ["visitor", "staff", "visitor", "staff", "staff"],
         )
         self.assertEqual(thread.data[-1]["body"], "A member of our team can help you sign in.")
-        self.assertEqual(SupportMessage.objects.filter(conversation=ticket).count(), 2)
+        self.assertEqual(SupportMessage.objects.filter(conversation=ticket).count(), 4)
         ticket.refresh_from_db()
         self.assertEqual(ticket.status, SupportRequest.Status.IN_PROGRESS)
+
+    def test_chat_close_can_reopen_before_server_purge(self):
+        started = self.start_chat()
+        ticket = SupportRequest.objects.get(pk=started.data["id"])
+        headers = {"HTTP_X_CHAT_TOKEN": started.data["access_token"]}
+        close_url = f"/api/v1/live-chat/{ticket.pk}/close/"
+
+        response = self.client.post(close_url, {}, format="json", **headers)
+        self.assertEqual(response.status_code, 204)
+        ticket.refresh_from_db()
+        self.assertIsNotNone(ticket.chat_closed_at)
+
+        response = self.client.get(
+            f"/api/v1/live-chat/{ticket.pk}/messages/", **headers
+        )
+        self.assertEqual(response.status_code, 200)
+        ticket.refresh_from_db()
+        self.assertIsNone(ticket.chat_closed_at)
+
+    def test_expired_closed_website_chat_is_purged(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.core.tasks import purge_expired_website_chats
+
+        expired = SupportRequest.objects.create(
+            email="expired@example.com",
+            category=SupportRequest.Category.CONTACT,
+            subject="Website live chat",
+            message="Old conversation",
+            chat_token_hash="hashed-chat-token",
+            chat_closed_at=timezone.now() - timedelta(minutes=6),
+        )
+        open_chat = SupportRequest.objects.create(
+            email="open@example.com",
+            category=SupportRequest.Category.CONTACT,
+            subject="Website live chat",
+            message="Current conversation",
+            chat_token_hash="another-hash",
+        )
+
+        purge_expired_website_chats.run()
+
+        self.assertFalse(SupportRequest.objects.filter(pk=expired.pk).exists())
+        self.assertTrue(SupportRequest.objects.filter(pk=open_chat.pk).exists())
+
+    def test_chat_close_requires_valid_token(self):
+        started = self.start_chat()
+        response = self.client.post(
+            f"/api/v1/live-chat/{started.data['id']}/close/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, 403)
 
     def test_school_admin_cannot_read_global_guest_chat(self):
         started = self.start_chat()
@@ -549,6 +602,8 @@ class AuthTests(APITestCase):
             "date_of_birth": "2010-01-01",
             "father_name": "Ramesh Verma",
             "mother_name": "Anita Verma",
+            "caste_category": "general",
+            "state_code": "9",
             "guardian_phone": "9876543210",
             "address": "School Road",
             "course_id": str(self.data["course"].id),
@@ -575,6 +630,37 @@ class AuthTests(APITestCase):
         inactive_login = self.client.post("/api/v1/auth/login/", login_payload("new-student@a.com", PW), format="json")
         self.assertEqual(inactive_login.status_code, 403)
         self.assertIn("assign your classroom and activate", inactive_login.data["detail"])
+
+    def test_teacher_registration_saves_demographic_fields_on_approval(self):
+        from apps.stre.security import make_test_captcha_fields
+
+        application = self.client.post("/api/v1/auth/register/", {
+            "school_code": self.data["school"].code,
+            "role": Role.TEACHER,
+            "email": "new-teacher@a.com",
+            "password": PW,
+            "first_name": "New",
+            "last_name": "Teacher",
+            "phone": "9876543210",
+            "qualification": "M.Ed",
+            "gender": "F",
+            "caste_category": "obc",
+            "state_code": "9",
+            "course_ids": [str(self.data["course"].id)],
+            **make_test_captcha_fields(),
+        }, format="json")
+        self.assertEqual(application.status_code, 201, application.data)
+
+        self.client.force_authenticate(self.user)
+        approved = self.client.post(
+            f"/api/v1/auth/registration-requests/{application.data['id']}/approve/"
+        )
+        self.assertEqual(approved.status_code, 200, approved.data)
+        teacher = Teacher.objects.get(user__email="new-teacher@a.com")
+        self.assertEqual(
+            (teacher.gender, teacher.caste_category, teacher.state_code),
+            ("F", "obc", "9"),
+        )
 
 
 class ExamSecurityTests(APITestCase):

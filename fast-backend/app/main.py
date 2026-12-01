@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from app.academics.router import (
     academic_year_router, classroom_router, course_router, extra_router as academics_extra_router,
@@ -12,7 +13,7 @@ from app.academics.router import (
 )
 from app.accounts.router_auth import router as auth_router
 from app.attendance.router import router as attendance_router
-from app.config import get_settings
+from app.config import get_settings, validate_production_security
 from app.core.errors import register_exception_handlers
 from app.db.base import engine
 from app.teachers.router import router as teachers_router
@@ -49,11 +50,19 @@ if settings.sentry_dsn:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    validate_production_security(settings)
     yield
     await engine.dispose()
 
 
-app = FastAPI(title="Oshitech Education ERP API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(
+    title="Oshitech Education ERP API",
+    version="1.0.0",
+    lifespan=lifespan,
+    docs_url="/docs" if settings.debug else None,
+    redoc_url="/redoc" if settings.debug else None,
+    openapi_url="/openapi.json" if settings.debug else None,
+)
 
 register_exception_handlers(app)
 
@@ -61,9 +70,10 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_allowed_origins_list,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-CSRFToken", "ngrok-skip-browser-warning"],
 )
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts_list)
 
 app.include_router(auth_router, prefix="/api/v1/auth", tags=["auth"])
 

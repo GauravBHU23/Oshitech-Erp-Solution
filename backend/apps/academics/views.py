@@ -110,7 +110,9 @@ class SubjectViewSet(_Base):
 
 
 class ClassRoomViewSet(_Base):
-    queryset = ClassRoom.objects.select_related("course", "academic_year", "class_teacher__user")
+    queryset = ClassRoom.objects.select_related(
+        "course", "academic_year", "class_teacher__user"
+    ).order_by("course__name", "academic_year__start_date", "section", "pk")
     serializer_class = s.ClassRoomSerializer
     filterset_fields = ["course", "academic_year", "class_teacher"]
 

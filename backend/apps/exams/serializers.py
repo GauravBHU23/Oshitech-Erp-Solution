@@ -1,10 +1,29 @@
 from rest_framework import serializers
 
 from apps.core.serializers import TenantSerializer
+from apps.students.models import Student
+from apps.academics.models import Subject
 
 from .models import AdmitCard, Exam, ExamSchedule, Result
 
 RO = ["id", "school", "created_at", "updated_at"]
+
+
+class CachedResultReferenceField(serializers.PrimaryKeyRelatedField):
+    """Use preloaded references in bulk marks requests; use normal lookup elsewhere."""
+
+    def to_internal_value(self, data):
+        cached = self.context.get("_result_reference_cache")
+        if cached is None or self.field_name not in cached:
+            return super().to_internal_value(data)
+        try:
+            key = self.pk_field.to_internal_value(data) if self.pk_field else data
+            instance = cached[self.field_name].get(key)
+        except (TypeError, ValueError):
+            instance = None
+        if instance is None:
+            self.fail("does_not_exist", pk_value=data)
+        return instance
 
 
 class ExamSerializer(TenantSerializer):
@@ -95,6 +114,9 @@ class AdmitCardSerializer(serializers.ModelSerializer):
 
 
 class ResultSerializer(TenantSerializer):
+    exam = CachedResultReferenceField(queryset=Exam.objects.all())
+    student = CachedResultReferenceField(queryset=Student.objects.all())
+    subject = CachedResultReferenceField(queryset=Subject.objects.all())
     exam_name = serializers.CharField(source="exam.name", read_only=True)
     student_name = serializers.CharField(source="student.user.get_full_name", read_only=True)
     admission_no = serializers.CharField(source="student.admission_no", read_only=True)
@@ -138,21 +160,21 @@ class ResultSerializer(TenantSerializer):
         request = self.context.get("request")
         if request and request.user.role == "teacher":
             from apps.academics.models import TeachingAssignment
-            allowed = TeachingAssignment.objects.filter(
-                teacher__user=request.user,
-                classroom__course=exam.course,
-                classroom__academic_year=exam.academic_year,
-                subject=subject,
-            ).exists()
-            if not allowed:
+            assignment_key = (request.user.pk, exam.course_id, exam.academic_year_id, subject.pk)
+            assignment_cache = self.context.setdefault("_teacher_assignment_students", {})
+            if assignment_key not in assignment_cache:
+                assignment_cache[assignment_key] = set(
+                    TeachingAssignment.objects.filter(
+                        teacher__user=request.user,
+                        classroom__course=exam.course,
+                        classroom__academic_year=exam.academic_year,
+                        subject=subject,
+                    ).values_list("classroom__students__id", flat=True)
+                )
+            assigned_student_ids = assignment_cache[assignment_key]
+            if not assigned_student_ids:
                 raise serializers.ValidationError("You are not assigned to enter marks for this subject.")
-            if not TeachingAssignment.objects.filter(
-                teacher__user=request.user,
-                classroom__course=exam.course,
-                classroom__academic_year=exam.academic_year,
-                classroom__students__id=student.id,
-                subject=subject,
-            ).exists():
+            if student.id not in assigned_student_ids:
                 raise serializers.ValidationError({"student": "This student is not in your assigned class."})
         if student.school_id != exam.school_id:
             raise serializers.ValidationError({"student": "Invalid reference."})
@@ -160,7 +182,11 @@ class ResultSerializer(TenantSerializer):
             student.classroom.course_id != exam.course_id or student.classroom.academic_year_id != exam.academic_year_id
         ):
             raise serializers.ValidationError({"student": "This student is not enrolled in the exam's course and year."})
-        schedule = ExamSchedule.objects.filter(exam=exam, subject=subject).first()
+        schedule_key = (exam.pk, subject.pk)
+        schedule_cache = self.context.setdefault("_result_schedule_cache", {})
+        if schedule_key not in schedule_cache:
+            schedule_cache[schedule_key] = ExamSchedule.objects.filter(exam=exam, subject=subject).first()
+        schedule = schedule_cache[schedule_key]
         if schedule is None:
             raise serializers.ValidationError({"subject": "This subject is not scheduled for the selected exam."})
         absent = attrs.get("is_absent", getattr(inst, "is_absent", False))

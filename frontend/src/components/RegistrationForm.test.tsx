@@ -122,6 +122,14 @@ describe("RegistrationForm", () => {
       setValue?.call(input, value);
       input?.dispatchEvent(new Event("input", { bubbles: true }));
     };
+    const setSelect = (labelPrefix: string, value: string) => {
+      const label = Array.from(container.querySelectorAll("form label")).find((item) =>
+        item.textContent?.trim().startsWith(labelPrefix)
+      );
+      const select = label?.querySelector("select");
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(select, value);
+      select?.dispatchEvent(new Event("change", { bubbles: true }));
+    };
 
     await act(async () => {
       setInput("School registration code", "EXAMPLE");
@@ -141,6 +149,10 @@ describe("RegistrationForm", () => {
       setInput("Create password", "SecurePass!234");
       setInput("Phone number", "9876543210");
       setInput("Highest qualification", "M.Ed");
+      setSelect("Teaching experience", "0");
+      setSelect("Gender", "F");
+      setSelect("Category", "general");
+      setSelect("State", "9");
       container.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
     });
 
@@ -213,6 +225,8 @@ describe("RegistrationForm", () => {
       setControl("Class", "8");
       setControl("Date of birth", "15/04/2012");
       setControl("Gender", "F");
+      setControl("Caste category", "general");
+      setControl("State", "9");
       setControl("Father's name", "Rakesh Verma");
       setControl("Mother's name", "Anita Verma");
       setControl("Parent phone", "9876543210");

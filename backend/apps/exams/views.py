@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import action, api_view, authentication_classes, permission_classes, throttle_classes
 from rest_framework.exceptions import ValidationError
@@ -7,10 +8,11 @@ from rest_framework.response import Response
 from apps.core.throttles import AtomicAnonRateThrottle
 
 from apps.core.audit import log_action
-from apps.academics.models import TeachingAssignment
+from apps.academics.models import Subject, TeachingAssignment
 from apps.core.roles import ADMIN_ONLY, ALL_SCHOOL_ROLES, EXAM_STAFF, STAFF_ROLES, Role
+from apps.core.student_parent_alerts import notify_student_parent_group
 from apps.core.viewsets import TenantModelViewSet
-from apps.students.models import Student
+from apps.students.models import ParentStudentLink, Student
 
 from .models import AdmitCard, Exam, ExamSchedule, Result
 from .serializers import (
@@ -22,10 +24,27 @@ from .serializers import (
 )
 
 
+def _linked_parent_students(user):
+    return ParentStudentLink.objects.filter(
+        parent=user,
+        school_id=user.school_id,
+        is_active=True,
+        student__is_active=True,
+        student__user__is_active=True,
+    ).values_list("student_id", flat=True)
+
+
+def _parent_classrooms(user):
+    return Student.objects.filter(
+        id__in=_linked_parent_students(user),
+        classroom__isnull=False,
+    ).values("classroom__course_id", "classroom__academic_year_id")
+
+
 class ExamViewSet(TenantModelViewSet):
     queryset = Exam.objects.select_related("course", "academic_year")
     serializer_class = ExamSerializer
-    read_roles = ALL_SCHOOL_ROLES
+    read_roles = [*ALL_SCHOOL_ROLES, Role.PARENT]
     write_roles = EXAM_STAFF
     action_roles = {
         "generate_admit_cards": EXAM_STAFF,
@@ -52,23 +71,37 @@ class ExamViewSet(TenantModelViewSet):
             )
         elif self.request.user.role == Role.TEACHER:
             qs = qs.filter(course__classrooms__assignments__teacher__user=self.request.user).distinct()
+        elif self.request.user.role == Role.PARENT:
+            classrooms = list(_parent_classrooms(self.request.user).distinct())
+            scope = Q()
+            for classroom in classrooms:
+                scope |= Q(course_id=classroom["classroom__course_id"], academic_year_id=classroom["classroom__academic_year_id"])
+            qs = qs.exclude(status=Exam.Status.DRAFT).filter(scope) if classrooms else qs.none()
         return qs
 
     @action(detail=True, methods=["post"], url_path="generate-admit-cards")
     def generate_admit_cards(self, request, pk=None):
         exam = self.get_object()
-        students = Student.objects.filter(
-            school=exam.school,
-            is_active=True,
-            classroom__course=exam.course,
-            classroom__academic_year=exam.academic_year,
-        )
-        created = 0
-        for st in students:
-            _, new = AdmitCard.objects.get_or_create(exam=exam, student=st, defaults={"school": exam.school})
-            created += int(new)
+        with transaction.atomic():
+            # Serialize concurrent generation for this exam, then use one bulk insert.
+            exam = Exam.objects.select_for_update().get(pk=exam.pk)
+            student_ids = list(Student.objects.filter(
+                school=exam.school,
+                is_active=True,
+                classroom__course=exam.course,
+                classroom__academic_year=exam.academic_year,
+            ).values_list("pk", flat=True))
+            existing_ids = set(AdmitCard.objects.filter(
+                exam=exam, student_id__in=student_ids
+            ).values_list("student_id", flat=True))
+            cards = [
+                AdmitCard(school=exam.school, exam=exam, student_id=student_id)
+                for student_id in student_ids if student_id not in existing_ids
+            ]
+            AdmitCard.objects.bulk_create(cards, ignore_conflicts=True, batch_size=500)
+            created = len(cards)
         log_action(request, "generate_admit_cards", exam, {"created": created})
-        return Response({"created": created, "total_students": students.count()})
+        return Response({"created": created, "total_students": len(student_ids)})
 
     @action(detail=True, methods=["post"], url_path="publish-results")
     def publish_results(self, request, pk=None):
@@ -78,6 +111,15 @@ class ExamViewSet(TenantModelViewSet):
         exam.results_published = True
         exam.results_locked = True  # publish = lock
         exam.save(update_fields=["results_published", "results_locked", "updated_at"])
+        student_ids = Result.objects.filter(exam=exam).values_list("student_id", flat=True).distinct()
+        notify_student_parent_group(
+            school_id=exam.school_id,
+            student_ids=student_ids,
+            event_key=f"result:{exam.pk}",
+            kind="result",
+            title="Exam result published",
+            body=f"Results for {exam.name} have been published. Sign in to view them.",
+        )
         log_action(request, "publish_results", exam)
         return Response({"detail": "Results published and locked."})
 
@@ -94,7 +136,7 @@ class ExamViewSet(TenantModelViewSet):
 class ExamScheduleViewSet(TenantModelViewSet):
     queryset = ExamSchedule.objects.select_related("exam", "subject")
     serializer_class = ExamScheduleSerializer
-    read_roles = ALL_SCHOOL_ROLES
+    read_roles = [*ALL_SCHOOL_ROLES, Role.PARENT]
     write_roles = EXAM_STAFF
     filterset_fields = ["exam", "subject", "date"]
 
@@ -110,6 +152,12 @@ class ExamScheduleViewSet(TenantModelViewSet):
             ).exclude(exam__status=Exam.Status.DRAFT)
         elif self.request.user.role == Role.TEACHER:
             qs = qs.filter(exam__course__classrooms__assignments__teacher__user=self.request.user).distinct()
+        elif self.request.user.role == Role.PARENT:
+            classrooms = list(_parent_classrooms(self.request.user).distinct())
+            scope = Q()
+            for classroom in classrooms:
+                scope |= Q(exam__course_id=classroom["classroom__course_id"], exam__academic_year_id=classroom["classroom__academic_year_id"])
+            qs = qs.exclude(exam__status=Exam.Status.DRAFT).filter(scope) if classrooms else qs.none()
         return qs
 
     def get_allowed_roles(self, request):
@@ -123,7 +171,7 @@ class AdmitCardViewSet(TenantModelViewSet):
         "exam__course", "exam__academic_year", "student__user", "school",
     )
     serializer_class = AdmitCardSerializer
-    read_roles = ALL_SCHOOL_ROLES
+    read_roles = [*ALL_SCHOOL_ROLES, Role.PARENT]
     write_roles = []
     action_roles = {"revoke": EXAM_STAFF}
     http_method_names = ["get", "post", "head", "options"]  # create exam action se hota hai
@@ -136,6 +184,8 @@ class AdmitCardViewSet(TenantModelViewSet):
         qs = super().get_queryset()
         if self.request.user.role == Role.STUDENT:
             qs = qs.filter(student__user=self.request.user, is_revoked=False)
+        elif self.request.user.role == Role.PARENT:
+            qs = qs.filter(student_id__in=_linked_parent_students(self.request.user), is_revoked=False)
         elif self.request.user.role == Role.TEACHER:
             from apps.students.views import teacher_student_filter
             qs = qs.filter(student__in=Student.objects.filter(teacher_student_filter(self.request.user))).distinct()
@@ -153,7 +203,7 @@ class AdmitCardViewSet(TenantModelViewSet):
 class ResultViewSet(TenantModelViewSet):
     queryset = Result.objects.select_related("exam", "student__user", "student__classroom", "subject")
     serializer_class = ResultSerializer
-    read_roles = ALL_SCHOOL_ROLES
+    read_roles = [*ALL_SCHOOL_ROLES, Role.PARENT]
     write_roles = STAFF_ROLES
     action_roles = {"bulk": STAFF_ROLES}
     filterset_fields = ["exam", "student", "subject", "student__classroom"]
@@ -168,6 +218,8 @@ class ResultViewSet(TenantModelViewSet):
         qs = super().get_queryset()
         if self.request.user.role == Role.STUDENT:
             qs = qs.filter(student__user=self.request.user, exam__results_published=True)
+        elif self.request.user.role == Role.PARENT:
+            qs = qs.filter(student_id__in=_linked_parent_students(self.request.user), exam__results_published=True)
         elif self.request.user.role == Role.TEACHER:
             qs = qs.filter(
                 exam__course__classrooms__assignments__teacher__user=self.request.user,
@@ -194,9 +246,29 @@ class ResultViewSet(TenantModelViewSet):
         exam = get_object_or_404(exam_qs, pk=data["exam"])
         errors = {}
         saved = 0
+        # Fetch existing rows once instead of issuing one lookup per student.
+        entries = {entry["student"]: entry for entry in data["entries"]}
+        existing_by_student = {
+            result.student_id: result
+            for result in Result.objects.filter(
+                exam=exam, subject_id=data["subject"], student_id__in=entries
+            ).select_related("exam", "student__classroom", "subject")
+        }
+        students_by_id = Student.objects.filter(
+            school_id=exam.school_id, pk__in=entries
+        ).select_related("classroom__course", "classroom__academic_year").in_bulk()
+        subject = Subject.objects.filter(school_id=exam.school_id, pk=data["subject"]).first()
+        serializer_context = {
+            "request": request,
+            "_result_reference_cache": {
+                "exam": {exam.pk: exam},
+                "student": students_by_id,
+                "subject": {subject.pk: subject} if subject else {},
+            },
+        }
         with transaction.atomic():
-            for entry in data["entries"]:
-                existing = Result.objects.filter(exam=exam, student_id=entry["student"], subject_id=data["subject"]).first()
+            for student_id, entry in entries.items():
+                existing = existing_by_student.get(student_id)
                 body = {
                     "exam": str(exam.pk),
                     "student": str(entry["student"]),
@@ -205,7 +277,7 @@ class ResultViewSet(TenantModelViewSet):
                     "marks_obtained": entry.get("marks_obtained"),
                     "remarks": entry.get("remarks", ""),
                 }
-                serializer = ResultSerializer(existing, data=body, context={"request": request})
+                serializer = ResultSerializer(existing, data=body, context=serializer_context)
                 if not serializer.is_valid():
                     errors[str(entry["student"])] = serializer.errors
                     continue
@@ -239,7 +311,6 @@ def verify_admit_card(request, code):
     return Response(
         {
             "valid": True,
-            "student_name": card.student.user.get_full_name(),
             "exam": card.exam.name,
             "school": card.school.name,
         }

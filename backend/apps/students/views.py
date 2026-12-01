@@ -11,7 +11,7 @@ from apps.core.roles import ADMIN_ONLY, ALL_SCHOOL_ROLES, Role
 from apps.core.viewsets import TenantModelViewSet
 from apps.teachers.models import Teacher
 
-from .models import IDCard, Student, issue_id_card
+from .models import IDCard, ParentStudentLink, Student, issue_id_card
 from .promotion import recent_batches, run_promotion, undo_batch
 from . import bulk_import as bulk
 from .models import StudentImportJob
@@ -129,7 +129,7 @@ class IDCardViewSet(TenantModelViewSet):
         "school", "student__user", "student__classroom__course", "student__classroom__academic_year", "teacher__user",
     )
     serializer_class = IDCardSerializer
-    read_roles = ALL_SCHOOL_ROLES
+    read_roles = [*ALL_SCHOOL_ROLES, Role.PARENT]
     write_roles = []
     action_roles = {"reissue": ADMIN_ONLY, "revoke": ADMIN_ONLY, "issue_missing": ADMIN_ONLY}
     http_method_names = ["get", "post", "head", "options"]
@@ -148,6 +148,15 @@ class IDCardViewSet(TenantModelViewSet):
         user = self.request.user
         if user.role == Role.STUDENT:
             return qs.filter(student__user=user, is_revoked=False)
+        if user.role == Role.PARENT:
+            linked_students = ParentStudentLink.objects.filter(
+                parent=user,
+                school_id=user.school_id,
+                is_active=True,
+                student__is_active=True,
+                student__user__is_active=True,
+            ).values_list("student_id", flat=True)
+            return qs.filter(student_id__in=linked_students, is_revoked=False)
         if user.role == Role.TEACHER:
             own = Q(teacher__user=user)
             students = Q(student__in=Student.objects.filter(teacher_student_filter(user)))
@@ -206,16 +215,14 @@ def verify_id_card(request, code):
         .first()
     )
     if card is None or card.holder is None:
-        return Response({"valid": False}, status=404)
+        return Response({"valid": False, "found": False}, status=404)
     holder = card.holder
     data = {
+        "found": True,
         "valid": card.is_valid,
-        "holder_name": holder.user.get_full_name(),
         "holder_type": card.get_holder_type_display(),
         "school": card.school.name,
         "valid_until": card.valid_until,
         "status": "revoked" if card.is_revoked else ("active" if card.is_valid else "inactive"),
     }
-    if card.holder_type == IDCard.Holder.STUDENT and holder.class_level:
-        data["class_level"] = f"Class {holder.class_level}"
     return Response(data)

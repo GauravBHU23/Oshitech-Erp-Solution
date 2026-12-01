@@ -20,7 +20,7 @@ from rest_framework.views import APIView
 
 from apps.stre import security as captcha_security
 
-from apps.core.audit import log_action
+from apps.core.audit import get_client_ip, log_action
 from apps.core.throttles import AtomicAnonRateThrottle
 
 from .models import PasswordResetOtp
@@ -33,7 +33,6 @@ RESEND_SECONDS = 60
 MAX_PER_HOUR = 5
 MAX_ATTEMPTS = 5
 SENT = "If this email matches an account for this sign-in, a 6-digit code has been sent. Check your inbox (and Spam)."
-NO_ACCOUNT = "No account found for this sign-in. Check the email and try again."
 # Reset links stay scoped to the portal the user selected. Mismatches return
 # the same generic response as unknown emails so they reveal no account role.
 PORTAL_ROLES = {
@@ -103,7 +102,7 @@ class PasswordResetRequestView(APIView):
     def post(self, request):
         captcha_security.check_captcha_and_turnstile(
             request.data.get("captcha_id"), request.data.get("captcha"),
-            request.data.get("turnstile_token"), request.META.get("REMOTE_ADDR"),
+            request.data.get("turnstile_token"), get_client_ip(request),
         )
         email = str(request.data.get("email", "")).strip().lower()
         if "@" not in email or len(email) > 254:
@@ -116,7 +115,9 @@ class PasswordResetRequestView(APIView):
             return Response({"detail": SENT, "resend_after": RESEND_SECONDS})
 
         if user is None or not user.is_active or role is None or user.role != role:
-            raise ValidationError({"email": NO_ACCOUNT})
+            # Same status and body as a valid request so this endpoint cannot
+            # be used to discover registered email addresses or portal roles.
+            return accepted()
         now = timezone.now()
         recent = PasswordResetOtp.objects.filter(user=user, created_at__gte=now - timedelta(hours=1))
         last = recent.first()

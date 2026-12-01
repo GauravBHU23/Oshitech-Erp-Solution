@@ -13,8 +13,10 @@ Verified directly against Django's cache backend source
 
 Original (unprefixed) key scheme, now wrapped by _django_cache_key():
   auth:session:{user_id}:{session_id}      -> last-touched unix timestamp (float), sliding TTL
-  auth:user-sessions:{user_id}             -> list[str] of active session ids
+  auth:user-sessions:{user_id}             -> session ids retained for cleanup
+  auth:current-session:{user_id}           -> the only sid accepted by either API
 """
+import io
 import pickle
 import time
 
@@ -41,6 +43,12 @@ def _django_cache_key(key: str) -> str:
     return f"{_CACHE_KEY_PREFIX}:{_CACHE_VERSION}:{key}"
 
 
+async def acquire_refresh_lock(jti: str | None, timeout: int = 60) -> bool:
+    if not jti:
+        return False
+    return bool(await get_redis().set(_django_cache_key(f"auth:refresh-lock:{jti}"), b"1", ex=timeout, nx=True))
+
+
 def _dumps(value) -> bytes:
     if type(value) is int:
         return str(value).encode()
@@ -50,10 +58,29 @@ def _dumps(value) -> bytes:
 def _loads(raw: bytes | None):
     if raw is None:
         return None
+    # Django's Redis cache stores these session primitives as pickles. Refuse
+    # globals/classes and any unexpected object type before using shared cache data.
+    if len(raw) > 65536:
+        return None
     try:
-        return int(raw)
+        value = int(raw)
+        return value
     except ValueError:
-        return pickle.loads(raw)
+        pass
+
+    class PrimitiveUnpickler(pickle.Unpickler):
+        def find_class(self, module, name):
+            raise pickle.UnpicklingError("Global objects are not allowed in session cache values.")
+
+    try:
+        value = PrimitiveUnpickler(io.BytesIO(raw)).load()
+    except (pickle.UnpicklingError, EOFError, ValueError, TypeError, AttributeError):
+        return None
+    if type(value) is float or type(value) is str:
+        return value
+    if type(value) is list and all(type(item) is str for item in value):
+        return value
+    return None
 
 
 def _session_key(user_id: str, session_id: str) -> str:
@@ -62,6 +89,10 @@ def _session_key(user_id: str, session_id: str) -> str:
 
 def _user_sessions_key(user_id: str) -> str:
     return _django_cache_key(f"auth:user-sessions:{user_id}")
+
+
+def _current_session_key(user_id: str) -> str:
+    return _django_cache_key(f"auth:current-session:{user_id}")
 
 
 def _idle_timeout() -> int:
@@ -76,6 +107,7 @@ async def create_session(user_id: str, session_id: str) -> None:
     uid = str(user_id)
     r = get_redis()
     await r.set(_session_key(uid, session_id), _dumps(time.time()), ex=_idle_timeout())
+    await r.set(_current_session_key(uid), _dumps(session_id), ex=_idle_timeout())
     key = _user_sessions_key(uid)
     session_ids: list[str] = _loads(await r.get(key)) or []
     if session_id not in session_ids:
@@ -90,9 +122,12 @@ async def touch_session(user_id: str | None, session_id: str | None) -> bool:
     uid = str(user_id)
     r = get_redis()
     key = _session_key(uid, session_id)
+    if _loads(await r.get(_current_session_key(uid))) != session_id:
+        return False
     if await r.get(key) is None:
         return False
     await r.set(key, _dumps(time.time()), ex=_idle_timeout())
+    await r.set(_current_session_key(uid), _dumps(session_id), ex=_idle_timeout())
     return True
 
 
@@ -102,7 +137,9 @@ async def session_is_active(user_id: str | None, session_id: str | None) -> bool
     if not user_id or not session_id:
         return False
     r = get_redis()
-    return await r.get(_session_key(str(user_id), session_id)) is not None
+    uid = str(user_id)
+    current_sid = _loads(await r.get(_current_session_key(uid)))
+    return current_sid == session_id and await r.get(_session_key(uid, session_id)) is not None
 
 
 async def revoke_session(user_id: str | None, session_id: str | None) -> None:
@@ -111,6 +148,9 @@ async def revoke_session(user_id: str | None, session_id: str | None) -> None:
     uid = str(user_id)
     r = get_redis()
     await r.delete(_session_key(uid, session_id))
+    current_key = _current_session_key(uid)
+    if _loads(await r.get(current_key)) == session_id:
+        await r.delete(current_key)
     key = _user_sessions_key(uid)
     session_ids: list[str] = _loads(await r.get(key)) or []
     if session_id in session_ids:
@@ -125,6 +165,7 @@ async def revoke_user_sessions(user_id: str) -> None:
     uid = str(user_id)
     r = get_redis()
     key = _user_sessions_key(uid)
+    await r.delete(_current_session_key(uid))
     session_ids: list[str] = _loads(await r.get(key)) or []
     for session_id in session_ids:
         await r.delete(_session_key(uid, session_id))

@@ -57,6 +57,31 @@ class SiteVisitor(models.Model):
         ordering = ["first_seen"]
 
 
+class StudentParentNotification(models.Model):
+    """A durable, school-scoped alert delivered in-app and by email."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="student_parent_notifications")
+    school = models.ForeignKey("schools.School", on_delete=models.CASCADE, related_name="student_parent_notifications")
+    event_key = models.CharField(max_length=100)
+    kind = models.CharField(max_length=20)
+    title = models.CharField(max_length=200)
+    body = models.CharField(max_length=500)
+    href = models.CharField(max_length=200)
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    email_sent_at = models.DateTimeField(null=True, blank=True)
+    email_attempts = models.PositiveSmallIntegerField(default=0)
+    email_error = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(fields=["user", "event_key"], name="uniq_user_notification_event")]
+        indexes = [
+            models.Index(fields=["user", "created_at"], name="notif_user_created_idx"),
+            models.Index(fields=["email_sent_at", "email_attempts"], name="notif_email_pending_idx"),
+        ]
+
+
 class SupportRequest(BaseModel):
     class Category(models.TextChoices):
         LOGIN = "login", "Login problem"
@@ -66,6 +91,7 @@ class SupportRequest(BaseModel):
         ADMISSION = "admission", "Admission enquiry"
         CONTACT = "contact", "Contact / general enquiry"
         FEES = "fees", "Fees enquiry"
+        DEMO = "demo", "Book a demo"
         OTHER = "other", "Other"
 
     class Status(models.TextChoices):
@@ -96,6 +122,8 @@ class SupportRequest(BaseModel):
     message = models.TextField(max_length=4000)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.OPEN)
     chat_token_hash = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    chat_closed_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    tracking_token_hash = models.CharField(max_length=64, blank=True, default="", db_index=True)
 
     class Meta:
         ordering = ["-created_at"]

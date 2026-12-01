@@ -2,9 +2,11 @@
 RefreshView/LogoutView/MeView/PasswordChangeView — response shapes, cookie
 attributes, and error messages all verified against the Django source directly."""
 from fastapi import APIRouter, Depends, Request, Response, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.accounts import service
+from app.accounts.models import User
 from app.accounts.schemas import LoginIn, LoginOut, MeOut, PasswordChangeIn, SessionInfoOut, UserOut
 from app.config import Settings, get_settings
 from app.core.deps import AuthenticatedUser, get_current_user, get_db_session
@@ -14,7 +16,9 @@ from app.core.security.captcha import CaptchaError, check_turnstile
 from app.core.security.jwt import TokenError, auth_time_expired, decode_token
 from app.core.security.password_validation import validate_password_strength
 from app.core.security.passwords import hash_password, verify_password
-from app.core.security.sessions import revoke_session, session_is_active, touch_session
+from app.core.security.rate_limit import shared_ip_rate_limit
+from app.core.security.sessions import acquire_refresh_lock, revoke_session, session_is_active, touch_session
+from app.schools.models import School
 
 router = APIRouter()
 
@@ -24,11 +28,15 @@ def _set_cookies(response: Response, settings: Settings, access: str, refresh: s
     response.set_cookie(settings.auth_cookie_access, access, max_age=settings.access_token_lifetime_minutes * 60, path="/", **common)
     if refresh:
         response.set_cookie(settings.auth_cookie_refresh, refresh, max_age=settings.session_idle_minutes * 60, path=settings.auth_refresh_cookie_path, **common)
+    response.delete_cookie("access_token", path="/", domain=settings.auth_cookie_domain)
+    response.delete_cookie("refresh_token", path=settings.auth_refresh_cookie_path, domain=settings.auth_cookie_domain)
 
 
 def _clear_cookies(response: Response, settings: Settings) -> None:
     response.delete_cookie(settings.auth_cookie_access, path="/", domain=settings.auth_cookie_domain)
     response.delete_cookie(settings.auth_cookie_refresh, path=settings.auth_refresh_cookie_path, domain=settings.auth_cookie_domain)
+    response.delete_cookie("access_token", path="/", domain=settings.auth_cookie_domain)
+    response.delete_cookie("refresh_token", path=settings.auth_refresh_cookie_path, domain=settings.auth_cookie_domain)
 
 
 def _enforce_csrf_or_raise(request: Request) -> None:
@@ -50,7 +58,11 @@ async def csrf_cookie(response: Response, settings: Settings = Depends(get_setti
     return {"detail": "CSRF cookie set."}
 
 
-@router.post("/login/", response_model=LoginOut)
+@router.post(
+    "/login/",
+    response_model=LoginOut,
+    dependencies=[Depends(shared_ip_rate_limit(scope="login", limit=10, window_seconds=60))],
+)
 async def login(
     payload: LoginIn,
     request: Request,
@@ -79,7 +91,14 @@ async def login(
             await service.register_failed_login(db, user, settings)
         raise invalid_credentials
 
+    if user.school_id:
+        school_active = await db.scalar(select(School.is_active).where(School.id == user.school_id))
+        if not school_active:
+            raise ApiError(status.HTTP_403_FORBIDDEN, "This school account is inactive.")
+
     await service.reset_failed_logins(db, user)
+    # Match Django: one active login per account across both API backends.
+    await service.revoke_all_user_tokens(db, user)
     access, refresh, refresh_payload = await service.issue_session(db, user)
     _set_cookies(response, settings, access, refresh)
     return LoginOut(user=UserOut.model_validate(user), session=SessionInfoOut(**service.session_info(settings, refresh_payload)))
@@ -107,6 +126,9 @@ async def refresh(
         _clear_cookies(response, settings)
         raise ApiError(status.HTTP_401_UNAUTHORIZED, "Your session has expired. Please sign in again.")
 
+    if not await acquire_refresh_lock(payload.get("jti")):
+        raise ApiError(status.HTTP_409_CONFLICT, "This refresh token is already being used. Please retry shortly.")
+
     if auth_time_expired(payload, session_max_hours=settings.session_max_hours):
         await service.blacklist_jti(db, payload.get("jti"))
         await db.commit()
@@ -116,6 +138,18 @@ async def refresh(
     if not await session_is_active(payload.get("user_id"), payload.get("sid")):
         _clear_cookies(response, settings)
         raise ApiError(status.HTTP_401_UNAUTHORIZED, "Your session has expired. Please sign in again.")
+
+    user = (await db.execute(select(User).where(User.id == payload.get("user_id")))).scalar_one_or_none()
+    school_active = True
+    if user and user.school_id:
+        school_active = bool(await db.scalar(select(School.is_active).where(School.id == user.school_id)))
+    if user is None or not user.is_active or not school_active:
+        if user is not None:
+            await service.revoke_all_user_tokens(db, user)
+        else:
+            await revoke_session(payload.get("user_id"), payload.get("sid"))
+        _clear_cookies(response, settings)
+        raise ApiError(status.HTTP_401_UNAUTHORIZED, "Your account is no longer active. Please contact your administrator.")
 
     new_access, new_refresh, new_payload = await service.rotate_session(db, payload)
     await touch_session(payload.get("user_id"), payload.get("sid"))

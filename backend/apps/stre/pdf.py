@@ -383,7 +383,7 @@ def create_registration_pdf(registration, site_url):
         pdf.setFillColor(SLATE)
         y = _draw_wrapped(pdf, step, margin + 18, y, content_width - 18, size=8, leading=10, max_lines=2) - 2
 
-    qr = QrCodeWidget(f"{site_url.rstrip('/')}/stre/status?token={registration.access_token}")
+    qr = QrCodeWidget(f"{site_url.rstrip('/')}/stre/status#token={registration.access_token}")
     bounds = qr.getBounds()
     qr_size = 58
     drawing = Drawing(qr_size, qr_size, transform=[

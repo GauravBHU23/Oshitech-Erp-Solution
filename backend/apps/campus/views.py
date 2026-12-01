@@ -16,6 +16,7 @@ from apps.accounts.authentication import OptionalCookieJWTAuthentication
 from apps.academics.models import ClassRoom
 from apps.core.audit import log_action
 from apps.core.roles import ADMIN_ONLY, ALL_SCHOOL_ROLES, Role
+from apps.core.student_parent_alerts import notify_student_parent_group
 from apps.core.throttles import AtomicAnonRateThrottle
 from apps.core.viewsets import TenantModelViewSet
 from apps.students.models import Student
@@ -54,6 +55,27 @@ class NoticeViewSet(TenantModelViewSet):
 
     def get_create_extra(self):
         return {"published_by": self.request.user}
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        notice = serializer.instance
+        today = timezone.localdate()
+        if notice.audience not in (Notice.Audience.ALL, Notice.Audience.STUDENTS) or notice.publish_on > today:
+            return
+        if notice.expires_on and notice.expires_on < today:
+            return
+        students = Student.objects.filter(school_id=notice.school_id, is_active=True)
+        if notice.class_level:
+            students = students.filter(class_level=notice.class_level)
+        body = notice.body.strip() or f"A new {notice.get_category_display().lower()} has been published."
+        notify_student_parent_group(
+            school_id=notice.school_id,
+            student_ids=students.values_list("pk", flat=True),
+            event_key=f"notice:{notice.pk}",
+            kind="notice",
+            title=notice.title,
+            body=body,
+        )
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -115,6 +137,25 @@ class HomeworkViewSet(TenantModelViewSet):
 
     def get_create_extra(self):
         return {"assigned_by": self.request.user}
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        homework = serializer.instance
+        if homework.assigned_on > timezone.localdate():
+            return
+        student_ids = Student.objects.filter(
+            school_id=homework.school_id,
+            classroom_id=homework.classroom_id,
+            is_active=True,
+        ).values_list("pk", flat=True)
+        notify_student_parent_group(
+            school_id=homework.school_id,
+            student_ids=student_ids,
+            event_key=f"homework:{homework.pk}",
+            kind="homework",
+            title="New homework assigned",
+            body=f"{homework.title} · {homework.subject.name} · due {homework.due_date:%d %b %Y}.",
+        )
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -217,19 +258,30 @@ class FeeStructureViewSet(TenantModelViewSet):
         structure = self.get_object()
         if not structure.is_active:
             raise ValidationError("Activate this fee before generating invoices.")
-        students = Student.objects.filter(school=structure.school, is_active=True)
-        if structure.class_level:
-            students = students.filter(class_level=structure.class_level)
-        created = 0
         with transaction.atomic():
-            for student in students:
-                _, new = FeeInvoice.objects.get_or_create(
-                    student=student, fee_structure=structure,
-                    defaults={"school": structure.school, "title": structure.name, "amount": structure.amount, "due_date": structure.due_date},
+            structure = FeeStructure.objects.select_for_update().get(pk=structure.pk)
+            students = Student.objects.filter(school=structure.school, is_active=True)
+            if structure.class_level:
+                students = students.filter(class_level=structure.class_level)
+            student_ids = list(students.values_list("pk", flat=True))
+            existing_ids = set(FeeInvoice.objects.filter(
+                fee_structure=structure, student_id__in=student_ids
+            ).values_list("student_id", flat=True))
+            invoices = [
+                FeeInvoice(
+                    school=structure.school,
+                    student_id=student_id,
+                    fee_structure=structure,
+                    title=structure.name,
+                    amount=structure.amount,
+                    due_date=structure.due_date,
                 )
-                created += int(new)
+                for student_id in student_ids if student_id not in existing_ids
+            ]
+            FeeInvoice.objects.bulk_create(invoices, ignore_conflicts=True, batch_size=500)
+            created = len(invoices)
         log_action(request, "fee_invoices_generated", structure, {"created": created})
-        return Response({"created": created, "detail": f"{created} invoices created for {students.count()} students."})
+        return Response({"created": created, "detail": f"{created} invoices created for {len(student_ids)} students."})
 
 
 class FeeInvoiceViewSet(TenantModelViewSet):
@@ -254,6 +306,22 @@ class FeeInvoiceViewSet(TenantModelViewSet):
     action_roles = {"summary": ADMIN_STUDENT}
     filterset_fields = ["student", "fee_structure", "student__class_level"]
     search_fields = ["invoice_no", "title", "student__admission_no", "student__user__first_name", "student__user__last_name"]
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        invoice = serializer.instance
+        balance = (invoice.amount or Decimal("0")) - (invoice.discount or Decimal("0")) + (invoice.fine or Decimal("0"))
+        if balance <= 0:
+            return
+        notify_student_parent_group(
+            school_id=invoice.school_id,
+            student_ids=[invoice.student_id],
+            event_key=f"fee:{invoice.pk}",
+            kind="fee",
+            title="New fee invoice",
+            body=f"{invoice.invoice_no} · {invoice.title} is due {invoice.due_date:%d %b %Y}. Check the family portal for the current balance.",
+            include_students=False,
+        )
 
     def get_queryset(self):
         qs = super().get_queryset()

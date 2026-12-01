@@ -78,6 +78,7 @@ const loginPortals = [
   { title: "School Admin Portal", href: "/login/school-admin", icon: "settings", tone: "bg-indigo-50 text-indigo-700" },
   { title: "Teacher Admin Portal", href: "/login/teacher", icon: "teacher", tone: "bg-sky-50 text-sky-700" },
   { title: "Student Login Portal", href: "/login/student", icon: "student", tone: "bg-emerald-50 text-emerald-700" },
+  { title: "Parent Login Portal", href: "/login/parent", icon: "users", tone: "bg-rose-50 text-rose-700" },
   { title: "Exam Controller Admin Portal", href: "/login/exam-controller", icon: "ticket", tone: "bg-amber-50 text-amber-700" },
   { title: "Upcoming Exam Admin Portal", href: "/login/stre-admin", icon: "award", tone: "bg-rose-50 text-rose-700" },
   { title: "Super Admin Portal", href: "/login/super-admin", icon: "shield", tone: "bg-violet-50 text-violet-700" },
@@ -88,23 +89,33 @@ export default function SiteHeader() {
   const pathname = usePathname();
   const onHome = pathname === "/";
   const [open, setOpen] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
   const href = (hash: string) => (onHome ? hash : `/${hash}`);
   const setDetailsRef = useDismissibleDetails();
   const lastPointerType = useRef("");
+  const openedByHover = useRef(false);
   const supportsHover = () => window.matchMedia("(hover: hover) and (pointer: fine)").matches;
   const onDropdownPointerEnter = (event: ReactPointerEvent<HTMLDetailsElement>) => {
-    if (event.pointerType !== "touch" && supportsHover()) event.currentTarget.open = true;
+    if (hydrated && event.pointerType !== "touch" && supportsHover()) {
+      openedByHover.current = true;
+      event.currentTarget.open = true;
+    }
   };
   const onDropdownPointerLeave = (event: ReactPointerEvent<HTMLDetailsElement>) => {
-    if (event.pointerType !== "touch" && supportsHover()) event.currentTarget.open = false;
+    if (hydrated && event.pointerType !== "touch" && supportsHover()) {
+      openedByHover.current = false;
+      event.currentTarget.open = false;
+    }
   };
   const onDropdownPointerDown = (event: ReactPointerEvent<HTMLDetailsElement>) => {
     lastPointerType.current = event.pointerType;
   };
   const onDropdownClick = (event: ReactMouseEvent<HTMLElement>) => {
-    if (event.detail > 0 && lastPointerType.current !== "touch" && supportsHover()) event.preventDefault();
+    const menu = event.currentTarget.parentElement;
+    if (hydrated && openedByHover.current && event.detail > 0 && lastPointerType.current !== "touch" && supportsHover() && menu?.hasAttribute("open")) event.preventDefault();
   };
 
+  useEffect(() => setHydrated(true), []);
   useEffect(() => setOpen(false), [pathname]);
   useEffect(() => {
     if (!open) return;
@@ -123,6 +134,7 @@ export default function SiteHeader() {
         </Link>
         <nav aria-label="Main navigation" className="hidden items-center justify-center lg:flex">
           {sections.filter(([hash]) => desktopSections.has(hash)).map(([hash, label]) => <a key={hash} className="shrink-0 rounded-lg px-3.5 py-2 text-center text-[13px] font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700" href={href(hash)}>{label}</a>)}
+          <Link href="/demo" className={`shrink-0 rounded-lg px-3.5 py-2 text-center text-[13px] font-medium transition hover:bg-indigo-50 hover:text-indigo-700 ${pathname === "/demo" ? "bg-indigo-50 text-indigo-700" : "text-slate-600"}`}>Demo</Link>
           <details ref={setDetailsRef(0)} className="group relative shrink-0" onPointerEnter={onDropdownPointerEnter} onPointerLeave={onDropdownPointerLeave} onPointerDown={onDropdownPointerDown}>
             <summary onClick={onDropdownClick} className="flex cursor-pointer list-none items-center justify-center gap-1 rounded-lg px-3.5 py-2 text-[13px] font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700 [&::-webkit-details-marker]:hidden">Register<Icon name="chevronDown" className="transition-transform group-open:rotate-180" size={14} /></summary>
             <div className="site-header__menu absolute left-0 top-full z-50 w-72 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl shadow-slate-900/15">
@@ -162,6 +174,7 @@ export default function SiteHeader() {
             {sections.map(([hash, label]) => (
               <a key={hash} href={href(hash)} onClick={() => setOpen(false)} className="flex min-h-11 items-center rounded-xl border border-slate-100 bg-slate-50 px-3 text-sm font-medium text-slate-700">{label}</a>
             ))}
+            <Link href="/demo" onClick={() => setOpen(false)} className={`flex min-h-11 items-center rounded-xl border px-3 text-sm font-semibold ${pathname === "/demo" ? "border-indigo-200 bg-indigo-100 text-indigo-800" : "border-indigo-100 bg-indigo-50 text-indigo-700"}`}>Interactive demo</Link>
             <Link href="/contact" onClick={() => setOpen(false)} className="flex min-h-11 items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50 px-3 text-sm font-semibold text-indigo-700"><Icon name="ticket" size={16} />Contact us</Link>
           </nav>
           <details ref={setDetailsRef(2)} className="group mt-5">

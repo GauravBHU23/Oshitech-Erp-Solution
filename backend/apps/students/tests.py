@@ -273,7 +273,7 @@ class ParentNameTests(APITestCase):
         body = {
             "school_code": "a", "role": "student", "email": "reg@a.com", "password": PW, "first_name": "Reg", "last_name": "Kumar",
             "class_level": "6", "date_of_birth": "2014-02-02", "father_name": "Mohan Lal", "mother_name": "Geeta Devi",
-            "guardian_phone": "9876543210", "address": "Main Road", "gender": "F",
+            "guardian_phone": "9876543210", "address": "Main Road", "gender": "F", "caste_category": "general", "state_code": "9",
             "course_id": str(self.a["course"].id), "academic_year_id": str(self.a["year"].id),
             **make_test_captcha_fields(),
         }
@@ -319,7 +319,7 @@ class PhoneAndDobValidationTests(APITestCase):
         body = {
             "school_code": "a", "role": "student", "email": "reg@a.com", "password": PW, "first_name": "Reg", "last_name": "Kumar",
             "class_level": "6", "date_of_birth": "2014-02-02", "father_name": "Mohan", "mother_name": "Geeta",
-            "guardian_phone": "9876543210", "address": "Main Road", "gender": "F",
+            "guardian_phone": "9876543210", "address": "Main Road", "gender": "F", "caste_category": "general", "state_code": "9",
             "course_id": str(self.a["course"].id), "academic_year_id": str(self.a["year"].id),
             **make_test_captcha_fields(),
         }
@@ -381,7 +381,7 @@ class NameValidationTests(APITestCase):
         body = {
             "school_code": "a", "role": "student", "email": "n@a.com", "password": PW, "first_name": "Riya", "last_name": "Verma",
             "class_level": "6", "date_of_birth": "2014-02-02", "father_name": "Mohan Lal", "mother_name": "Geeta Devi",
-            "guardian_phone": "9876543210", "address": "Main Road", "gender": "F",
+            "guardian_phone": "9876543210", "address": "Main Road", "gender": "F", "caste_category": "general", "state_code": "9",
             "course_id": str(self.a["course"].id), "academic_year_id": str(self.a["year"].id),
             **make_test_captcha_fields(),
         }
@@ -419,7 +419,7 @@ class RegistrationRequiredChoicesTests(APITestCase):
         data = {
             "school_code": "a", "role": "student", "email": "g@a.com", "password": PW, "first_name": "Riya", "last_name": "Verma",
             "class_level": "6", "date_of_birth": "2014-02-02", "father_name": "Mohan Lal", "mother_name": "Geeta Devi",
-            "guardian_phone": "9876543210", "address": "Main Road", "gender": "F",
+            "guardian_phone": "9876543210", "address": "Main Road", "gender": "F", "caste_category": "general", "state_code": "9",
             "course_id": str(self.a["course"].id), "academic_year_id": str(self.a["year"].id),
             **make_test_captcha_fields(),
         }

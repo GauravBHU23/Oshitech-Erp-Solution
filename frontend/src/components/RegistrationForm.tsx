@@ -9,6 +9,7 @@ import { PHONE_HINT, PHONE_PATTERN, cleanPhone, dobError, fieldErrors, isValidPh
 import Icon from "@/components/Icon";
 import Spinner from "@/components/Spinner";
 import DateInput from "@/components/DateInput";
+import EmailOtpField from "@/components/EmailOtpField";
 import RegistrationApprovalSlip, { type RegistrationApprovalSlipData } from "@/components/RegistrationApprovalSlip";
 import TurnstileWidget from "@/components/TurnstileWidget";
 import StreCaptcha, { type CaptchaValue } from "@/components/StreCaptcha";
@@ -22,7 +23,7 @@ const LABELS: Record<string, string> = {
   school_code: "School code", first_name: "First name", last_name: "Last name", email: "Email address", password: "Password",
   class_level: "Class", date_of_birth: "Date of birth", gender: "Gender", caste_category: "Caste category", state_code: "State", father_name: "Father's name", mother_name: "Mother's name",
   guardian_phone: "Parent phone", phone: "Phone", aadhaar_number: "Aadhaar number", address: "Full address",
-  qualification: "Qualification", course_ids: "Courses", course_id: "Course", academic_year_id: "Academic year", profile_photo: "Profile photo",
+  qualification: "Qualification", experience: "Teaching experience", course_ids: "Courses", course_id: "Course", academic_year_id: "Academic year", profile_photo: "Profile photo",
 };
 
 function Req() {
@@ -49,6 +50,7 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
   const [dobText, setDobText] = useState("");
   const [registrationSlip, setRegistrationSlip] = useState<RegistrationApprovalSlipData | null>(null);
   const [captcha, setCaptcha] = useState<CaptchaValue>({ captcha_id: "", captcha: "" });
+  const [emailToken, setEmailToken] = useState("");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileKey, setTurnstileKey] = useState(0);
   const set = (key: string, value: string) => {
@@ -94,6 +96,7 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
     { const msg = nameError(values.first_name ?? ""); if (msg) next.first_name = msg; }
     { const msg = nameError(values.last_name ?? "", isStudent); if (msg) next.last_name = msg; }
     if (values.password && values.password.length < 10) next.password = "Password must be at least 10 characters.";
+    if (!emailToken) next.email = "Verify your email with the OTP before submitting.";
     if (captcha.captcha.length !== 5) next.captcha = "Type the 5 characters shown in the image.";
     else if (!turnstileToken) next.captcha = "Please complete the verification check.";
     return next;
@@ -112,7 +115,7 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
       return;
     }
     setBusy(true);
-    const payload: Record<string, unknown> = { ...values, role: portal, school_code: options?.school.code, ...captcha, turnstile_token: turnstileToken };
+    const payload: Record<string, unknown> = { ...values, role: portal, school_code: options?.school.code, email_token: emailToken, ...captcha, turnstile_token: turnstileToken };
     if (isStudent) {
       if (!values.course_id) delete payload.course_id;
       if (!values.academic_year_id) delete payload.academic_year_id;
@@ -167,11 +170,15 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
             role: "teacher",
             phone: values.phone ?? "",
             qualification: values.qualification ?? "",
+            experience: ({ "0": "Fresher", "1_5": "1 to 5 years", more_5: "More than 5 years" } as Record<string, string>)[values.experience] ?? "",
+            gender: values.gender ?? "",
+            casteCategory: streCasteCategoryLabel(values.caste_category),
+            state: streStateLabel(values.state_code),
             courses: options.courses.filter((course) => selectedCourses.includes(course.id)).map((course) => course.name),
           });
         }
       }
-      setValues({ role: portal, gender: "" }); setDobText(""); setSelectedCourses([]); setProfilePhoto(null); setErrors({});
+      setValues({ role: portal, gender: "" }); setEmailToken(""); setDobText(""); setSelectedCourses([]); setProfilePhoto(null); setErrors({});
     } catch (err) {
       const serverErrors = fieldErrors(err);
       setErrors(serverErrors);
@@ -259,7 +266,16 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
           <div className="grid gap-3 sm:grid-cols-2">
             {input("first_name", "First name", "text", true, "", { autoComplete: "given-name", maxLength: 150 })}
             {input("last_name", isStudent ? "Last name / surname" : "Last name", "text", isStudent, "", { autoComplete: "family-name", maxLength: 150 }, isStudent ? "Letters only, e.g. Sharma" : "")}
-            {input("email", "Email address", "email", true, "", { autoComplete: "email" })}
+            <EmailOtpField
+              value={values.email ?? ""}
+              onChange={(email) => { set("email", email); if (emailToken) setEmailToken(""); }}
+              token={emailToken}
+              onToken={(token) => { setEmailToken(token); setErrors((current) => ({ ...current, email: "" })); }}
+              error={errors.email}
+              id="registration-email"
+              endpointPrefix="/auth/registration-otp"
+              sendData={{ role: portal }}
+            />
             {input("password", "Create password", "password", true, "", { autoComplete: "new-password" }, "At least 10 characters; avoid common passwords.")}
             <label className={wrap("profile_photo", "sm:col-span-2")}>Profile photo<input className="input mt-1.5 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-indigo-700" type="file" accept="image/*" onChange={(event) => { const file = event.target.files?.[0] ?? null; setErrors((e) => ({ ...e, profile_photo: "" })); if (!file) { setProfilePhoto(null); return; } shrinkPhoto(file).then(setProfilePhoto).catch((err) => { setProfilePhoto(null); event.target.value = ""; setErrors((e) => ({ ...e, profile_photo: imageErrorMessage(err) })); }); }} {...control("profile_photo")} /><span className="mt-1 block text-[11px] font-normal text-slate-500">Any photo size — it is resized automatically. {profilePhoto ? `Selected: ${profilePhoto.name}` : ""}</span><FieldError id="reg-profile_photo-error" message={errors.profile_photo} /></label>
             {isStudent ? <>
@@ -279,8 +295,12 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
               <label className={wrap("aadhaar_number")}>Aadhaar number<input className="input mt-1.5" type="text" inputMode="numeric" autoComplete="off" pattern="[0-9]{12}" maxLength={12} value={values.aadhaar_number ?? ""} onChange={(event) => set("aadhaar_number", event.target.value.replace(/\D/g, "").slice(0, 12))} placeholder="12-digit Aadhaar number" {...control("aadhaar_number")} /><span className="mt-1 block text-[10px] font-normal leading-4 text-slate-400">Optional. Stored encrypted for application review and removed after approval.</span><FieldError id="reg-aadhaar_number-error" message={errors.aadhaar_number} /></label>
               <label className={wrap("address", "sm:col-span-2")}>Full address<Req /><textarea className="input mt-1.5" required rows={3} maxLength={500} value={values.address ?? ""} onChange={(event) => set("address", event.target.value)} {...control("address")} /><FieldError id="reg-address-error" message={errors.address} /></label>
             </> : <>
+              <label className={wrap("gender")}>Gender<Req /><select className="input mt-1.5" required value={values.gender ?? ""} onChange={(event) => set("gender", event.target.value)} {...control("gender")}><option value="">Select gender</option><option value="F">Female</option><option value="M">Male</option><option value="O">Other</option></select><FieldError id="reg-gender-error" message={errors.gender} /></label>
+              <label className={wrap("caste_category")}>Category<Req /><select className="input mt-1.5" required value={values.caste_category ?? ""} onChange={(event) => set("caste_category", event.target.value)} {...control("caste_category")}><option value="">Select category</option>{STRE_CASTE_CATEGORIES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><FieldError id="reg-caste_category-error" message={errors.caste_category} /></label>
+              <label className={wrap("state_code")}>State<Req /><select className="input mt-1.5" required value={values.state_code ?? ""} onChange={(event) => set("state_code", event.target.value)} {...control("state_code")}><option value="">Select state</option>{STRE_STATES.map((state) => <option key={state.code} value={state.code}>{state.name}</option>)}</select><FieldError id="reg-state_code-error" message={errors.state_code} /></label>
               {phoneInput("phone", "Phone number", true)}
               {input("qualification", "Highest qualification", "text", true, "", { maxLength: 200, placeholder: "e.g. M.Sc., B.Ed." })}
+              <label className={wrap("experience", "sm:col-span-2")}>Teaching experience<Req /><select className="input mt-1.5" required value={values.experience ?? ""} onChange={(event) => set("experience", event.target.value)} {...control("experience")}><option value="">Select experience</option><option value="0">Fresher</option><option value="1_5">1 to 5 years</option><option value="more_5">More than 5 years</option></select><FieldError id="reg-experience-error" message={errors.experience} /></label>
               <div className={`sm:col-span-2 ${errors.course_ids ? "has-error" : ""}`} data-require-one><p className="mb-2 text-xs font-semibold text-slate-800">Courses you can teach<Req /></p><div className="grid gap-2 sm:grid-cols-2">{(options?.courses ?? []).map((course) => <label key={course.id} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-xs text-slate-700"><input type="checkbox" checked={selectedCourses.includes(course.id)} onChange={(event) => { setErrors((e) => ({ ...e, course_ids: "" })); setSelectedCourses((current) => event.target.checked ? [...current, course.id] : current.filter((id) => id !== course.id)); }} />{course.name} <span className="text-slate-400">{course.code}</span></label>)}</div><FieldError id="reg-course_ids-error" message={errors.course_ids} /></div>
             </>}
           </div>
