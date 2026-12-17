@@ -50,7 +50,7 @@ export default function SessionGuard({ idleMinutes = 30 }: { idleMinutes?: numbe
     if (ended.current) return;
     ended.current = true;
     setLogoutReason("idle");
-    try { await logout(); } catch { /* session pehle hi khatam */ }
+    await logout("idle");
     router.replace("/login?reason=idle");
   }, [logout, router]);
 

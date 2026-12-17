@@ -90,7 +90,7 @@ export default function RegistrationApprovalSlip({ data }: { data: RegistrationA
         <h2 className="mt-2 text-2xl font-extrabold uppercase tracking-wide">{data.schoolName}</h2>
         <p className="mt-1 text-xs text-slate-600">School code: {data.schoolCode}</p>
         <h1 className="mt-5 text-lg font-bold uppercase">
-          {isStudent ? "Student Registration & Approval Slip" : "Teacher Registration & Approval Slip"}
+          {isStudent ? "Admission Application & Approval Slip" : "Teacher Application & Approval Slip"}
         </h1>
       </header>
 

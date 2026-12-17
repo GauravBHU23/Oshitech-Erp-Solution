@@ -3,6 +3,14 @@ from datetime import timedelta
 from django.utils import timezone
 
 
+def registration_email_token(email):
+    """Create the same signed proof returned by the registration OTP endpoint."""
+    from apps.accounts.email_verification import REGISTRATION_EMAIL_TOKEN_SALT
+    from apps.stre.security import make_email_token
+
+    return make_email_token(email, token_salt=REGISTRATION_EMAIL_TOKEN_SALT)
+
+
 def login_payload(email, password):
     """Issue the same one-use login challenge that the browser must submit, plus the
     Turnstile test token tests are allowed to submit."""

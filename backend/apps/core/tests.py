@@ -494,6 +494,13 @@ class WebsiteLiveChatTests(APITestCase):
         )
         self.assertEqual(response.status_code, 200)
         ticket.refresh_from_db()
+        self.assertIsNotNone(ticket.chat_closed_at)
+
+        response = self.client.post(
+            f"/api/v1/live-chat/{ticket.pk}/reopen/", {}, format="json", **headers
+        )
+        self.assertEqual(response.status_code, 204)
+        ticket.refresh_from_db()
         self.assertIsNone(ticket.chat_closed_at)
 
     def test_expired_closed_website_chat_is_purged(self):
@@ -549,13 +556,15 @@ class AuthTests(APITestCase):
         self.user = self.data["admin"]
 
     def test_login_sets_httponly_cookies(self):
+        from django.conf import settings
+
         self.client.get("/api/v1/auth/csrf/")
         self.client.credentials(HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
         from apps.accounts.testutils import login_payload
         res = self.client.post("/api/v1/auth/login/", login_payload("admin@a.com", PW), format="json")
         self.assertEqual(res.status_code, 200)
-        self.assertTrue(res.cookies["access_token"]["httponly"])
-        self.assertTrue(res.cookies["refresh_token"]["httponly"])
+        self.assertTrue(res.cookies[settings.AUTH_COOKIE_ACCESS]["httponly"])
+        self.assertTrue(res.cookies[settings.AUTH_COOKIE_REFRESH]["httponly"])
         me = self.client.get("/api/v1/auth/me/")
         self.assertEqual(me.status_code, 200)
         self.assertEqual(me.data["email"], "admin@a.com")
@@ -585,7 +594,7 @@ class AuthTests(APITestCase):
 
         from django.utils import timezone
 
-        from apps.accounts.testutils import login_payload
+        from apps.accounts.testutils import login_payload, registration_email_token
         from apps.stre.models import StreCaptcha
         from apps.stre.security import TURNSTILE_TEST_TOKEN, _hash
 
@@ -594,6 +603,7 @@ class AuthTests(APITestCase):
             "school_code": self.data["school"].code,
             "role": Role.STUDENT,
             "email": "new-student@a.com",
+            "email_token": registration_email_token("new-student@a.com"),
             "password": PW,
             "first_name": "New",
             "gender": "M",
@@ -632,17 +642,20 @@ class AuthTests(APITestCase):
         self.assertIn("assign your classroom and activate", inactive_login.data["detail"])
 
     def test_teacher_registration_saves_demographic_fields_on_approval(self):
+        from apps.accounts.testutils import registration_email_token
         from apps.stre.security import make_test_captcha_fields
 
         application = self.client.post("/api/v1/auth/register/", {
             "school_code": self.data["school"].code,
             "role": Role.TEACHER,
             "email": "new-teacher@a.com",
+            "email_token": registration_email_token("new-teacher@a.com"),
             "password": PW,
             "first_name": "New",
             "last_name": "Teacher",
             "phone": "9876543210",
             "qualification": "M.Ed",
+            "experience": "0",
             "gender": "F",
             "caste_category": "obc",
             "state_code": "9",
@@ -821,3 +834,21 @@ class AdminEmailTests(APITestCase):
         self.client.force_authenticate(self.teacher)
         response = self.client.post("/api/v1/admin-email/", self.payload("outside@example.com"), format="json")
         self.assertEqual(response.status_code, 403)
+
+
+class PublicEndpointThrottleScopeTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_public_page_endpoints_have_independent_anonymous_budgets(self):
+        for _ in range(60):
+            response = self.client.get("/api/v1/public-overview/")
+            self.assertEqual(response.status_code, 200, response.data)
+
+        self.assertEqual(self.client.get("/api/v1/public-overview/").status_code, 429)
+        self.assertEqual(self.client.get("/api/v1/public-notices/").status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/teachers/directory/").status_code, 200)
+        self.assertEqual(self.client.post("/api/v1/site-visitors/").status_code, 200)

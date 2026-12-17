@@ -1,0 +1,47 @@
+entryPoints:
+  web:
+    address: "127.0.0.1:8080"
+    http:
+      aliasHeadersStrategy: reject
+      encodedCharacters:
+        allowEncodedSlash: false
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+  websecure:
+    address: "127.0.0.1:8443"
+    http:
+      aliasHeadersStrategy: reject
+      encodedCharacters:
+        allowEncodedSlash: false
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
+      tls: {}
+
+providers:
+  file:
+    filename: routes.yml
+    watch: true
+
+api:
+  dashboard: false
+
+ping:
+  entryPoint: websecure
+
+log:
+  level: INFO
+
+accessLog: {}

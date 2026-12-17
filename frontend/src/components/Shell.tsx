@@ -5,6 +5,7 @@ import { toast } from "@/lib/toast";
 import SessionGuard from "@/components/SessionGuard";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { canAccessPath, navFor, navGroupsFor } from "@/lib/nav";
 import { ROLE_LABEL } from "@/lib/types";
@@ -28,7 +29,7 @@ function useDismiss(open: boolean, close: () => void) {
   return ref;
 }
 
-const NAV_ICONS: Record<string, string> = { Dashboard: "home", "Family Overview": "users", "Children’s ID Cards": "idcard", "Children’s Admit Cards": "ticket", "Parent Access": "users", Schools: "school", "School Profile": "school", "People & Accounts": "users", "Exam Controllers": "ticket", "Teacher Feedback": "star", "Rate Teachers": "star", "Support Inbox": "ticket", "Send Email": "megaphone", "Audit Logs": "clock", "Accounts & Access": "key", "Password Reset": "key", "Academic Years": "calendar", Courses: "book", Subjects: "layers", Classrooms: "classroom", "Teacher Assignments": "users", "My Classes & Subjects": "users", Teachers: "teacher", Students: "student", "My Students": "student", "My Profile": "student", Exams: "exam", "My Exams": "exam", "Upcoming Exams": "exam", "Exam Schedule": "calendar", "Admit Cards": "ticket", Results: "chart", "My Results": "chart", "Marks Entry": "check", "Bulk Marks Entry": "check", "ID Cards": "idcard", "My ID Card": "idcard", Attendance: "calendarCheck", "My Attendance": "calendarCheck", "Report Cards": "award", "My Report Card": "award", "Notice Board": "megaphone", "Weekly Timetable": "calendar", "My Timetable": "calendar", "Timetable Setup": "settings", Homework: "book", "Leave Requests": "clock", "Leave Applications": "clock", "Fees Overview": "wallet", "My Fees": "wallet", "Fee Structure": "layers", "Fee Invoices": "ticket", "Fee Payments": "check", "STRE Registrations": "users", "STRE Support": "ticket", "STRE Notices": "megaphone", "Exams & Fees": "calendar", "STRE Subjects": "book" };
+const NAV_ICONS: Record<string, string> = { Dashboard: "home", "Family Overview": "users", "Children’s ID Cards": "idcard", "Children’s Admit Cards": "ticket", "Parent Access": "users", Schools: "school", "School Profile": "school", "People & Accounts": "users", "Exam Controllers": "ticket", "Teacher Feedback": "star", "Rate Teachers": "star", "Support Inbox": "ticket", "Send Email": "megaphone", "Audit Logs": "clock", "Accounts & Access": "key", "Password Reset": "key", "Academic Years": "calendar", Courses: "book", Subjects: "layers", Classrooms: "classroom", "Teacher Assignments": "users", "My Classes & Subjects": "users", Teachers: "teacher", Students: "student", "My Students": "student", "My Profile": "student", Exams: "exam", "My Exams": "exam", "Upcoming Exams": "exam", "Exam Schedule": "calendar", "Admit Cards": "ticket", Results: "chart", "My Results": "chart", "Marks Entry": "check", "Bulk Marks Entry": "check", "ID Cards": "idcard", "My ID Card": "idcard", Attendance: "calendarCheck", "My Attendance": "calendarCheck", "Report Cards": "award", "My Report Card": "award", "Notice Board": "megaphone", "Weekly Timetable": "calendar", "My Timetable": "calendar", "Timetable Setup": "settings", Homework: "book", "Leave Requests": "clock", "Leave Applications": "clock", "Fees Overview": "wallet", "My Fees": "wallet", "Fee Structure": "layers", "Fee Invoices": "ticket", "Fee Payments": "check", "STRE Registrations": "users", "STRE Support": "ticket", "STRE Notices": "megaphone", "Exams & Fees": "calendar", "STRE Subjects": "book", "Subscription Plans": "wallet" };
 
 export default function Shell({ children }: { children: React.ReactNode }) {
   const { user, loading, logout } = useAuth();
@@ -37,6 +38,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [accountOpen, setAccountOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const accountRef = useDismiss(accountOpen, () => setAccountOpen(false));
   useEffect(() => { if (!loading && !user) router.replace("/login"); }, [loading, user, router]);
   useEffect(() => setOpen(false), [pathname]);
@@ -48,13 +50,17 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     if (!loading && user && !canAccessCurrentPath) router.replace(user.role === "parent" ? "/parent-dashboard" : "/dashboard");
   }, [loading, user, canAccessCurrentPath, router]);
   const signOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
     try {
       await logout();
       toast.success("You have been logged out.");
-    } catch {
-      toast.error("Logout could not be confirmed. Check your connection and try again.");
+    } catch (error) {
+      toast.error(error instanceof ApiError && error.status === 429
+        ? error.message
+        : "Logout could not be confirmed. Please try again.");
     } finally {
-      router.replace("/login");
+      setSigningOut(false);
     }
   };
   const isAdmin = user?.role === "super_admin" || user?.role === "school_admin";
@@ -89,7 +95,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         {accountOpen && (
           <div role="menu" className="portal-sidebar-account-menu absolute bottom-full left-0 right-0 z-10 mb-2 rounded-2xl border border-white/[0.08] bg-[#1e2a44] p-1.5 shadow-xl shadow-black/30">
             <Link href="/support" role="menuitem" className="flex min-h-10 w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-300 transition hover:bg-white/10 hover:text-white"><Icon name="ticket" size={14} />Report a problem</Link>
-            <button type="button" role="menuitem" onClick={signOut} className="flex min-h-10 w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-red-400 transition hover:bg-white/10 hover:text-red-300"><Icon name="logout" size={14} />Logout</button>
+            <button type="button" role="menuitem" onClick={signOut} disabled={signingOut} className="flex min-h-10 w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-red-400 transition hover:bg-white/10 hover:text-red-300"><Icon name="logout" size={14} />{signingOut ? "Signing out..." : "Logout"}</button>
           </div>
         )}
         <button
@@ -108,6 +114,6 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         </button>
       </div>
     </aside>
-    <main className="min-w-0 flex-1"><header className="relative z-[70] no-print hidden h-[70px] items-center justify-between border-b border-slate-200/80 bg-white/80 px-8 backdrop-blur lg:flex"><div><div className="text-xs text-slate-400">Oshitech ERP <span className="px-1.5">/</span> {ROLE_LABEL[user.role]}</div><div className="mt-0.5 text-sm font-semibold text-slate-800">{current?.label ?? "Dashboard"}</div></div><div className="flex items-center gap-3">{isAdmin && canUseSchoolAdminTools && <AdminNotifications />}{(user.role === "parent" || user.role === "student") && <StudentParentNotifications />}<span className="h-2 w-2 rounded-full bg-emerald-500" /><span className="text-xs font-medium text-slate-500">Workspace active</span><span className="mx-1 h-6 w-px bg-slate-200" /><span className="max-w-[220px] truncate text-xs text-slate-500">{user.email}</span><ThemeToggle /><button type="button" onClick={signOut} className="portal-header-logout flex min-h-10 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 transition hover:border-red-300 hover:bg-red-100"><Icon name="logout" size={14} />Logout</button></div></header><div className="p-4 sm:p-6 lg:p-8">{user.role !== "super_admin" && user.role !== "stre_admin" && !user.school && pathname !== "/dashboard" && pathname !== "/profile" && pathname !== "/password-reset" && <section role="status" className="mx-auto max-w-3xl rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-950"><h1 className="text-lg font-semibold">School access is not set up yet</h1><p className="mt-2 text-sm leading-6">This account is not linked to a school, so school records are unavailable. {user.role === "school_admin" ? "Create your school's official profile to finish setting up access." : "Ask your School Admin to link this account to the correct school."}</p>{user.role === "school_admin" && <Link href="/manage/schools" className="btn-primary mt-4">Set up school profile</Link>}</section>}{(user.role === "super_admin" || user.role === "stre_admin" || user.school || pathname === "/dashboard" || pathname === "/profile" || pathname === "/password-reset" || (user.role === "school_admin" && pathname === "/manage/schools")) && children}</div></main>
+    <main className="min-w-0 flex-1"><header className="relative z-[70] no-print hidden h-[70px] items-center justify-between border-b border-slate-200/80 bg-white/80 px-8 backdrop-blur lg:flex"><div><div className="text-xs text-slate-400">Oshitech ERP <span className="px-1.5">/</span> {ROLE_LABEL[user.role]}</div><div className="mt-0.5 text-sm font-semibold text-slate-800">{current?.label ?? "Dashboard"}</div></div><div className="flex items-center gap-3">{isAdmin && canUseSchoolAdminTools && <AdminNotifications />}{(user.role === "parent" || user.role === "student") && <StudentParentNotifications />}<span className="h-2 w-2 rounded-full bg-emerald-500" /><span className="text-xs font-medium text-slate-500">Workspace active</span><span className="mx-1 h-6 w-px bg-slate-200" /><span className="max-w-[220px] truncate text-xs text-slate-500">{user.email}</span><ThemeToggle /><button type="button" onClick={signOut} disabled={signingOut} className="portal-header-logout flex min-h-10 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 transition hover:border-red-300 hover:bg-red-100"><Icon name="logout" size={14} />{signingOut ? "Signing out..." : "Logout"}</button></div></header><div className="p-4 sm:p-6 lg:p-8">{user.role !== "super_admin" && user.role !== "stre_admin" && !user.school && pathname !== "/dashboard" && pathname !== "/profile" && pathname !== "/password-reset" && <section role="status" className="mx-auto max-w-3xl rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-950"><h1 className="text-lg font-semibold">School access is not set up yet</h1><p className="mt-2 text-sm leading-6">This account is not linked to a school, so school records are unavailable. {user.role === "school_admin" ? "Create your school's official profile to finish setting up access." : "Ask your School Admin to link this account to the correct school."}</p>{user.role === "school_admin" && <Link href="/manage/schools" className="btn-primary mt-4">Set up school profile</Link>}</section>}{(user.role === "super_admin" || user.role === "stre_admin" || user.school || pathname === "/dashboard" || pathname === "/profile" || pathname === "/password-reset" || (user.role === "school_admin" && pathname === "/manage/schools")) && children}</div></main>
   </div></>;
 }

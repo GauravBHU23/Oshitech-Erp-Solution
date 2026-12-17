@@ -17,7 +17,7 @@ export default function StreVerifyPage() {
   }, [roll]);
 
   return (
-    <StreShell>
+    <StreShell support={false} notices={false}>
       <section className="mx-auto max-w-md rounded-[28px] border border-slate-200 bg-white p-7 text-center shadow-xl">
         {!result ? <p className="text-sm text-slate-500">Verifying…</p> : result.valid ? (
           <>

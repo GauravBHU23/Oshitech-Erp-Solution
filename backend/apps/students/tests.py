@@ -268,6 +268,7 @@ class ParentNameTests(APITestCase):
         self.a = make_school("a")
 
     def registration(self, **overrides):
+        from apps.accounts.testutils import registration_email_token
         from apps.stre.security import make_test_captcha_fields
 
         body = {
@@ -278,6 +279,7 @@ class ParentNameTests(APITestCase):
             **make_test_captcha_fields(),
         }
         body.update(overrides)
+        body.setdefault("email_token", registration_email_token(body["email"]))
         return self.client.post("/api/v1/auth/register/", body, format="json")
 
     def test_registration_requires_both_parents(self):
@@ -314,6 +316,7 @@ class PhoneAndDobValidationTests(APITestCase):
         self.a = make_school("a")
 
     def registration(self, **overrides):
+        from apps.accounts.testutils import registration_email_token
         from apps.stre.security import make_test_captcha_fields
 
         body = {
@@ -324,6 +327,7 @@ class PhoneAndDobValidationTests(APITestCase):
             **make_test_captcha_fields(),
         }
         body.update(overrides)
+        body.setdefault("email_token", registration_email_token(body["email"]))
         return self.client.post("/api/v1/auth/register/", body, format="json")
 
     def test_bad_phones_rejected_with_field_error(self):
@@ -376,6 +380,7 @@ class NameValidationTests(APITestCase):
         self.a = make_school("a")
 
     def registration(self, **overrides):
+        from apps.accounts.testutils import registration_email_token
         from apps.stre.security import make_test_captcha_fields
 
         body = {
@@ -386,6 +391,7 @@ class NameValidationTests(APITestCase):
             **make_test_captcha_fields(),
         }
         body.update(overrides)
+        body.setdefault("email_token", registration_email_token(body["email"]))
         return self.client.post("/api/v1/auth/register/", body, format="json")
 
     def test_last_name_required_for_student_registration(self):
@@ -414,6 +420,7 @@ class RegistrationRequiredChoicesTests(APITestCase):
         self.a = make_school("a")
 
     def body(self, **overrides):
+        from apps.accounts.testutils import registration_email_token
         from apps.stre.security import make_test_captcha_fields
 
         data = {
@@ -424,6 +431,7 @@ class RegistrationRequiredChoicesTests(APITestCase):
             **make_test_captcha_fields(),
         }
         data.update(overrides)
+        data.setdefault("email_token", registration_email_token(data["email"]))
         return data
 
     def test_gender_course_and_year_required(self):

@@ -34,7 +34,8 @@
     ".next-check/types/**/*.ts",
     ".next-e2e/types/**/*.ts",
     ".next/types/**/*.ts",
-    "next-env.d.ts"
+    "next-env.d.ts",
+    ".next-release/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

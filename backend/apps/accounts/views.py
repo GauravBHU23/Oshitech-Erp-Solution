@@ -28,7 +28,8 @@ from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from apps.academics.models import Course
-from apps.core.audit import get_client_ip, log_action
+from apps.core.audit import get_client_ip, log_action, record_security_event
+from apps.core.models import SecurityEvent
 from apps.core.permissions import RoleAccess
 from apps.core.roles import ADMIN_ONLY, Role
 from apps.core.throttles import AtomicAnonRateThrottle, AtomicScopedRateThrottle
@@ -42,6 +43,7 @@ from apps.stre import security as captcha_security
 from .authentication import enforce_csrf
 from .sessions import create_session, revoke_session, revoke_user_sessions, session_is_active, touch_session
 from .models import User, RegistrationRequest
+from .admin_mfa import verify_admin_factor
 from .email_verification import REGISTRATION_EMAIL_TOKEN_SALT
 from .serializers import LoginSerializer, PasswordChangeSerializer, UserSerializer, AccountDirectorySerializer, CreateTeacherProfileSerializer, SelfProfileUpdateSerializer, RegistrationRequestCreateSerializer, RegistrationRequestReadSerializer, validate_profile_photo_file
 
@@ -50,6 +52,10 @@ User = get_user_model()
 
 class LoginRateThrottle(AtomicAnonRateThrottle):
     scope = "login"
+
+
+class LogoutRateThrottle(AtomicAnonRateThrottle):
+    scope = "logout"
 
 
 class RegistrationOtpSendThrottle(AtomicScopedRateThrottle):
@@ -154,6 +160,8 @@ class CsrfView(APIView):
 
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = [AtomicScopedRateThrottle]
+    throttle_scope = "csrf_bootstrap"
 
     def get(self, request):
         return Response({"detail": "CSRF cookie set."})
@@ -180,8 +188,10 @@ class LoginView(APIView):
 
         existing = User.objects.filter(email=email).select_related("school").first()
         if existing and portal_role and existing.role != portal_role:
+            record_security_event(request, SecurityEvent.Kind.LOGIN_FAILURE, email=email, user=existing, details={"reason": "portal_role_mismatch"})
             return Response({"detail": "Invalid email or password."}, status=status.HTTP_401_UNAUTHORIZED)
         if existing and existing.is_locked:
+            record_security_event(request, SecurityEvent.Kind.ACCOUNT_LOCKED, email=email, user=existing, details={"reason": "already_locked"})
             return Response(
                 {"detail": "This account is temporarily locked. Please try again later."},
                 status=status.HTTP_423_LOCKED,
@@ -206,6 +216,9 @@ class LoginView(APIView):
                         status=status.HTTP_403_FORBIDDEN,
                     )
                 existing.register_failed_login()
+                record_security_event(request, SecurityEvent.Kind.LOGIN_FAILURE, email=email, user=existing, details={"reason": "invalid_credentials"})
+                if existing.is_locked:
+                    record_security_event(request, SecurityEvent.Kind.ACCOUNT_LOCKED, email=email, user=existing, details={"reason": "failed_login_threshold"})
             else:
                 pending = RegistrationRequest.objects.filter(
                     email__iexact=email,
@@ -222,11 +235,20 @@ class LoginView(APIView):
                         {"detail": "Your registration is waiting for school admin approval. You can sign in after your school approves it."},
                         status=status.HTTP_403_FORBIDDEN,
                     )
+            if not existing:
+                record_security_event(request, SecurityEvent.Kind.LOGIN_FAILURE, email=email, details={"reason": "unknown_account"})
             # Same message: attacker ko pata na chale ki email exist karta hai ya nahi
             return Response({"detail": "Invalid email or password."}, status=status.HTTP_401_UNAUTHORIZED)
 
         if user.school_id and not user.school.is_active:
             return Response({"detail": "This school account is inactive."}, status=status.HTTP_403_FORBIDDEN)
+
+        if not verify_admin_factor(user, s.validated_data.get("authenticator_code", "")):
+            user.register_failed_login()
+            record_security_event(request, SecurityEvent.Kind.MFA_FAILURE, email=email, user=user, details={"reason": "invalid_mfa"})
+            if user.is_locked:
+                record_security_event(request, SecurityEvent.Kind.ACCOUNT_LOCKED, email=email, user=user, details={"reason": "mfa_failure_threshold"})
+            return Response({"detail": "Enter a valid authenticator or recovery code.", "code": "admin_mfa_required"}, status=status.HTTP_400_BAD_REQUEST)
 
         user.reset_failed_logins()
         # Ek account, ek hi active session: naya login hote hi purane saare (kisi bhi
@@ -241,7 +263,8 @@ class LoginView(APIView):
 class LoginCaptchaView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [LoginRateThrottle]
+    throttle_classes = [AtomicScopedRateThrottle]
+    throttle_scope = "login_captcha"
 
     def get(self, request):
         captcha, svg = captcha_security.new_captcha()
@@ -251,6 +274,8 @@ class LoginCaptchaView(APIView):
 class RefreshView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = [AtomicScopedRateThrottle]
+    throttle_scope = "session_refresh"
 
     def post(self, request):
         enforce_csrf(request)
@@ -307,6 +332,7 @@ class RefreshView(APIView):
 class LogoutView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = [LogoutRateThrottle]
 
     def post(self, request):
         enforce_csrf(request)
@@ -514,6 +540,8 @@ class AccountManagementActionView(APIView):
             if target.role == Role.SCHOOL_ADMIN and request.user.role != Role.SUPER_ADMIN:
                 raise PermissionDenied("Only a platform Super Admin can change a school administrator's account status.")
             blocked = action_name == "block"
+            if not blocked and target.role == Role.STUDENT and Student.objects.filter(user=target, withdrawal__isnull=False).exists():
+                raise ValidationError("Portal access cannot be restored from this screen after withdrawal.")
             if target.is_active == (not blocked):
                 return Response({"detail": "The account is already in this status."})
             target.is_active = not blocked
@@ -579,6 +607,24 @@ class ProfileView(APIView):
         return Response(self._data(user))
 
 
+class NotificationPreferencesView(APIView):
+    """Per-user family alert preference; provider delivery remains opt-in."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response({"family_alert_channel": request.user.family_alert_channel})
+
+    def patch(self, request):
+        channel = str(request.data.get("family_alert_channel", "")).lower().strip()
+        allowed = {choice[0] for choice in User.FamilyAlertChannel.choices}
+        if channel not in allowed:
+            raise ValidationError({"family_alert_channel": "Choose off, sms or whatsapp."})
+        request.user.family_alert_channel = channel
+        request.user.save(update_fields=["family_alert_channel"])
+        log_action(request, "notification_preferences_updated", request.user, {"family_alert_channel": channel})
+        return Response({"family_alert_channel": channel})
+
+
 class ProfilePhotoView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -632,7 +678,8 @@ class RegistrationPhotoView(APIView):
 class RegistrationOptionsView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [AtomicAnonRateThrottle]
+    throttle_classes = [AtomicScopedRateThrottle]
+    throttle_scope = "registration_options"
 
     def get(self, request):
         code = request.query_params.get("school_code", "").strip()
@@ -694,7 +741,8 @@ class RegistrationOtpVerifyView(APIView):
 class RegistrationCreateView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [AtomicAnonRateThrottle]
+    throttle_classes = [AtomicScopedRateThrottle]
+    throttle_scope = "registration_create"
     parser_classes = [parsers.JSONParser, parsers.MultiPartParser, parsers.FormParser]
 
     def post(self, request):

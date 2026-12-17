@@ -3,8 +3,9 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { rupees } from "@/lib/resources";
-import type { Paginated, Row } from "@/lib/types";
+import type { Row } from "@/lib/types";
 import Icon from "@/components/Icon";
 
 function inWords(value: number) {
@@ -27,6 +28,7 @@ function inWords(value: number) {
 
 export default function ReceiptPage() {
   const { id } = useParams<{ id: string }>();
+  const { user } = useAuth();
   const [payment, setPayment] = useState<Row | null>(null);
   const [invoice, setInvoice] = useState<Row | null>(null);
   const [school, setSchool] = useState<Row | null>(null);
@@ -36,20 +38,22 @@ export default function ReceiptPage() {
     api<Row>(`/fee-payments/${id}/`)
       .then((p) => {
         setPayment(p);
+        setSchool(p.school_details as Row);
         return api<Row>(`/fee-invoices/${p.invoice}/`).then(setInvoice);
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Receipt not found."));
-    api<Paginated<Row>>("/schools/?page_size=1").then((d) => setSchool(d.results[0] ?? null)).catch(() => {});
   }, [id]);
 
   if (error) return <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>;
   if (!payment) return <p className="text-sm text-slate-500">Loading receipt…</p>;
   const amount = Number(payment.amount);
+  const adjusted = Number(payment.adjustment_total ?? 0);
+  const adjustments: { id: string; label: string; amount: string; effective_date: string; reference: string }[] = payment.adjustments ?? [];
 
   return (
     <div className="admit-card-page space-y-5">
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
-        <Link href="/fees" className="btn-ghost"><Icon name="arrow" size={15} className="mr-2 rotate-180" />Back to fees</Link>
+        <Link href={user?.role === "parent" ? "/parent-dashboard" : "/fees"} className="btn-ghost"><Icon name="arrow" size={15} className="mr-2 rotate-180" />{user?.role === "parent" ? "Back to family overview" : "Back to fees"}</Link>
         <button className="btn-primary" onClick={() => window.print()}><Icon name="printer" size={16} className="mr-2" />Print / Save PDF</button>
       </div>
       <article className="admit-paper print-card mx-auto w-full max-w-[190mm] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-900/10 print:!min-h-0">
@@ -80,6 +84,8 @@ export default function ReceiptPage() {
               {Number(invoice?.discount) > 0 && <tr><td className="border border-slate-300 px-3 py-2">Less: discount / scholarship</td><td className="border border-slate-300 px-3 py-2 text-right">− {rupees(invoice?.discount)}</td></tr>}
               {Number(invoice?.fine) > 0 && <tr><td className="border border-slate-300 px-3 py-2">Add: late fine</td><td className="border border-slate-300 px-3 py-2 text-right">{rupees(invoice?.fine)}</td></tr>}
               <tr className="font-bold"><td className="border border-slate-300 px-3 py-2">Amount received now</td><td className="border border-slate-300 px-3 py-2 text-right">{rupees(amount)}</td></tr>
+              {adjustments.map((entry) => <tr key={entry.id}><td className="border border-slate-300 px-3 py-2">{entry.label} · {entry.effective_date} · {entry.reference}</td><td className="border border-slate-300 px-3 py-2 text-right">−{rupees(entry.amount)}</td></tr>)}
+              {adjusted > 0 && <tr className="font-bold"><td className="border border-slate-300 px-3 py-2">Net received after adjustments</td><td className="border border-slate-300 px-3 py-2 text-right">{rupees(amount - adjusted)}</td></tr>}
               <tr><td className="border border-slate-300 px-3 py-2">Balance remaining on this invoice</td><td className="border border-slate-300 px-3 py-2 text-right">{rupees(invoice?.balance)}</td></tr>
             </tbody>
           </table>

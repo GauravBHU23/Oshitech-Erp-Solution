@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import AsyncAdaptedQueuePool
 
 from app.config import get_settings
 
@@ -40,8 +40,17 @@ _engine_url += "&" if "?" in _engine_url else "?"
 _engine_url += "prepared_statement_cache_size=0"
 engine = create_async_engine(
     _engine_url,
-    poolclass=NullPool,  # PgBouncer owns the pool; don't keep asyncpg clients pinned.
+    # No PgBouncer in front of Postgres (max_connections=100, shared with Django/Celery) —
+    # NullPool would open a fresh backend connection per request, which both wastes
+    # connect/auth overhead and has no cap, so a burst of concurrent requests could exhaust
+    # Postgres's connection limit outright. A bounded pool caps this process at 20
+    # connections (10 base + 10 overflow) no matter how much request concurrency arrives.
+    poolclass=AsyncAdaptedQueuePool,
+    pool_size=10,
+    max_overflow=10,
+    pool_timeout=10,
     pool_pre_ping=True,
+    pool_recycle=1800,
     connect_args={"prepared_statement_name_func": lambda: f"__asyncpg_{uuid4()}__"},
 )
 async_session_maker = async_sessionmaker(engine, expire_on_commit=False)

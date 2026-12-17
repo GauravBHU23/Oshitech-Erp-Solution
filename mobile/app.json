@@ -2,6 +2,7 @@
   "expo": {
     "name": "Oshitech ERP",
     "slug": "oshitech-erp-mobile",
+    "owner": "gauravkum1275s-team",
     "scheme": "oshitecherp",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -25,7 +26,36 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-secure-store"
-    ]
+      "./plugins/withMobileLocalHttps",
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "resizeMode": "contain",
+          "backgroundColor": "#E6F4FE"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Oshitech ERP to access your photos to set a profile picture."
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "53d7ab35-2a13-4227-a10e-12161826a219"
+      }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/53d7ab35-2a13-4227-a10e-12161826a219",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    }
   }
 }

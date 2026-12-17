@@ -18,7 +18,7 @@ export default function VerifyCertificatePage() {
   }, [code]);
 
   return (
-    <StreShell support={false}>
+    <StreShell support={false} notices={false}>
       <section className="mx-auto max-w-md rounded-[28px] border border-slate-200 bg-white p-7 text-center shadow-xl">
         {!v ? <p className="text-sm text-slate-500">Verifying…</p> : v.valid ? (
           <>

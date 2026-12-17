@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 from apps.core.serializers import TenantSerializer
 from apps.students.models import Student
@@ -17,9 +18,9 @@ class CachedResultReferenceField(serializers.PrimaryKeyRelatedField):
         if cached is None or self.field_name not in cached:
             return super().to_internal_value(data)
         try:
-            key = self.pk_field.to_internal_value(data) if self.pk_field else data
+            key = self.get_queryset().model._meta.pk.to_python(data)
             instance = cached[self.field_name].get(key)
-        except (TypeError, ValueError):
+        except (DjangoValidationError, TypeError, ValueError):
             instance = None
         if instance is None:
             self.fail("does_not_exist", pk_value=data)

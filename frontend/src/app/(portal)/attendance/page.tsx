@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useToastMessage } from "@/lib/toast";
 import { api, ApiError } from "@/lib/api";
+import { downloadCsv } from "@/lib/downloadCsv";
 import { useAuth } from "@/lib/auth";
 import type { Paginated, Row } from "@/lib/types";
 import Spinner from "@/components/Spinner";
@@ -14,6 +15,17 @@ const STATUSES: { value: Status; label: string; short: string }[] = [
   { value: "leave", label: "On leave", short: "LV" },
 ];
 const STATUS_LABEL: Record<string, string> = Object.fromEntries(STATUSES.map((s) => [s.value, s.label]));
+const OFFLINE_ATTENDANCE_KEY = "oshitech:offline-attendance-v1";
+type AttendancePayload = { classroom: string; date: string; entries: { student: string; status: Status; remarks: string }[] };
+
+function readOfflineQueue(): AttendancePayload[] {
+  if (typeof window === "undefined") return [];
+  try { const value = JSON.parse(window.localStorage.getItem(OFFLINE_ATTENDANCE_KEY) || "[]"); return Array.isArray(value) ? value : []; } catch { return []; }
+}
+
+function writeOfflineQueue(queue: AttendancePayload[]) {
+  try { window.localStorage.setItem(OFFLINE_ATTENDANCE_KEY, JSON.stringify(queue.slice(-10))); } catch { /* storage may be unavailable */ }
+}
 
 function localDate(date = new Date()) {
   const offset = date.getTimezoneOffset() * 60000;
@@ -98,8 +110,29 @@ function StaffAttendance() {
   const [summary, setSummary] = useState<Row[] | null>(null);
   const [error, setError] = useState("");
   const [flash, setFlash] = useState("");
+  const [offlineCount, setOfflineCount] = useState(0);
   useToastMessage(flash, "success");
   const [saving, setSaving] = useState(false);
+
+  const syncOffline = useCallback(async () => {
+    const queue = readOfflineQueue();
+    if (!queue.length) { setOfflineCount(0); return; }
+    const remaining: AttendancePayload[] = [];
+    for (const payload of queue) {
+      try { await api<{ detail: string }>("/attendance/mark/", { method: "POST", body: payload, silent: true }); }
+      catch { remaining.push(payload); }
+    }
+    writeOfflineQueue(remaining);
+    setOfflineCount(remaining.length);
+    if (!remaining.length) setFlash("Offline attendance synced successfully.");
+  }, []);
+
+  useEffect(() => {
+    setOfflineCount(readOfflineQueue().length);
+    window.addEventListener("online", syncOffline);
+    if (navigator.onLine) void syncOffline();
+    return () => window.removeEventListener("online", syncOffline);
+  }, [syncOffline]);
 
   useEffect(() => {
     api<Paginated<Row>>("/academics/classrooms/?page_size=200")
@@ -151,15 +184,21 @@ function StaffAttendance() {
     setSaving(true);
     setFlash("");
     setError("");
+    const payload: AttendancePayload = { classroom, date, entries: students.map((s) => ({ student: s.id, status: marks[s.id].status, remarks: marks[s.id].remarks })) };
     try {
       const res = await api<{ detail: string }>("/attendance/mark/", {
         method: "POST",
-        body: { classroom, date, entries: students.map((s) => ({ student: s.id, status: marks[s.id].status, remarks: marks[s.id].remarks })) },
+        body: payload,
       });
       setFlash(res.detail);
       setExisting(students.length);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Unable to save attendance.");
+      if (e instanceof ApiError && e.status === 0) {
+        const queue = [...readOfflineQueue().filter((item) => !(item.classroom === payload.classroom && item.date === payload.date)), payload];
+        writeOfflineQueue(queue);
+        setOfflineCount(queue.length);
+        setFlash("No internet. Attendance saved on this device and will sync automatically.");
+      } else setError(e instanceof ApiError ? e.message : "Unable to save attendance.");
     } finally {
       setSaving(false);
     }
@@ -194,6 +233,7 @@ function StaffAttendance() {
       </div>
 
       {flash && <div className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">{flash}</div>}
+      {offlineCount > 0 && <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{offlineCount} attendance update{offlineCount === 1 ? "" : "s"} waiting to sync when internet returns.</div>}
       {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
       {classrooms.length === 0 && !error && <p className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-8 text-center text-sm text-slate-500">No classrooms are available to you yet.</p>}
       {!classroom && classrooms.length > 0 && <p className="text-sm text-slate-500">Select a classroom to continue.</p>}
@@ -245,6 +285,11 @@ function StaffAttendance() {
       )}
 
       {tab === "summary" && classroom && (
+        <>
+        <button type="button" className="btn-ghost" onClick={() => {
+          const dates = monthRange(month);
+          void downloadCsv(`/attendance/monthly-csv/?${new URLSearchParams({ classroom, ...dates })}`, `attendance-${month}.csv`).catch((err) => setError(err.message));
+        }}>Download monthly CSV</button>
         <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white shadow-sm">
           <table className="w-full min-w-[640px] text-left text-sm">
             <thead className="border-b border-slate-100 bg-slate-50/80 text-[10px] uppercase tracking-[0.12em] text-slate-500"><tr><th className="px-4 py-3">Student</th><th className="px-4 py-3">Present</th><th className="px-4 py-3">Late</th><th className="px-4 py-3">Absent</th><th className="px-4 py-3">Leave</th><th className="px-4 py-3">Days</th><th className="px-4 py-3">Attendance</th></tr></thead>
@@ -261,6 +306,7 @@ function StaffAttendance() {
             </tbody>
           </table>
         </div>
+        </>
       )}
     </div>
   );

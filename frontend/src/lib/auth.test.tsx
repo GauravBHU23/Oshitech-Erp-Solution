@@ -10,12 +10,21 @@ vi.mock("./api", () => ({ api: vi.fn() }));
 const apiMock = vi.mocked(api);
 const signedInUser = { email: "student@example.com", role: "student" } as User;
 
-function AuthStatus() {
+function AuthStatus({ reason }: { reason?: "idle" }) {
   const { user, loading, logout } = useAuth();
+  const [logoutError, setLogoutError] = useState(false);
   return (
     <div>
       <span data-testid="auth-status">{loading ? "checking" : user?.email ?? "signed out"}</span>
-      <button onClick={() => void logout()}>Logout</button>
+      <button onClick={async () => {
+        setLogoutError(false);
+        try {
+          await logout(reason);
+        } catch {
+          setLogoutError(true);
+        }
+      }}>Logout</button>
+      {logoutError && <span>Logout failed</span>}
     </div>
   );
 }
@@ -106,7 +115,29 @@ describe("AuthProvider", () => {
       await Promise.resolve();
     });
     expect(container.textContent).toContain("signed out");
-    expect(apiMock).toHaveBeenCalledWith("/auth/logout/", { method: "POST" });
+    expect(apiMock).toHaveBeenCalledWith("/auth/logout/", { method: "POST", silent: true });
+  });
+
+  it("keeps the user signed in after a failed manual logout so they can retry", async () => {
+    apiMock.mockResolvedValueOnce(signedInUser)
+      .mockRejectedValueOnce(new Error("Too many requests"))
+      .mockResolvedValueOnce(undefined);
+
+    await act(async () => root.render(<AuthProvider><AuthStatus /></AuthProvider>));
+    await act(async () => container.querySelector("button")?.click());
+    expect(container.textContent).toContain("Logout failed");
+    expect(container.textContent).toContain(signedInUser.email);
+
+    await act(async () => container.querySelector("button")?.click());
+    expect(container.textContent).toContain("signed out");
+  });
+
+  it("clears the local session when an idle logout cannot reach the server", async () => {
+    apiMock.mockResolvedValueOnce(signedInUser).mockRejectedValueOnce(new Error("Offline"));
+
+    await act(async () => root.render(<AuthProvider><AuthStatus reason="idle" /></AuthProvider>));
+    await act(async () => container.querySelector("button")?.click());
+    expect(container.textContent).toContain("signed out");
   });
 
   it("uses a generic message when credentials belong to another portal", async () => {

@@ -62,8 +62,14 @@ CACHES = {
         "TIMEOUT": 300,
     }
 }
+CELERY_WORKER_ENABLE_REMOTE_CONTROL = (
+    env("CELERY_WORKER_ENABLE_REMOTE_CONTROL", "True").lower() == "true"  # noqa: F405
+)
 
-# Nginx accepts only Cloudflare and replaces X-Forwarded-For with its verified
-# CF-Connecting-IP value, so DRF sees exactly one trusted visitor IP.
+# The forwarded chain is interpreted from the trusted ingress side.
 USE_X_FORWARDED_FOR = True
+# Production traffic is served through Cloudflare. Use its validated client-IP
+# header so throttles are per visitor instead of putting every visitor behind
+# the same loopback/tunnel address (which caused false 429s site-wide).
+TRUST_CLOUDFLARE_CLIENT_IP = True
 REST_FRAMEWORK["NUM_PROXIES"] = int(env("DRF_NUM_PROXIES", "1"))  # noqa: F405

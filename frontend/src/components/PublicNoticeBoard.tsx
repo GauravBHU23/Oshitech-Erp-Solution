@@ -12,8 +12,12 @@ const TONE: Record<string, string> = { stre: "status-pill--amber", holiday: "sta
 export default function PublicNoticeBoard() {
   const data = usePublicNotices();
   // School ke public notices + STRE exam cell ke notices (dono me PDF ho sakti hai)
+  const streFallback = data?.stre && !(data.stre_notices?.length)
+    ? [{ id: `stre-${data.stre.code}`, title: data.stre.title, body: `Registration is open. Exam date: ${shortDate(data.stre.exam_date)} · Last date: ${shortDate(data.stre.last_date)}.`, category: "stre", school: "STRE exam cell", event_date: data.stre.exam_date, end_date: null, publish_on: new Date().toISOString().slice(0, 10), is_pinned: true, attachment_url: null }]
+    : [];
   const notices = [
     ...(data?.stre_notices ?? []).map((n) => ({ ...n, category: "stre", school: "STRE exam cell", event_date: null, end_date: null })),
+    ...streFallback,
     ...(data?.notices ?? []),
   ];
   const noticeListRef = useRef<HTMLUListElement>(null);
@@ -114,9 +118,9 @@ export default function PublicNoticeBoard() {
             <Link href="/register/student" className="relative isolate block overflow-hidden rounded-2xl border border-emerald-200 bg-emerald-50 p-5 shadow-sm transition hover:border-emerald-300">
               <div className="relative z-10">
                 <span className="grid h-11 w-11 place-items-center rounded-xl bg-emerald-50 text-emerald-700"><Icon name="userPlus" size={20} /></span>
-                <p className="mt-3 text-base font-semibold text-slate-900">Student registration</p>
+                <p className="mt-3 text-base font-semibold text-slate-900">Apply for admission</p>
                 <p className="mt-1 text-xs leading-5 text-slate-600">New to a school on Oshitech? Apply with your school code; the school approves it.</p>
-                <span className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-700">Register<Icon name="arrow" size={15} /></span>
+                <span className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-700">Apply now<Icon name="arrow" size={15} /></span>
               </div>
             </Link>
           </aside>

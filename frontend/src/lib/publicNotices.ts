@@ -16,10 +16,22 @@ let inflight: Promise<PublicNoticeData> | null = null;
 function fetchNotices(): Promise<PublicNoticeData> {
   if (cache && Date.now() - cache.at < 55_000) return Promise.resolve(cache.data);
   if (!inflight) {
-    inflight = fetch("/api/v1/public-notices/", { headers: { "ngrok-skip-browser-warning": "true" } })
-      .then((r) => (r.ok ? r.json() : { notices: [], stre: null }))
+    const request = () => fetch("/api/v1/public-notices/", { cache: "no-store", headers: { "ngrok-skip-browser-warning": "true", Accept: "application/json" } });
+    inflight = request()
+      .then(async (r) => {
+        if (r.ok) return r.json() as Promise<PublicNoticeData>;
+        if (r.status === 429 || r.status >= 500) {
+          // Never surface the infrastructure throttle window on a public page.
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          const retry = await request();
+          if (retry.ok) return retry.json() as Promise<PublicNoticeData>;
+        }
+        throw new Error(`public notices request failed: ${r.status}`);
+      })
+      // A temporary 429/network error must not be cached as an empty board.
+      // Keep the last good payload when available and retry on the next interval.
       .then((data: PublicNoticeData) => { cache = { at: Date.now(), data }; return data; })
-      .catch(() => ({ notices: [], stre: null }))
+      .catch(() => cache?.data ?? { notices: [], stre: null })
       .finally(() => { inflight = null; });
   }
   return inflight;

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type P
 import { useAuth } from "@/lib/auth";
 import Icon from "@/components/Icon";
 import ThemeToggle from "@/components/ThemeToggle";
+import LanguageToggle from "@/components/LanguageToggle";
 
 /** <details> ko bahar click / Escape par band kare; dusra khule to ise band kare. */
 function useDismissibleDetails() {
@@ -54,22 +55,22 @@ function useDismissibleDetails() {
 }
 
 const sections = [
-  ["#overview", "Home"],
-  ["#about", "About Us"],
-  ["#platform", "Modules"],
-  ["#portals", "Portals"],
-  ["#teachers", "Teachers"],
-  ["#notices", "Notices"],
-  ["#workflow", "How it works"],
-  ["#security", "Security"],
+  ["/", "Home"],
+  ["/about", "About Us"],
+  ["/modules", "Modules"],
+  ["/portals", "Portals"],
+  ["/teachers", "Teachers"],
+  ["/notices", "Notices"],
+  ["/how-it-works", "How it works"],
+  ["/security", "Security"],
 ] as const;
 
 // Desktop navbar par kam links (laptop par ek line me fit ho)
-const desktopSections = new Set(["#overview", "#about", "#notices", "#platform", "#portals", "#teachers"]);
+const desktopSections = new Set(["/", "/about", "/notices", "/modules", "/portals", "/teachers"]);
 
 const registrations = [
-  { title: "Student Registration", text: "Apply to your school with the school code", href: "/register/student", icon: "student", tone: "bg-emerald-50 text-emerald-700" },
-  { title: "Teacher Registration", text: "Join your school as a teacher", href: "/register/teacher", icon: "teacher", tone: "bg-sky-50 text-sky-700" },
+  { title: "Apply for Admission", text: "Apply to your school with the school code", href: "/register/student", icon: "student", tone: "bg-emerald-50 text-emerald-700" },
+  { title: "Teacher Application", text: "Join your school as a teacher", href: "/register/teacher", icon: "teacher", tone: "bg-sky-50 text-sky-700" },
   { title: "STRE Registration", text: "Student Talent Recognition Exam", href: "/stre", icon: "award", tone: "bg-violet-50 text-violet-700" },
   { title: "Check status", text: "Registration status", href: "/stre/status", icon: "ticket", tone: "bg-rose-50 text-rose-700" },
 ];
@@ -87,10 +88,8 @@ const loginPortals = [
 export default function SiteHeader() {
   const { user } = useAuth();
   const pathname = usePathname();
-  const onHome = pathname === "/";
   const [open, setOpen] = useState(false);
   const [hydrated, setHydrated] = useState(false);
-  const href = (hash: string) => (onHome ? hash : `/${hash}`);
   const setDetailsRef = useDismissibleDetails();
   const lastPointerType = useRef("");
   const openedByHover = useRef(false);
@@ -133,10 +132,10 @@ export default function SiteHeader() {
           <span><span className="block text-[15px] font-bold tracking-tight text-slate-900">Oshitech</span><span className="-mt-0.5 block text-[9px] font-medium uppercase tracking-[.18em] text-slate-400">Education ERP</span></span>
         </Link>
         <nav aria-label="Main navigation" className="hidden items-center justify-center lg:flex">
-          {sections.filter(([hash]) => desktopSections.has(hash)).map(([hash, label]) => <a key={hash} className="shrink-0 rounded-lg px-3.5 py-2 text-center text-[13px] font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700" href={href(hash)}>{label}</a>)}
+          {sections.filter(([path]) => desktopSections.has(path)).map(([path, label]) => <Link key={path} href={path} className={`shrink-0 rounded-lg px-3.5 py-2 text-center text-[13px] font-medium transition hover:bg-indigo-50 hover:text-indigo-700 ${pathname === path ? "bg-indigo-50 text-indigo-700" : "text-slate-600"}`}>{label}</Link>)}
           <Link href="/demo" className={`shrink-0 rounded-lg px-3.5 py-2 text-center text-[13px] font-medium transition hover:bg-indigo-50 hover:text-indigo-700 ${pathname === "/demo" ? "bg-indigo-50 text-indigo-700" : "text-slate-600"}`}>Demo</Link>
           <details ref={setDetailsRef(0)} className="group relative shrink-0" onPointerEnter={onDropdownPointerEnter} onPointerLeave={onDropdownPointerLeave} onPointerDown={onDropdownPointerDown}>
-            <summary onClick={onDropdownClick} className="flex cursor-pointer list-none items-center justify-center gap-1 rounded-lg px-3.5 py-2 text-[13px] font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700 [&::-webkit-details-marker]:hidden">Register<Icon name="chevronDown" className="transition-transform group-open:rotate-180" size={14} /></summary>
+            <summary onClick={onDropdownClick} className="flex cursor-pointer list-none items-center justify-center gap-1 rounded-lg px-3.5 py-2 text-[13px] font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700 [&::-webkit-details-marker]:hidden">Admissions<Icon name="chevronDown" className="transition-transform group-open:rotate-180" size={14} /></summary>
             <div className="site-header__menu absolute left-0 top-full z-50 w-72 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl shadow-slate-900/15">
               {registrations.map((item) => <Link key={item.href} href={item.href} className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition hover:bg-slate-50"><span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${item.tone}`}><Icon name={item.icon} size={16} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-slate-800">{item.title}</span>{item.text && <span className="block text-[11px] text-slate-500">{item.text}</span>}</span></Link>)}
             </div>
@@ -144,7 +143,7 @@ export default function SiteHeader() {
           <Link href="/contact" className={`shrink-0 rounded-lg px-3.5 py-2 text-center text-[13px] font-medium transition hover:bg-indigo-50 hover:text-indigo-700 ${pathname === "/contact" ? "bg-indigo-50 text-indigo-700" : "text-slate-600"}`}>Contact us</Link>
         </nav>
         <div className="flex shrink-0 items-center justify-self-end gap-2">
-          <ThemeToggle />
+          <LanguageToggle /><ThemeToggle />
           {user ? (
             <Link className="hidden min-h-10 items-center gap-2 rounded-xl bg-[#20274a] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 sm:inline-flex" href="/dashboard">Open dashboard<Icon name="external" size={15} /></Link>
           ) : (
@@ -171,14 +170,14 @@ export default function SiteHeader() {
       {open && (
         <div id="site-mobile-menu" className="site-mobile-menu max-h-[calc(100dvh-4rem)] overflow-y-auto border-t border-slate-100 bg-white px-4 pb-6 pt-3 lg:hidden">
           <nav aria-label="Mobile navigation" className="grid grid-cols-2 gap-2">
-            {sections.map(([hash, label]) => (
-              <a key={hash} href={href(hash)} onClick={() => setOpen(false)} className="flex min-h-11 items-center rounded-xl border border-slate-100 bg-slate-50 px-3 text-sm font-medium text-slate-700">{label}</a>
+            {sections.map(([path, label]) => (
+              <Link key={path} href={path} onClick={() => setOpen(false)} className={`flex min-h-11 items-center rounded-xl border px-3 text-sm font-medium ${pathname === path ? "border-indigo-200 bg-indigo-100 text-indigo-800" : "border-slate-100 bg-slate-50 text-slate-700"}`}>{label}</Link>
             ))}
             <Link href="/demo" onClick={() => setOpen(false)} className={`flex min-h-11 items-center rounded-xl border px-3 text-sm font-semibold ${pathname === "/demo" ? "border-indigo-200 bg-indigo-100 text-indigo-800" : "border-indigo-100 bg-indigo-50 text-indigo-700"}`}>Interactive demo</Link>
             <Link href="/contact" onClick={() => setOpen(false)} className="flex min-h-11 items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50 px-3 text-sm font-semibold text-indigo-700"><Icon name="ticket" size={16} />Contact us</Link>
           </nav>
           <details ref={setDetailsRef(2)} className="group mt-5">
-            <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-[.16em] text-slate-400 [&::-webkit-details-marker]:hidden">Registration<Icon name="chevronDown" className="transition-transform group-open:rotate-180" size={14} /></summary>
+            <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-[.16em] text-slate-400 [&::-webkit-details-marker]:hidden">Admissions<Icon name="chevronDown" className="transition-transform group-open:rotate-180" size={14} /></summary>
             <div className="grid gap-1.5 sm:grid-cols-2">
               {registrations.map((item) => (
                 <Link key={item.href} href={item.href} className="flex min-h-11 items-center gap-3 rounded-xl px-2 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"><span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${item.tone}`}><Icon name={item.icon} size={16} /></span><span className="flex-1"><span className="block">{item.title}</span>{item.text && <span className="block text-[11px] font-normal text-slate-500">{item.text}</span>}</span></Link>

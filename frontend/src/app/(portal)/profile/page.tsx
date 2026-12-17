@@ -10,6 +10,7 @@ import { useAuth } from "@/lib/auth";
 import { ROLE_LABEL, type User } from "@/lib/types";
 import Icon from "@/components/Icon";
 import Spinner from "@/components/Spinner";
+import AdminMfaSettings from "@/components/AdminMfaSettings";
 
 type Profile = User & { qualification: string; experience: string; is_public: boolean };
 
@@ -70,5 +71,6 @@ export default function MyProfilePage() {
         <div className="flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between"><p className="text-[11px] leading-5 text-slate-400">To change your login email or access role, contact your school administrator.</p><button className="btn-primary inline-flex min-h-11 items-center justify-center gap-2 !px-5" disabled={busy}>{busy ? <><Spinner />Saving profile…</> : <>Save profile<Icon name="check" size={15} /></>}</button></div>
       </div>
     </form>
+    {(profile.role === "school_admin" || profile.role === "super_admin") && <AdminMfaSettings />}
   </div>;
 }

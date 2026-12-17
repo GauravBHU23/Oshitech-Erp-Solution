@@ -1,0 +1,117 @@
+import unittest
+from unittest.mock import MagicMock, patch
+
+from app.stre import public_router
+from app.stre.public_router import _pydantic_errors_to_dict, manual_payment_enabled, online_checkout_enabled, payment_mode
+
+
+def _settings(**overrides):
+    settings = MagicMock()
+    settings.stre_payment_mode = overrides.get("stre_payment_mode", "")
+    settings.stre_payment_form_url = overrides.get("stre_payment_form_url", "")
+    settings.stre_upi_id = overrides.get("stre_upi_id", "")
+    return settings
+
+
+class PaymentModeTests(unittest.TestCase):
+    """Matches Django views.py's payment_mode()/online_checkout_enabled()/
+    manual_payment_enabled() decision table exactly."""
+
+    def test_no_provider_forces_link_mode(self):
+        with patch.object(public_router, "get_settings", return_value=_settings()), \
+             patch.object(public_router.payments, "provider", return_value=None):
+            self.assertEqual(payment_mode(), "link")
+
+    def test_defaults_to_online_when_provider_and_no_link_configured(self):
+        with patch.object(public_router, "get_settings", return_value=_settings()), \
+             patch.object(public_router.payments, "provider", return_value="cashfree"):
+            self.assertEqual(payment_mode(), "online")
+
+    def test_defaults_to_link_when_form_url_configured_but_mode_unset(self):
+        with patch.object(public_router, "get_settings", return_value=_settings(stre_payment_form_url="https://pay.example.com")), \
+             patch.object(public_router.payments, "provider", return_value="cashfree"):
+            self.assertEqual(payment_mode(), "link")
+
+    def test_explicit_both_mode_with_upi_configured(self):
+        with patch.object(public_router, "get_settings", return_value=_settings(stre_payment_mode="both", stre_upi_id="exam@upi")), \
+             patch.object(public_router.payments, "provider", return_value="cashfree"):
+            self.assertEqual(payment_mode(), "both")
+
+    def test_link_mode_falls_back_to_online_without_form_url_or_upi(self):
+        with patch.object(public_router, "get_settings", return_value=_settings(stre_payment_mode="link")), \
+             patch.object(public_router.payments, "provider", return_value="cashfree"):
+            self.assertEqual(payment_mode(), "online")
+
+    def test_online_checkout_enabled_requires_provider(self):
+        with patch.object(public_router, "get_settings", return_value=_settings(stre_payment_mode="online")), \
+             patch.object(public_router.payments, "provider", return_value=None):
+            self.assertFalse(online_checkout_enabled())
+
+    def test_online_checkout_enabled_true_for_online_mode(self):
+        with patch.object(public_router, "get_settings", return_value=_settings(stre_payment_mode="online")), \
+             patch.object(public_router.payments, "provider", return_value="cashfree"):
+            self.assertTrue(online_checkout_enabled())
+
+    def test_manual_payment_enabled_true_for_link_and_both(self):
+        with patch.object(public_router, "get_settings", return_value=_settings(stre_payment_mode="both", stre_upi_id="x")), \
+             patch.object(public_router.payments, "provider", return_value="cashfree"):
+            self.assertTrue(manual_payment_enabled())
+
+    def test_manual_payment_enabled_false_for_online_only(self):
+        with patch.object(public_router, "get_settings", return_value=_settings(stre_payment_mode="online")), \
+             patch.object(public_router.payments, "provider", return_value="cashfree"):
+            self.assertFalse(manual_payment_enabled())
+
+
+class SafeFormUrlTests(unittest.TestCase):
+    def test_rejects_non_https_url(self):
+        with patch.object(public_router, "get_settings", return_value=_settings(stre_payment_form_url="http://insecure.example.com")):
+            self.assertEqual(public_router._safe_form_url(), "")
+
+    def test_accepts_https_url(self):
+        with patch.object(public_router, "get_settings", return_value=_settings(stre_payment_form_url="https://pay.example.com")):
+            self.assertEqual(public_router._safe_form_url(), "https://pay.example.com")
+
+
+class PydanticErrorsToDictTests(unittest.TestCase):
+    def test_converts_validation_error_to_field_dict(self):
+        from pydantic import BaseModel, ValidationError
+
+        class Model(BaseModel):
+            email: str
+            age: int
+
+        try:
+            Model(email="x", age="not-a-number")
+        except ValidationError as exc:
+            errors = _pydantic_errors_to_dict(exc)
+            self.assertIn("age", errors)
+            self.assertIsInstance(errors["age"], list)
+
+
+class RouteRegistrationTests(unittest.TestCase):
+    """Sanity check that every public candidate endpoint from Django's urls.py
+    (excluding the admin/results sub-paths, which are Phase 3 scope) is wired."""
+
+    def test_expected_paths_are_registered(self):
+        from app.stre.public_router import router
+
+        paths = {r.path for r in router.routes}
+        expected = {
+            "/public/", "/register/", "/status/", "/pay/order/", "/pay/verify/", "/pay/failed/",
+            "/pay/manual/", "/pay/cashfree-webhook/", "/admit-card/", "/admit-card/download/",
+            "/registration/download/", "/files/{token}/{kind}/", "/verify/{roll_no}/", "/otp/send/",
+            "/otp/verify/", "/captcha/", "/notices/", "/notice-files/{notice_id}/", "/support/",
+        }
+        self.assertEqual(paths, expected)
+
+    def test_mounted_under_stre_prefix_in_app(self):
+        from app.main import app
+        from app.stre.public_router import router as stre_router
+
+        wrapper_routers = [w.original_router for w in app.routes if getattr(w, "original_router", None) is not None]
+        self.assertIn(stre_router, wrapper_routers)
+
+
+if __name__ == "__main__":
+    unittest.main()

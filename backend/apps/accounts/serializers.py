@@ -181,6 +181,7 @@ class LoginSerializer(serializers.Serializer):
     captcha_id = serializers.UUIDField()
     captcha = serializers.CharField(max_length=10, trim_whitespace=True)
     turnstile_token = serializers.CharField(max_length=2048, trim_whitespace=True)
+    authenticator_code = serializers.CharField(max_length=16, required=False, allow_blank=True, write_only=True)
 
 
 class PasswordChangeSerializer(serializers.Serializer):

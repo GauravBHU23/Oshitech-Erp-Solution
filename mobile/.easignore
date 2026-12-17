@@ -1,0 +1,15 @@
+# EAS Build uploads the project archive for a remote build — node_modules and
+# native build output get reinstalled/regenerated on the build server, so excluding
+# them here cuts upload size drastically without affecting the build.
+node_modules/
+.git/
+android/
+ios/
+.expo/
+dist/
+web-build/
+
+# .env itself must reach the build server (EXPO_PUBLIC_* vars get baked into the
+# bundle at build time) even though .gitignore excludes it from source control.
+!.env
+.env.mobile-accounts.local

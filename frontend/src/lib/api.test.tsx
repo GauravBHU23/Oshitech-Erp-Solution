@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
+import { getStrePublicInfo } from "./strePublic";
 
 describe("API requests", () => {
   afterEach(() => {
@@ -47,5 +48,52 @@ describe("API requests", () => {
         }),
       })
     );
+  });
+
+  it("uses Retry-After when reporting a rate limit", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('{"detail":"Request was throttled."}', { status: 429, headers: { "Retry-After": "42" } }))
+      .mockResolvedValueOnce(new Response('{"detail":"Request was throttled."}', { status: 429, headers: { "Retry-After": "42" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api("/stre/public/")).rejects.toMatchObject({
+      status: 429, retryAfterSeconds: 42, message: "This action is temporarily busy. Please try again shortly.",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares the STRE details request and lets users retry after an error", async () => {
+    const details = { exam: null, results_published: false };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(Response.json(details));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const first = getStrePublicInfo();
+    expect(getStrePublicInfo()).toBe(first);
+    await expect(first).rejects.toMatchObject({ status: 429 });
+    await expect(getStrePublicInfo()).resolves.toEqual(details);
+    await expect(getStrePublicInfo()).resolves.toEqual(details);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not expire the session when token refresh is throttled", async () => {
+    const expired = vi.fn();
+    window.addEventListener("auth:expired", expired);
+    document.cookie = "csrftoken=test-token; path=/";
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "1" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      await expect(api("/fee-invoices/")).rejects.toMatchObject({ status: 429, retryAfterSeconds: 1 });
+      expect(expired).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener("auth:expired", expired);
+      document.cookie = "csrftoken=; Max-Age=0; path=/";
+    }
   });
 });

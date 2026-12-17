@@ -28,6 +28,7 @@ const GROUPS: Record<string, { title: string; links: { label: string; href: stri
   stre_admin: { title: "Exam portal", links: [{ label: "Registrations", href: "/stre-admin/registrations", icon: "users" }] },
   super_admin: { title: "Platform tools", links: [{ label: "Manage schools", href: "/manage/schools", icon: "school" }, { label: "People & accounts", href: "/manage/users", icon: "users" }, { label: "Registration approvals", href: "/manage/accounts", icon: "key" }, { label: "ID cards", href: "/id-cards", icon: "idcard" }, { label: "Audit activity", href: "/manage/audit-logs", icon: "clock" }] },
   parent: { title: "Family portal", links: [{ label: "Family overview", href: "/parent-dashboard", icon: "users" }, { label: "Children’s ID cards", href: "/id-cards", icon: "idcard" }, { label: "Children’s admit cards", href: "/admit-cards", icon: "ticket" }, { label: "My profile", href: "/profile", icon: "student" }] },
+  accountant: { title: "Accounts workspace", links: [{ label: "Fees overview", href: "/fees", icon: "wallet" }, { label: "Fee invoices", href: "/manage/fee-invoices", icon: "receipt" }, { label: "Fee payments", href: "/manage/fee-payments", icon: "wallet" }] },
 };
 
 export default function Dashboard() {
@@ -71,6 +72,7 @@ export default function Dashboard() {
   }, [cards, user?.role, user?.school]);
   if (!user) return null;
   if (user.role === "stre_admin") return <StreAdminDashboard name={user.first_name || user.email} />;
+  if (user.role === "accountant") return <section className="space-y-4"><h1 className="text-2xl font-semibold">Accounts Staff</h1><div className="flex flex-wrap gap-3"><Link className="btn-primary" href="/fees">Fees Overview</Link><Link className="btn-ghost" href="/manage/fee-invoices">Fee Invoices</Link><Link className="btn-ghost" href="/manage/fee-payments">Fee Payments</Link></div></section>;
   const copy = COPY[user.role];
   const isAdmin = user.role === "super_admin" || user.role === "school_admin";
   return <div className={`mx-auto max-w-7xl space-y-7 ${isAdmin ? "admin-dashboard" : ""}`}>

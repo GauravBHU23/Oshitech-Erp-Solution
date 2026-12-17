@@ -16,15 +16,24 @@ from .views import (
     WebsiteLiveChatCloseView,
     WebsiteLiveChatReopenView,
     WebsiteLiveChatStartView,
+    CommunicationHubView,
+    CommunicationReadView,
+    SecurityEventsView,
+    SecurityAlertsView,
+    SecurityAlertAcknowledgeView,
+    ScheduledReportViewSet,
 )
 from .student_notifications import StudentParentNotificationsView
 
 router = DefaultRouter()
 router.register("audit-logs", AuditLogViewSet, basename="audit-log")
+router.register("scheduled-reports", ScheduledReportViewSet, basename="scheduled-report")
 urlpatterns = [
     path("admin-email/", AdminEmailView.as_view(), name="admin-email"),
     path("site-visitors/", SiteVisitorView.as_view(), name="site-visitors"),
     path("notifications/", StudentParentNotificationsView.as_view(), name="student-parent-notifications"),
+    path("communication/", CommunicationHubView.as_view(), name="communication-hub"),
+    path("communication/<uuid:message_id>/read/", CommunicationReadView.as_view(), name="communication-read"),
     path("public-overview/", PublicSiteOverviewView.as_view(), name="public-overview"),
     path("live-chat/", WebsiteLiveChatStartView.as_view(), name="live-chat-start"),
     path("live-chat/<uuid:request_id>/messages/", WebsiteLiveChatMessagesView.as_view(), name="live-chat-messages"),
@@ -36,5 +45,8 @@ urlpatterns = [
     path("support-requests/<uuid:request_id>/messages/", SupportRequestMessagesView.as_view(), name="support-request-messages"),
     path("support-requests/<uuid:request_id>/", SupportRequestDetailView.as_view(), name="support-request-detail"),
     path("admin-overview/", AdminOverviewView.as_view(), name="admin-overview"),
+    path("security-events/", SecurityEventsView.as_view(), name="security-events"),
+    path("security-events/alerts/", SecurityAlertsView.as_view(), name="security-alerts"),
+    path("security-events/alerts/<str:fingerprint>/acknowledge/", SecurityAlertAcknowledgeView.as_view(), name="security-alert-acknowledge"),
     *router.urls,
 ]

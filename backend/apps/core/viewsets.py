@@ -1,5 +1,6 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
 from rest_framework import viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -7,7 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from apps.schools.models import School
 
 from .audit import log_action
-from .permissions import RoleAccess
+from .permissions import RoleAccess, SubscriptionAccessPermission
 from .roles import ADMIN_ONLY, ALL_SCHOOL_ROLES, Role
 
 SAFE = ("GET", "HEAD", "OPTIONS")
@@ -24,7 +25,7 @@ class TenantModelViewSet(viewsets.ModelViewSet):
     - Create/update/delete ka audit log
     """
 
-    permission_classes = [IsAuthenticated, RoleAccess]
+    permission_classes = [IsAuthenticated, RoleAccess, SubscriptionAccessPermission]
     read_roles = ALL_SCHOOL_ROLES
     write_roles = ADMIN_ONLY
     action_roles = {}
@@ -78,6 +79,10 @@ class TenantModelViewSet(viewsets.ModelViewSet):
         new = {f: _s(getattr(instance, f, None)) for f in old}
         log_action(self.request, "update", instance, {"old": old, "new": new})
 
+    @transaction.atomic
     def perform_destroy(self, instance):
         log_action(self.request, "delete", instance)
-        instance.delete()
+        try:
+            instance.delete()
+        except ProtectedError:
+            raise ValidationError("This record is linked to records that must be retained.") from None

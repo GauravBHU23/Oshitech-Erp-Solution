@@ -14,9 +14,11 @@ from django.views.decorators.cache import never_cache
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.request import Request
 
-from apps.core.audit import get_client_ip
+from apps.core.audit import get_client_ip, record_security_event
+from apps.core.models import SecurityEvent
 from apps.core.throttles import AtomicAnonRateThrottle
 from apps.stre import security as captcha_security
+from .admin_mfa import verify_admin_factor
 
 CAPTCHA_ID_SESSION_KEY = "admin_login_captcha_id"
 CAPTCHA_IMAGE_SESSION_KEY = "admin_login_captcha_image"
@@ -30,6 +32,7 @@ def _issue_captcha(request):
 
 class AdminCaptchaAuthenticationForm(AdminAuthenticationForm):
     captcha = forms.CharField(label=_("Type the letters shown"), max_length=5)
+    authenticator_code = forms.CharField(label=_("Authenticator or recovery code"), max_length=16, required=False)
 
     def clean(self):
         expected_id = self.request.session.get(CAPTCHA_ID_SESSION_KEY)
@@ -57,14 +60,24 @@ class AdminCaptchaAuthenticationForm(AdminAuthenticationForm):
         username = self.cleaned_data.get("username", "")
         user = get_user_model().objects.filter(email__iexact=username).first() if username else None
         if user and user.is_locked:
+            record_security_event(self.request, SecurityEvent.Kind.ACCOUNT_LOCKED, email=username, user=user, details={"reason": "admin_login_locked"})
             raise ValidationError(_("Invalid username or password."))
         try:
             cleaned = super().clean()
         except ValidationError:
             if user:
                 user.register_failed_login()
+            record_security_event(self.request, SecurityEvent.Kind.LOGIN_FAILURE, email=username, user=user, details={"reason": "admin_invalid_credentials"})
+            if user and user.is_locked:
+                record_security_event(self.request, SecurityEvent.Kind.ACCOUNT_LOCKED, email=username, user=user, details={"reason": "admin_failed_login_threshold"})
             raise
         if user:
+            if not verify_admin_factor(user, self.cleaned_data.get("authenticator_code", "")):
+                user.register_failed_login()
+                record_security_event(self.request, SecurityEvent.Kind.MFA_FAILURE, email=username, user=user, details={"reason": "admin_invalid_mfa"})
+                if user.is_locked:
+                    record_security_event(self.request, SecurityEvent.Kind.ACCOUNT_LOCKED, email=username, user=user, details={"reason": "admin_mfa_failure_threshold"})
+                raise ValidationError(_("Enter a valid authenticator or recovery code."))
             user.reset_failed_logins()
         return cleaned
 

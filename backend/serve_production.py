@@ -1,0 +1,49 @@
+import os
+
+from django.core.wsgi import get_wsgi_application
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.prod")
+# This runner binds to loopback and is used behind the Cloudflare Tunnel.
+os.environ.setdefault("TRUST_CLOUDFLARE_CLIENT_IP", "True")
+
+def main():
+    worker_count = max(1, int(os.environ.get("WINDOWS_BACKEND_WORKERS", "4")))
+    try:
+        import uvicorn
+    except ImportError:
+        uvicorn = None
+
+    if uvicorn is not None and worker_count > 1:
+        # Uvicorn's process manager gives the no-Docker Windows deployment true
+        # multi-worker concurrency while keeping one loopback origin for Cloudflare.
+        uvicorn.run(
+            "config.asgi:application",
+            host="127.0.0.1",
+            port=8000,
+            workers=worker_count,
+            proxy_headers=True,
+            forwarded_allow_ips="127.0.0.1",
+            timeout_keep_alive=5,
+            limit_concurrency=max(1000, worker_count * 250),
+            log_level="info",
+        )
+        return
+
+    from django.core.wsgi import get_wsgi_application
+    from waitress import serve
+
+    application = get_wsgi_application()
+    serve(
+        application,
+        listen="127.0.0.1:8000",
+        threads=max(4, int(os.environ.get("WAITRESS_THREADS", "16"))),
+        connection_limit=max(100, int(os.environ.get("WAITRESS_CONNECTION_LIMIT", "1000"))),
+        channel_timeout=max(30, int(os.environ.get("WAITRESS_CHANNEL_TIMEOUT", "120"))),
+        trusted_proxy="127.0.0.1",
+        trusted_proxy_headers={"x-forwarded-for", "x-forwarded-proto"},
+        clear_untrusted_proxy_headers=True,
+    )
+
+
+if __name__ == "__main__":
+    main()

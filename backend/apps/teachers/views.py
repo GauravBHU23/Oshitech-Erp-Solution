@@ -14,7 +14,7 @@ from rest_framework.pagination import PageNumberPagination
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from .models import Teacher, TeacherRating
-from apps.core.throttles import AtomicAnonRateThrottle
+from apps.core.throttles import AtomicScopedRateThrottle, PublicTeacherDirectoryThrottle
 from .serializers import TeacherSerializer
 from .serializers_ratings import TeacherRatingSubmissionSerializer
 
@@ -28,7 +28,7 @@ class TeacherDirectoryPagination(PageNumberPagination):
 class PublicTeacherDirectoryView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [AtomicAnonRateThrottle]
+    throttle_classes = [PublicTeacherDirectoryThrottle]
 
     def get(self, request):
         teachers = Teacher.objects.filter(
@@ -39,7 +39,7 @@ class PublicTeacherDirectoryView(APIView):
         ).annotate(
             rating_average=Avg("ratings__rating"),
             rating_count=Count("ratings", distinct=True),
-        ).select_related("user", "school").prefetch_related("assignments__subject__course").distinct().order_by("user__first_name", "user__last_name")
+        ).select_related("user", "school").prefetch_related("assignments__subject__course").distinct().order_by("-is_mentor", "mentor_order", "user__first_name", "user__last_name")
         paginator = TeacherDirectoryPagination()
         page = paginator.paginate_queryset(teachers, request, view=self)
         results = []
@@ -52,6 +52,11 @@ class PublicTeacherDirectoryView(APIView):
                 "id": str(teacher.pk),
                 "name": teacher.user.get_full_name() or "Teacher",
                 "school_name": teacher.school.name,
+                "is_mentor": teacher.is_mentor,
+                "designation": teacher.designation,
+                "domain": teacher.domain,
+                "experience_years": teacher.experience_years,
+                "mentor_bio": teacher.mentor_bio,
                 "photo_url": f"/api/v1/teachers/directory/{teacher.pk}/photo/" if teacher.user.profile_photo else None,
                 "teaching": [{"course": course, "subject": subject} for course, subject in sorted(subjects)],
                 "rating_average": round(float(teacher.rating_average), 1) if teacher.rating_average is not None else None,
@@ -63,6 +68,8 @@ class PublicTeacherDirectoryView(APIView):
 class PublicTeacherPhotoView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = [AtomicScopedRateThrottle]
+    throttle_scope = "public_media"
 
     def get(self, request, teacher_id):
         teacher = get_object_or_404(

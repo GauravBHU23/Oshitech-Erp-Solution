@@ -1,4 +1,4 @@
-export type Role = "super_admin" | "school_admin" | "teacher" | "student" | "parent" | "exam_controller" | "stre_admin";
+export type Role = "super_admin" | "school_admin" | "accountant" | "teacher" | "student" | "parent" | "exam_controller" | "stre_admin";
 
 export interface User {
   id: string;
@@ -24,6 +24,7 @@ export type Row = Record<string, any>; // eslint-disable-line @typescript-eslint
 export const ROLE_LABEL: Record<Role, string> = {
   super_admin: "Super Admin",
   school_admin: "School Admin",
+  accountant: "Accounts Staff",
   teacher: "Teacher",
   student: "Student",
   parent: "Parent",

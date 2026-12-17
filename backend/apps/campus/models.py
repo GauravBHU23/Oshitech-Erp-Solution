@@ -3,10 +3,11 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import models
-from django.db.models import Sum
+from django.db.models import OuterRef, Subquery, Sum, Value
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from apps.core.models import TenantModel
+from apps.core.models import BaseModel, TenantModel
 
 
 class Notice(TenantModel):
@@ -44,6 +45,142 @@ class Notice(TenantModel):
 
     def __str__(self):
         return self.title
+
+
+class LibraryBook(TenantModel):
+    title = models.CharField(max_length=200)
+    author = models.CharField(max_length=160, blank=True)
+    isbn = models.CharField(max_length=32, blank=True)
+    barcode = models.CharField(max_length=64, blank=True, db_index=True)
+    category = models.CharField(max_length=100, blank=True)
+    total_copies = models.PositiveIntegerField(default=1)
+    available_copies = models.PositiveIntegerField(default=1)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["title", "author"]
+        constraints = [models.CheckConstraint(check=models.Q(total_copies__gte=0), name="library_total_nonnegative"), models.CheckConstraint(check=models.Q(available_copies__gte=0), name="library_available_nonnegative")]
+
+    def __str__(self):
+        return self.title
+
+
+class LibraryLoan(TenantModel):
+    book = models.ForeignKey(LibraryBook, on_delete=models.PROTECT, related_name="loans")
+    student = models.ForeignKey("students.Student", on_delete=models.PROTECT, related_name="library_loans")
+    issued_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="library_loans_issued")
+    issued_on = models.DateField(default=timezone.localdate)
+    due_on = models.DateField()
+    returned_on = models.DateField(null=True, blank=True)
+    fine_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+
+    class Meta:
+        ordering = ["-issued_on"]
+        constraints = [models.UniqueConstraint(fields=["book", "student"], condition=models.Q(returned_on__isnull=True), name="library_one_open_loan")]
+
+    @property
+    def is_open(self):
+        return self.returned_on is None
+
+
+class TransportVehicle(TenantModel):
+    registration_no = models.CharField(max_length=30)
+    driver_name = models.CharField(max_length=150)
+    driver_phone = models.CharField(max_length=15, blank=True)
+    capacity = models.PositiveIntegerField(default=40)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["school", "registration_no"], name="transport_unique_registration")]
+
+
+class TransportRoute(TenantModel):
+    name = models.CharField(max_length=120)
+    vehicle = models.ForeignKey(TransportVehicle, null=True, blank=True, on_delete=models.SET_NULL, related_name="routes")
+    morning_departure = models.TimeField(null=True, blank=True)
+    evening_departure = models.TimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+
+class TransportStop(TenantModel):
+    route = models.ForeignKey(TransportRoute, on_delete=models.CASCADE, related_name="stops")
+    name = models.CharField(max_length=150)
+    sequence = models.PositiveIntegerField(default=1)
+    pickup_time = models.TimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["sequence"]
+        constraints = [models.UniqueConstraint(fields=["route", "sequence"], name="transport_unique_stop_sequence")]
+
+
+class StudentTransportAssignment(TenantModel):
+    student = models.ForeignKey("students.Student", on_delete=models.CASCADE, related_name="transport_assignments")
+    route = models.ForeignKey(TransportRoute, on_delete=models.PROTECT, related_name="assignments")
+    stop = models.ForeignKey(TransportStop, on_delete=models.PROTECT, related_name="assignments")
+    active_from = models.DateField(default=timezone.localdate)
+    active_until = models.DateField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["student", "route"], condition=models.Q(is_active=True), name="transport_one_active_assignment")]
+
+
+class InventoryItem(TenantModel):
+    name = models.CharField(max_length=160)
+    category = models.CharField(max_length=100, blank=True)
+    sku = models.CharField(max_length=64, blank=True)
+    quantity = models.PositiveIntegerField(default=0)
+    minimum_quantity = models.PositiveIntegerField(default=0)
+    unit = models.CharField(max_length=30, default="unit")
+    location = models.CharField(max_length=120, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["school", "sku"], condition=~models.Q(sku=""), name="inventory_unique_sku")]
+
+
+class InventoryTransaction(TenantModel):
+    class Kind(models.TextChoices):
+        IN = "in", "Stock in"
+        OUT = "out", "Stock out"
+        ADJUSTMENT = "adjustment", "Adjustment"
+
+    item = models.ForeignKey(InventoryItem, on_delete=models.CASCADE, related_name="transactions")
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    quantity = models.PositiveIntegerField()
+    note = models.CharField(max_length=300, blank=True)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="inventory_transactions")
+    recorded_at = models.DateTimeField(default=timezone.now)
+
+
+class SalaryStructure(TenantModel):
+    employee = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="salary_structures")
+    monthly_basic = models.DecimalField(max_digits=12, decimal_places=2)
+    allowances = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    deductions = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    effective_from = models.DateField(default=timezone.localdate)
+    is_active = models.BooleanField(default=True)
+
+
+class PayrollRun(TenantModel):
+    month = models.DateField(help_text="Use the first day of the payroll month")
+    status = models.CharField(max_length=20, default="draft", choices=[("draft", "Draft"), ("processed", "Processed"), ("paid", "Paid")])
+    processed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["school", "month"], name="payroll_unique_school_month")]
+
+
+class Payslip(TenantModel):
+    run = models.ForeignKey(PayrollRun, on_delete=models.CASCADE, related_name="payslips")
+    employee = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="payslips")
+    basic = models.DecimalField(max_digits=12, decimal_places=2)
+    allowances = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    deductions = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    net_pay = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["run", "employee"], name="payroll_unique_payslip")]
 
 
 class TimetableEntry(TenantModel):
@@ -161,7 +298,9 @@ class FeeInvoice(TenantModel):
     def paid(self):
         if "_paid_total" in self.__dict__:
             return self._paid_total or Decimal("0")
-        return self.payments.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+        received = self.payments.aggregate(total=Sum("amount", default=Decimal("0")))["total"]
+        adjusted = FeeAdjustment.objects.filter(payment__invoice=self).aggregate(total=Sum("amount", default=Decimal("0")))["total"]
+        return received - adjusted
 
     @property
     def balance(self):
@@ -204,3 +343,75 @@ class FeePayment(TenantModel):
 
     def __str__(self):
         return self.receipt_no
+
+
+class FeeCheckout(BaseModel):
+    invoice = models.ForeignKey(FeeInvoice, on_delete=models.PROTECT, related_name="online_checkouts")
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    merchant_key = models.CharField(max_length=200)
+    customer_phone = models.CharField(max_length=15)
+    expires_at = models.DateTimeField()
+    closed = models.BooleanField(default=False)
+    payment = models.OneToOneField(FeePayment, null=True, on_delete=models.PROTECT, related_name="online_checkout")
+    gateway_payment_id = models.CharField(max_length=100, null=True, unique=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["invoice"], condition=models.Q(closed=False), name="uniq_open_fee_checkout"),
+        ]
+
+    @property
+    def order_id(self):
+        return f"fee_{self.id.hex}"
+
+
+class FeeAdjustment(BaseModel):
+    class Kind(models.TextChoices):
+        CASHFREE_REFUND = "cashfree_refund", "Cashfree refund"
+        OFFLINE_REFUND = "offline_refund", "Refund recorded by school"
+        CORRECTION = "correction", "Payment correction"
+
+    payment = models.ForeignKey(FeePayment, on_delete=models.PROTECT, related_name="adjustments")
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    effective_date = models.DateField(db_index=True)
+    reference = models.CharField(max_length=100)
+    reason = models.CharField(max_length=250)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name="fee_adjustment_positive_amount"),
+            models.UniqueConstraint(fields=["payment", "reference"], name="uniq_fee_adjustment_reference"),
+        ]
+
+
+class ParentTeacherAppointment(TenantModel):
+    """Parent meeting request with an explicit approval lifecycle."""
+    class Status(models.TextChoices):
+        REQUESTED = "requested", "Requested"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        CANCELLED = "cancelled", "Cancelled"
+
+    parent = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="parent_appointments")
+    teacher = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="teacher_appointments")
+    starts_at = models.DateTimeField(db_index=True)
+    ends_at = models.DateTimeField()
+    mode = models.CharField(max_length=10, choices=[("online", "Online"), ("offline", "Offline")], default="offline")
+    note = models.CharField(max_length=500, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.REQUESTED, db_index=True)
+    response_note = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        ordering = ["starts_at"]
+        constraints = [models.CheckConstraint(condition=models.Q(ends_at__gt=models.F("starts_at")), name="appointment_end_after_start")]
+
+
+def with_fee_invoice_totals(invoices):
+    money = models.DecimalField(max_digits=12, decimal_places=2)
+    payments = FeePayment.objects.filter(invoice_id=OuterRef("pk")).order_by().values("invoice_id")
+    adjustments = FeeAdjustment.objects.filter(payment__invoice_id=OuterRef("pk")).order_by().values("payment__invoice_id")
+    received = Coalesce(Subquery(payments.annotate(total=Sum("amount")).values("total"), output_field=money), Value(Decimal("0.00")), output_field=money)
+    adjusted = Coalesce(Subquery(adjustments.annotate(total=Sum("amount")).values("total"), output_field=money), Value(Decimal("0.00")), output_field=money)
+    return invoices.annotate(_paid_total=received - adjusted)

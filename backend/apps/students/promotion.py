@@ -9,7 +9,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.academics.models import AcademicYear, ClassRoom
 
-from .models import IDCard, Student, StudentPromotion
+from .models import IDCard, Student, StudentPromotion, StudentWithdrawal
 
 ACTIONS = {
     "promote": StudentPromotion.Action.PROMOTED,
@@ -167,8 +167,11 @@ def undo_batch(school, batch):
     if newer.exists():
         raise ValidationError({"batch": "Some of these students were moved again later. Undo the newer promotion first."})
     with transaction.atomic():
+        students = Student.objects.select_for_update().filter(pk__in=[record.student_id for record in records]).in_bulk()
+        if StudentWithdrawal.objects.filter(student_id__in=students).exists():
+            raise ValidationError({"batch": "A student in this promotion has since withdrawn."})
         for r in records:
-            st = r.student
+            st = students[r.student_id]
             st.class_level = r.from_class_level
             st.classroom_id = r.from_classroom_id
             st.roll_no = r.from_roll_no

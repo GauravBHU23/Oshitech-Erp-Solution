@@ -4,7 +4,7 @@ from apps.core.roles import Role
 from apps.core.serializers import UserBackedSerializer
 from apps.core.validators import normalize_mobile, validate_birth_date, validate_person_name
 
-from .models import Student
+from .models import Student, StudentWithdrawal
 
 
 class StudentSerializer(UserBackedSerializer):
@@ -45,6 +45,8 @@ class StudentSerializer(UserBackedSerializer):
             if missing:
                 raise serializers.ValidationError(missing)
         else:
+            if attrs.get("is_active") and StudentWithdrawal.objects.filter(student=self.instance).exists():
+                raise serializers.ValidationError({"is_active": "A withdrawn student cannot be activated from this form."})
             for f in ("father_name", "mother_name"):
                 if f in attrs and not str(attrs[f]).strip() and getattr(self.instance, f):
                     raise serializers.ValidationError({f: "This field cannot be cleared."})

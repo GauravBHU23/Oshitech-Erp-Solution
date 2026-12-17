@@ -3,7 +3,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { rupees, statusPill } from "@/lib/resources";
+import { downloadCsv } from "@/lib/downloadCsv";
+import { rupees, statusPill, today } from "@/lib/resources";
 import type { Paginated, Row } from "@/lib/types";
 import Icon from "@/components/Icon";
 
@@ -18,9 +19,44 @@ function Stat({ label, value, tone = "" }: { label: string; value: string; tone?
   );
 }
 
+function CollectionExport() {
+  const [start, setStart] = useState(() => `${today().slice(0, 7)}-01`);
+  const [end, setEnd] = useState(today);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function download(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      const dates = new URLSearchParams({ start, end });
+      await downloadCsv(`/fee-payments/collection-csv/?${dates}`, `fee-collection-${start}-${end}.csv`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not download the collection report.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <form onSubmit={(event) => void download(event)} className="rounded-2xl border border-slate-200 bg-white p-4">
+    <div className="flex flex-wrap items-end gap-3">
+      <label className="text-xs font-medium text-slate-700">From
+        <input className="input mt-1" type="date" required value={start} max={end} onChange={(event) => setStart(event.target.value)} />
+      </label>
+      <label className="text-xs font-medium text-slate-700">To
+        <input className="input mt-1" type="date" required value={end} min={start} onChange={(event) => setEnd(event.target.value)} />
+      </label>
+      <button type="submit" className="btn-ghost" disabled={busy}>{busy ? "Downloading…" : "Download collection CSV"}</button>
+    </div>
+    {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+  </form>;
+}
+
 export default function FeesPage() {
   const { user } = useAuth();
   const isStudent = user?.role === "student";
+  const [classLevel, setClassLevel] = useState("");
   const [summary, setSummary] = useState<Row | null>(null);
   const [collection, setCollection] = useState<Row | null>(null);
   const [invoices, setInvoices] = useState<Row[] | null>(null);
@@ -45,7 +81,7 @@ export default function FeesPage() {
         </div>
         {!isStudent && (
           <div className="flex flex-wrap gap-2">
-            <Link href="/manage/fee-structures" className="btn-ghost">Fee structure</Link>
+            {user?.role !== "accountant" && <Link href="/manage/fee-structures" className="btn-ghost">Fee structure</Link>}
             <Link href="/manage/fee-invoices" className="btn-ghost">Invoices</Link>
             <Link href="/manage/fee-payments" className="btn-primary">Payments & receipts</Link>
           </div>
@@ -55,10 +91,20 @@ export default function FeesPage() {
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label={isStudent ? "Total fees" : "Total billed"} value={rupees(summary?.total)} />
-        <Stat label={isStudent ? "Paid" : "Collected"} value={rupees(summary?.collected)} tone="!text-emerald-600" />
+        <Stat label={isStudent ? "Net paid" : "Net collected"} value={rupees(summary?.collected)} tone="!text-emerald-600" />
         <Stat label="Balance due" value={rupees(summary?.due)} tone={Number(summary?.due) > 0 ? "!text-red-600" : ""} />
-        {isStudent ? <Stat label="Overdue invoices" value={String(summary?.overdue ?? 0)} /> : <Stat label="Collected this month" value={rupees(collection?.this_month)} />}
+        {isStudent ? <Stat label="Overdue invoices" value={String(summary?.overdue ?? 0)} /> : <Stat label="Net collected this month" value={rupees(collection?.this_month)} />}
       </section>
+      {!isStudent && <CollectionExport />}
+      {!isStudent && <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+        <label className="text-xs font-medium text-slate-700">Class
+          <select className="input mt-1" value={classLevel} onChange={(event) => setClassLevel(event.target.value)}>
+            <option value="">All classes</option>
+            {Array.from({ length: 12 }, (_, index) => index + 1).map((level) => <option key={level} value={level}>Class {level}</option>)}
+          </select>
+        </label>
+        <button type="button" className="btn-ghost" onClick={() => void downloadCsv(`/fee-invoices/pending-csv/?${new URLSearchParams(classLevel ? { student__class_level: classLevel } : {})}`, "pending-school-fees.csv").catch((err) => setError(err.message))}>Download pending fees CSV</button>
+      </div>}
 
       <section className="rounded-2xl border border-slate-200/80 bg-white shadow-sm">
         <h2 className="border-b border-slate-100 px-5 py-4 text-sm font-semibold text-slate-900">{isStudent ? "My invoices" : "Overdue invoices"}</h2>

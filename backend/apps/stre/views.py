@@ -22,15 +22,30 @@ from apps.accounts.authentication import OptionalCookieJWTAuthentication
 
 from apps.core.audit import get_client_ip, log_action
 from apps.core.roles import Role
-from apps.core.throttles import AtomicAnonRateThrottle, AtomicScopedRateThrottle
+from apps.core.throttles import AtomicScopedRateThrottle
 
 from . import emails, payments, security
 from .pdf import create_admit_card_pdf, create_registration_pdf
-from .models import StreEmailLog, StreExam, StreExamSlot, StreNotice, StreRegistration, StreSubject, StreSupportTicket, class_level_label
+from .models import (
+    StreEmailLog,
+    StreExam,
+    StreExamAnswer,
+    StreExamSession,
+    StreExamSlot,
+    StreNotice,
+    StreQuestion,
+    StreQuestionOption,
+    StreRegistration,
+    StreSubject,
+    StreSupportTicket,
+    class_level_label,
+)
 from .serializers import (
     INTEREST_OPTIONS,
     StreEmailLogSerializer,
+    StreExamStateSerializer,
     StreNoticeSerializer,
+    StreQuestionSerializer,
     StreSupportCreateSerializer,
     StreSupportTicketSerializer,
     StreAdminRegistrationSerializer,
@@ -41,6 +56,7 @@ from .serializers import (
     StreRegistrationCreateSerializer,
     StreSubjectSerializer,
 )
+from . import exam_engine
 
 CONTENT_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp"}
 
@@ -170,7 +186,8 @@ def auto_sync_payments():
 class PublicInfoView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [AtomicAnonRateThrottle]
+    throttle_classes = [AtomicScopedRateThrottle]
+    throttle_scope = "stre_public_info"
 
     def get(self, request):
         auto_sync_payments()
@@ -191,6 +208,7 @@ class PublicInfoView(APIView):
             "exam": None if exam is None else {
                 "title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "exam_time": exam.exam_time,
                 "last_date": exam.last_date, "fee": exam.fee, "venue": exam.venue, "instructions": exam.instructions,
+                "online_window_start": exam.online_window_start, "online_window_end": exam.online_window_end,
             },
             "slots": slots,
             "subjects": list(StreSubject.objects.filter(is_active=True).values_list("name", flat=True)),
@@ -261,6 +279,7 @@ class StatusView(APIView):
             "last_payment_status": reg.last_payment_status,
             "last_payment_error": reg.last_payment_error,
             "results_published": reg.exam.results_published,
+            "exam_mode": reg.exam_mode,
         }
 
     def post(self, request):
@@ -602,6 +621,78 @@ class StreExamSlotViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, IsStreAdmin]
     pagination_class = StrePagination
     filterset_fields = ["exam"]
+
+
+class StreQuestionAdminViewSet(viewsets.ModelViewSet):
+    """Online exam ka MCQ question bank — admin yaha exam ke questions + options manage karta hai."""
+
+    queryset = StreQuestion.objects.select_related("exam").prefetch_related("options").all()
+    serializer_class = StreQuestionSerializer
+    permission_classes = [IsAuthenticated, IsStreAdmin]
+    pagination_class = StrePagination
+    filterset_fields = ["exam", "is_active"]
+
+
+class ExamSessionStartView(APIView):
+    """Candidate apna access_token se online exam start (ya resume) karta hai."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [StreThrottle]
+
+    def post(self, request):
+        reg = _by_token(request.data.get("token", ""))
+        session = exam_engine.start_session(reg)
+        return Response(StreExamStateSerializer(exam_engine.session_state(session)).data)
+
+
+class ExamSessionStateView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [StreThrottle]
+
+    def post(self, request):
+        reg = _by_token(request.data.get("token", ""))
+        session = getattr(reg, "exam_session", None)
+        if session is None:
+            raise ValidationError({"detail": "Exam has not been started yet."})
+        return Response(StreExamStateSerializer(exam_engine.session_state(session)).data)
+
+
+class ExamAnswerSaveView(APIView):
+    """Auto-save: ek option select hote hi yaha POST hota hai. No explicit Save button."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [StreThrottle]
+
+    def post(self, request):
+        reg = _by_token(request.data.get("token", ""))
+        session = getattr(reg, "exam_session", None)
+        if session is None:
+            raise ValidationError({"detail": "Exam has not been started yet."})
+        question_id = request.data.get("question_id")
+        selected_option_id = request.data.get("selected_option_id") or None
+        if not question_id:
+            raise ValidationError({"detail": "question_id is required."})
+        exam_engine.save_answer(session, question_id, selected_option_id)
+        return Response(StreExamStateSerializer(exam_engine.session_state(session)).data)
+
+
+class ExamSubmitView(APIView):
+    """Candidate khud submit kare (time khatam hone se pehle)."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [StreThrottle]
+
+    def post(self, request):
+        reg = _by_token(request.data.get("token", ""))
+        session = getattr(reg, "exam_session", None)
+        if session is None:
+            raise ValidationError({"detail": "Exam has not been started yet."})
+        session = exam_engine.grade_and_submit(session, auto=False)
+        return Response(StreExamStateSerializer(exam_engine.session_state(session)).data)
 
 
 def assign_roll_no(reg):
@@ -1110,7 +1201,8 @@ def active_stre_notices():
 class StrePublicNoticesView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [AtomicAnonRateThrottle]
+    throttle_classes = [AtomicScopedRateThrottle]
+    throttle_scope = "stre_public_notices"
 
     def get(self, request):
         return Response(StreNoticeSerializer(active_stre_notices()[:20], many=True).data)
@@ -1121,7 +1213,8 @@ class StreNoticeFileView(APIView):
 
     authentication_classes = [OptionalCookieJWTAuthentication]
     permission_classes = [AllowAny]
-    throttle_classes = [AtomicAnonRateThrottle]
+    throttle_classes = [AtomicScopedRateThrottle]
+    throttle_scope = "public_media"
 
     def get(self, request, notice_id):
         notice = StreNotice.objects.filter(pk=notice_id).first()
@@ -1184,7 +1277,8 @@ class StreOtpVerifyView(APIView):
 class StreCaptchaView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [StreThrottle]
+    throttle_classes = [AtomicScopedRateThrottle]
+    throttle_scope = "stre_captcha"
 
     def get(self, request):
         captcha, svg = security.new_captcha()

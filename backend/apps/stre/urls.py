@@ -6,6 +6,7 @@ from . import results, views
 router = DefaultRouter()
 router.register("admin/exams", views.StreExamViewSet, basename="stre-exam")
 router.register("admin/exam-slots", views.StreExamSlotViewSet, basename="stre-exam-slot")
+router.register("admin/questions", views.StreQuestionAdminViewSet, basename="stre-question")
 router.register("admin/subjects", views.StreSubjectViewSet, basename="stre-subject")
 router.register("admin/registrations", views.StreRegistrationAdminViewSet, basename="stre-registration")
 router.register("admin/email-logs", views.StreEmailLogViewSet, basename="stre-email-log")
@@ -43,5 +44,9 @@ urlpatterns = [
     path("admin/dashboard/", views.StreDashboardView.as_view()),
     path("admin/email/", views.StreEmailStatusView.as_view()),
     path("admin/bulk-email/", views.StreBulkEmailView.as_view()),
+    path("exam/start/", views.ExamSessionStartView.as_view()),
+    path("exam/state/", views.ExamSessionStateView.as_view()),
+    path("exam/answer/", views.ExamAnswerSaveView.as_view()),
+    path("exam/submit/", views.ExamSubmitView.as_view()),
     *router.urls,
 ]

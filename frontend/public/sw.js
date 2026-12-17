@@ -28,6 +28,9 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/admin")) return;
+  // Dev server ports never get cached — Next dev reuses chunk URLs across
+  // recompiles, so cache-first here would permanently freeze stale JS.
+  if (/^(localhost|127\.0\.0\.1)$/.test(url.hostname) && url.port && url.port !== "3000") return;
 
   // Hashed build assets and icons: cache-first.
   if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/")) {

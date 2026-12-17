@@ -9,6 +9,7 @@ from rest_framework.response import Response
 
 from apps.academics.models import ClassRoom
 from apps.core.audit import log_action
+from apps.core.csv_export import csv_download
 from apps.core.roles import ADMIN_ONLY, Role
 from apps.core.student_parent_alerts import notify_absence_batch
 from apps.core.viewsets import TenantModelViewSet
@@ -32,7 +33,7 @@ class AttendanceViewSet(TenantModelViewSet):
     serializer_class = AttendanceSerializer
     read_roles = READ_ROLES
     write_roles = ADMIN_ONLY
-    action_roles = {"mark": MARK_ROLES, "summary": READ_ROLES}
+    action_roles = {"mark": MARK_ROLES, "summary": READ_ROLES, "monthly_csv": MARK_ROLES}
     http_method_names = ["get", "post", "delete", "head", "options"]
     filterset_fields = ["classroom", "student", "date", "status"]
 
@@ -46,13 +47,18 @@ class AttendanceViewSet(TenantModelViewSet):
             qs = qs.filter(student__user=user)
         elif user.role == Role.TEACHER:
             qs = qs.filter(classroom__in=teacher_classrooms(user))
-        start = parse_date(self.request.query_params.get("from", "") or "")
-        end = parse_date(self.request.query_params.get("to", "") or "")
+        start, end = self._report_dates()
         if start:
             qs = qs.filter(date__gte=start)
         if end:
             qs = qs.filter(date__lte=end)
         return qs
+
+    def _report_dates(self):
+        try:
+            return tuple(parse_date(self.request.query_params.get(field, "")) for field in ("from", "to"))
+        except ValueError as exc:
+            raise ValidationError("Use valid calendar dates.") from exc
 
     def _classroom_for(self, request, classroom_id):
         user = request.user
@@ -114,6 +120,18 @@ class AttendanceViewSet(TenantModelViewSet):
 
     @action(detail=False, methods=["get"])
     def summary(self, request):
+        return Response(self._summary_rows(request))
+
+    @action(detail=False, methods=["get"], url_path="monthly-csv")
+    def monthly_csv(self, request):
+        start, end = self._report_dates()
+        if not start or not end or start > end or (start.year, start.month) != (end.year, end.month):
+            raise ValidationError("Select a valid date range within one month.")
+        keys = ("admission_no", "roll_no", "student_name", "present", "absent", "late", "leave", "total", "percentage")
+        rows = ([entry[key] for key in keys] for entry in self._summary_rows(request))
+        return csv_download(f"attendance-{start:%Y-%m}.csv", ("Admission no.", "Roll no.", "Student", "Present", "Absent", "Late", "Leave", "Recorded days", "Attendance (%)"), rows)
+
+    def _summary_rows(self, request):
         user = request.user
         qs = self.get_queryset()
         classroom_id = request.query_params.get("classroom")
@@ -153,7 +171,7 @@ class AttendanceViewSet(TenantModelViewSet):
                 "total": total,
                 "percentage": round(attended * 100 / total, 1) if total else None,
             })
-        return Response(results)
+        return results
 
     def perform_destroy(self, instance):
         if self.request.user.role not in (Role.SUPER_ADMIN, Role.SCHOOL_ADMIN):

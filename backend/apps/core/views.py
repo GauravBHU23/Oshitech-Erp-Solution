@@ -10,8 +10,9 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import EmailMessage
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Avg, Count, Q, Sum
 from django.http import Http404
+from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers, status
@@ -19,6 +20,7 @@ from rest_framework.exceptions import APIException, PermissionDenied, Validation
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.decorators import action
 
 from apps.academics.models import AcademicYear, ClassRoom, Course
 from apps.accounts.models import RegistrationRequest, User
@@ -26,14 +28,21 @@ from apps.exams.models import AdmitCard, Exam, Result
 from apps.schools.models import School
 from apps.students.models import Student
 from apps.teachers.models import Teacher
+from apps.attendance.models import Attendance
+from apps.campus.models import FeeInvoice, FeePayment
 
 from .audit import get_client_ip
 from .pagination import StandardPagination
-from .models import AuditLog, SiteVisitor, SupportMessage, SupportRequest
+from .models import AuditLog, CommunicationMessage, CommunicationRecipient, ScheduledReport, SecurityAlertAcknowledgement, SecurityEvent, SiteVisitor, StudentParentNotification, SupportMessage, SupportRequest
+from .communication import deliver_communication
 from .support_bot import automated_support_reply
 from .permissions import AdminEmailPermission, RoleAccess
 from .roles import ADMIN_ONLY, Role
-from .throttles import AtomicAnonRateThrottle, AtomicScopedRateThrottle
+from .throttles import (
+    AtomicScopedRateThrottle,
+    PublicSiteOverviewThrottle,
+    PublicSiteVisitorThrottle,
+)
 from .serializers_audit import AuditLogSerializer
 from .serializers_support import (
     LiveChatStartSerializer,
@@ -46,6 +55,78 @@ from .serializers_support import (
 from .viewsets import TenantModelViewSet
 
 log = logging.getLogger(__name__)
+
+
+class CommunicationHubView(APIView):
+    """Secure parent/teacher inbox and staff announcement publisher."""
+    permission_classes = [IsAuthenticated]
+
+    @staticmethod
+    def _allowed(user):
+        return user.role in {Role.PARENT, Role.TEACHER, Role.SCHOOL_ADMIN}
+
+    @staticmethod
+    def _row(message, recipient=None):
+        return {
+            "id": str(message.pk), "title": message.title, "body": message.body,
+            "audience": message.audience, "class_level": message.class_level,
+            "publish_at": message.publish_at.isoformat(),
+            "sender_name": message.sender.get_full_name() or message.sender.email,
+            "send_email": message.send_email,
+            "is_read": bool(recipient and recipient.read_at),
+            "delivered": bool(message.delivered_at),
+        }
+
+    def get(self, request):
+        if not self._allowed(request.user) or not request.user.school_id:
+            raise PermissionDenied("Communication is available to school accounts only.")
+        if request.user.role in {Role.PARENT, Role.TEACHER}:
+            rows = CommunicationRecipient.objects.filter(
+                user=request.user, message__school_id=request.user.school_id,
+                message__delivered_at__isnull=False,
+            ).select_related("message__sender")[:100]
+            return Response({"items": [self._row(row.message, row) for row in rows], "unread_count": sum(not row.read_at for row in rows)})
+        messages = CommunicationMessage.objects.filter(school_id=request.user.school_id, sender=request.user).select_related("sender")[:100]
+        return Response({"items": [self._row(message) for message in messages], "unread_count": 0})
+
+    def post(self, request):
+        if request.user.role not in {Role.SCHOOL_ADMIN, Role.TEACHER} or not request.user.school_id:
+            raise PermissionDenied("Only school staff can publish announcements.")
+        data = request.data
+        title, body = str(data.get("title", "")).strip(), str(data.get("body", "")).strip()
+        audience = str(data.get("audience", CommunicationMessage.Audience.PARENTS))
+        class_level = str(data.get("class_level", "")).strip()
+        if not title or len(title) > 200:
+            raise ValidationError({"title": "Title is required and must be 200 characters or fewer."})
+        if not body or len(body) > 5000:
+            raise ValidationError({"body": "Message is required and must be 5000 characters or fewer."})
+        if audience not in {choice[0] for choice in CommunicationMessage.Audience.choices}:
+            raise ValidationError({"audience": "Choose parents, teachers or everyone."})
+        if request.user.role == Role.TEACHER and audience != CommunicationMessage.Audience.PARENTS:
+            raise PermissionDenied("Teachers can send announcements to parents only.")
+        publish_at = serializers.DateTimeField().to_internal_value(data.get("publish_at")) if data.get("publish_at") else timezone.now()
+        if publish_at < timezone.now() - timedelta(minutes=1):
+            raise ValidationError({"publish_at": "Publish time cannot be in the past."})
+        message = CommunicationMessage.objects.create(
+            school_id=request.user.school_id, sender=request.user, title=title, body=body,
+            audience=audience, class_level=class_level, publish_at=publish_at,
+            send_email=bool(data.get("send_email", True)),
+        )
+        if publish_at <= timezone.now():
+            deliver_communication(message)
+        return Response(self._row(message), status=status.HTTP_201_CREATED)
+
+
+class CommunicationReadView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, message_id):
+        recipient = get_object_or_404(CommunicationRecipient, message_id=message_id, user=request.user, message__school_id=request.user.school_id)
+        if not recipient.read_at:
+            recipient.read_at = timezone.now()
+            recipient.save(update_fields=["read_at"])
+        StudentParentNotification.objects.filter(user=request.user, event_key=f"communication:{message_id}", read_at__isnull=True).update(read_at=timezone.now())
+        return Response({"marked_read": True})
 
 
 class LiveChatExpired(APIException):
@@ -63,7 +144,7 @@ class LiveChatClosed(APIException):
 class SiteVisitorView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [AtomicAnonRateThrottle]
+    throttle_classes = [PublicSiteVisitorThrottle]
 
     def post(self, request):
         # A browser-supplied UUID is easy to rotate, so it must not control the
@@ -81,7 +162,7 @@ class SiteVisitorView(APIView):
 class PublicSiteOverviewView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [AtomicAnonRateThrottle]
+    throttle_classes = [PublicSiteOverviewThrottle]
 
     def get(self, request):
         from apps.stre.models import StreRegistration
@@ -490,6 +571,9 @@ class AdminOverviewView(APIView):
         exams = Exam.objects.all()
         admit_cards = AdmitCard.objects.all()
         results = Result.objects.all()
+        attendance = Attendance.objects.all()
+        invoices = FeeInvoice.objects.all()
+        payments = FeePayment.objects.all()
         registrations = RegistrationRequest.objects.filter(status=RegistrationRequest.Status.PENDING)
         school_count = 0
         if school_id:
@@ -500,6 +584,9 @@ class AdminOverviewView(APIView):
             exams = exams.filter(school_id=school_id)
             admit_cards = admit_cards.filter(school_id=school_id)
             results = results.filter(school_id=school_id)
+            attendance = attendance.filter(school_id=school_id)
+            invoices = invoices.filter(school_id=school_id)
+            payments = payments.filter(school_id=school_id)
             registrations = registrations.filter(school_id=school_id)
             school_count = 1
         else:
@@ -526,6 +613,15 @@ class AdminOverviewView(APIView):
             total=Count("pk"),
         )
 
+        attendance_counts = attendance.filter(date__gte=timezone.localdate() - timedelta(days=30)).aggregate(
+            total=Count("pk"), present=Count("pk", filter=Q(status__in=[Attendance.Status.PRESENT, Attendance.Status.LATE])),
+            absent=Count("pk", filter=Q(status=Attendance.Status.ABSENT)),
+        )
+        fee_counts = invoices.aggregate(
+            invoiced=Sum("amount"), payments=Sum("payments__amount"), invoices=Count("pk"),
+        )
+        result_average = results.filter(is_absent=False, marks_obtained__isnull=False).aggregate(avg=Avg("marks_obtained"))["avg"]
+
         return Response({
             "school_count": school_count,
             "students": student_counts,
@@ -539,7 +635,115 @@ class AdminOverviewView(APIView):
                 "admit_cards": admit_cards.filter(is_revoked=False).count(),
                 "published_results": results.filter(exam__results_published=True).count(),
             },
+            "analytics": {
+                "attendance_last_30_days": {
+                    "records": attendance_counts["total"] or 0,
+                    "present": attendance_counts["present"] or 0,
+                    "absent": attendance_counts["absent"] or 0,
+                    "rate": round((attendance_counts["present"] or 0) * 100 / attendance_counts["total"], 1) if attendance_counts["total"] else 0,
+                },
+                "fees": {
+                    "invoiced": str(fee_counts["invoiced"] or 0),
+                    "collected": str(fee_counts["payments"] or 0),
+                    "invoice_count": fee_counts["invoices"] or 0,
+                },
+                "results": {"average_marks": round(float(result_average), 2) if result_average is not None else None},
+            },
         })
+
+
+class SecurityEventsView(APIView):
+    """Recent authentication warnings for platform administrators."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if request.user.role != Role.SUPER_ADMIN:
+            raise PermissionDenied("Only Super Admin can view security events.")
+        qs = SecurityEvent.objects.select_related("user", "school")
+        kind = (request.query_params.get("kind") or "").strip()
+        email = (request.query_params.get("email") or "").strip().lower()
+        if kind in {choice[0] for choice in SecurityEvent.Kind.choices}:
+            qs = qs.filter(kind=kind)
+        if email:
+            qs = qs.filter(email__icontains=email[:254])
+        rows = []
+        for event in qs[:200]:
+            rows.append({
+                "id": str(event.pk),
+                "created_at": event.created_at.isoformat(),
+                "kind": event.kind,
+                "email": event.email,
+                "user_id": str(event.user_id) if event.user_id else None,
+                "school_id": str(event.school_id) if event.school_id else None,
+                "ip_address": event.ip_address,
+                "details": event.details,
+            })
+        return Response({"count": len(rows), "next": None, "previous": None, "results": rows})
+
+
+class SecurityAlertsView(APIView):
+    """Summarise repeated recent authentication failures for quick triage."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if request.user.role != Role.SUPER_ADMIN:
+            raise PermissionDenied("Only Super Admin can view security alerts.")
+        since = timezone.now() - timedelta(minutes=15)
+        grouped = (
+            SecurityEvent.objects.filter(
+                created_at__gte=since,
+                kind__in=[SecurityEvent.Kind.LOGIN_FAILURE, SecurityEvent.Kind.MFA_FAILURE],
+            )
+            .values("email", "ip_address")
+            .annotate(attempts=Count("id"))
+            .filter(attempts__gte=5)
+            .order_by("-attempts")[:100]
+        )
+        rows = []
+        for item in grouped:
+            attempts = int(item["attempts"])
+            fingerprint = hashlib.sha256(f"{item['email']}|{item['ip_address']}".encode()).hexdigest()
+            acknowledgement = SecurityAlertAcknowledgement.objects.filter(fingerprint=fingerprint).first()
+            rows.append({
+                "fingerprint": fingerprint,
+                "email": item["email"],
+                "ip_address": item["ip_address"],
+                "attempts": attempts,
+                "severity": "critical" if attempts >= 10 else "high",
+                "window_minutes": 15,
+                "acknowledged": bool(acknowledgement),
+                "acknowledged_at": acknowledgement.acknowledged_at.isoformat() if acknowledgement else None,
+                "acknowledgement_note": acknowledgement.note if acknowledgement else "",
+            })
+        return Response({"count": len(rows), "next": None, "previous": None, "results": rows})
+
+
+class SecurityAlertAcknowledgeView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, fingerprint):
+        if request.user.role != Role.SUPER_ADMIN:
+            raise PermissionDenied("Only Super Admin can acknowledge security alerts.")
+        note = str(request.data.get("note", "")).strip()[:500]
+        if len(fingerprint) != 64 or any(char not in "0123456789abcdef" for char in fingerprint.lower()):
+            raise ValidationError({"fingerprint": "Invalid alert fingerprint."})
+        acknowledgement, _ = SecurityAlertAcknowledgement.objects.update_or_create(
+            fingerprint=fingerprint.lower(),
+            defaults={"acknowledged_by": request.user, "note": note},
+        )
+        return Response({"fingerprint": acknowledgement.fingerprint, "acknowledged": True, "note": acknowledgement.note})
+
+
+class ScheduledReportViewSet(TenantModelViewSet):
+    queryset = ScheduledReport.objects.select_related("school")
+    read_roles = ADMIN_ONLY
+    write_roles = ADMIN_ONLY
+    serializer_class = type("ScheduledReportSerializer", (serializers.ModelSerializer,), {
+        "Meta": type("Meta", (), {"model": ScheduledReport, "fields": "__all__", "read_only_fields": ("school", "last_run_at", "last_status", "last_error")})
+    })
+
 
 
 class AuditLogViewSet(TenantModelViewSet):
@@ -551,6 +755,19 @@ class AuditLogViewSet(TenantModelViewSet):
     http_method_names = ["get", "head", "options"]
     filterset_fields = ["action", "model", "object_id", "school"]
     search_fields = ["user__email", "user__first_name", "user__last_name", "model", "action", "ip_address"]
+
+    @action(detail=False, methods=["get"], url_path="export")
+    def export(self, request):
+        qs = self.filter_queryset(self.get_queryset()).order_by("-created_at")[:5000]
+        def rows():
+            yield "\ufeffwhen,user,action,model,object_id,ip\n"
+            for row in qs.iterator():
+                values = [row.created_at.isoformat(), row.user.email if row.user else "", row.action, row.model, str(row.object_id), row.ip_address]
+                yield ",".join('"' + str(value).replace('"', '""') + '"' for value in values) + "\n"
+        response = StreamingHttpResponse(rows(), content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="oshitech-audit-log.csv"'
+        response["Cache-Control"] = "private, no-store"
+        return response
 
     def get_queryset(self):
         from django.utils.dateparse import parse_date

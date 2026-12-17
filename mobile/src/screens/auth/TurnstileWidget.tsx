@@ -1,17 +1,17 @@
 import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import WebView, { WebViewMessageEvent } from "react-native-webview";
-import { TURNSTILE_SITE_KEY } from "../../api/config";
+import { API_BASE_URL, TURNSTILE_SITE_KEY } from "../../api/config";
 
-/** Mirrors frontend/src/components/TurnstileWidget.tsx but renders the real
- * Cloudflare widget inside a WebView (there is no native Turnstile SDK) and
- * bridges the resulting token back to React Native via postMessage. */
+// Use the local development origin only with the explicitly configured local API.
+const widgetOrigin = API_BASE_URL === "https://localhost:8443/fast-api"
+  ? "https://localhost:8443/" : "https://oshitech.in/";
 function buildHtml(siteKey: string): string {
   return `<!DOCTYPE html>
 <html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+
   <style>
     html, body { margin: 0; padding: 0; background: transparent; display: flex; justify-content: center; }
   </style>
@@ -22,28 +22,39 @@ function buildHtml(siteKey: string): string {
     function post(message) {
       window.ReactNativeWebView.postMessage(JSON.stringify(message));
     }
+    const deadline = setTimeout(() => post({ type: 'error', code: 'timeout' }), 20000);
     function renderWidget() {
-      if (!window.turnstile) { setTimeout(renderWidget, 100); return; }
+      clearTimeout(deadline);
       window.turnstile.render('#widget', {
-        sitekey: "${siteKey}",
+        sitekey: ${JSON.stringify(siteKey).replace(/</g, "\\u003c")},
+        size: 'flexible',
         callback: function (token) { post({ type: 'token', token: token }); },
         'expired-callback': function () { post({ type: 'expired' }); },
         'error-callback': function (code) { post({ type: 'error', code: code }); return true; },
       });
     }
-    renderWidget();
+    function loadFailed() {
+      clearTimeout(deadline);
+      post({ type: 'error', code: 'network' });
+    }
   </script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=renderWidget&render=explicit" onerror="loadFailed()" async defer></script>
 </body>
 </html>`;
 }
 
 interface TurnstileWidgetProps {
   onChange: (token: string) => void;
-  reloadKey?: number;
 }
 
-export default function TurnstileWidget({ onChange, reloadKey = 0 }: TurnstileWidgetProps) {
+export default function TurnstileWidget({ onChange }: TurnstileWidgetProps) {
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => {
+    onChange("");
+    setError("");
+    setAttempt((n) => n + 1);
+  };
 
   if (!TURNSTILE_SITE_KEY) {
     return (
@@ -73,18 +84,32 @@ export default function TurnstileWidget({ onChange, reloadKey = 0 }: TurnstileWi
 
   return (
     <View style={styles.container}>
-      <Text style={styles.label}>Security check — I'm not a robot</Text>
+      <Text style={styles.label}>Security check — I&apos;m not a robot</Text>
       <View style={styles.webviewWrapper}>
         <WebView
-          key={reloadKey}
-          source={{ html: buildHtml(TURNSTILE_SITE_KEY) }}
+          key={attempt}
+          source={{ html: buildHtml(TURNSTILE_SITE_KEY), baseUrl: widgetOrigin }}
           onMessage={handleMessage}
+          onError={() => {
+            onChange("");
+            setError("Could not load verification. Check your connection.");
+          }}
+          domStorageEnabled
+          thirdPartyCookiesEnabled
           style={styles.webview}
           scrollEnabled={false}
           javaScriptEnabled
+          originWhitelist={["*"]}
         />
       </View>
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+      {error ? (
+        <View>
+          <Text style={styles.errorText}>{error}</Text>
+          <Pressable accessibilityRole="button" onPress={retry} hitSlop={8}>
+            <Text style={styles.retry}>Retry verification</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -92,7 +117,8 @@ export default function TurnstileWidget({ onChange, reloadKey = 0 }: TurnstileWi
 const styles = StyleSheet.create({
   container: { marginVertical: 8 },
   label: { fontSize: 12, fontWeight: "600", color: "#1e293b", marginBottom: 6 },
-  webviewWrapper: { height: 70, width: "100%", overflow: "hidden" },
+  retry: { color: "#4338ca", fontWeight: "600", marginTop: 8 },
+  webviewWrapper: { height: 78, width: "100%", overflow: "hidden" },
   webview: { backgroundColor: "transparent" },
   errorText: { marginTop: 4, fontSize: 11, fontWeight: "500", color: "#dc2626" },
 });

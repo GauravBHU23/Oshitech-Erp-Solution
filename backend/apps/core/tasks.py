@@ -2,10 +2,9 @@ from datetime import timedelta
 
 from celery import shared_task
 from django.conf import settings
-from django.core.mail import send_mail
+from django.core.mail import EmailMessage, send_mail
 from django.db.models import F, Q
 from django.utils import timezone
-
 
 @shared_task(ignore_result=True, acks_late=True, reject_on_worker_lost=True)
 def purge_expired_website_chats():
@@ -66,8 +65,8 @@ def send_pending_student_parent_notification_emails():
 
 @shared_task(ignore_result=True, acks_late=True, reject_on_worker_lost=True)
 def create_due_student_parent_notifications():
-    """Publish scheduled notice/homework alerts on their assigned date."""
-    from apps.campus.models import Homework, Notice
+    """Queue scheduled notice, homework and fee reminder alerts."""
+    from apps.campus.models import FeeInvoice, Homework, Notice, with_fee_invoice_totals
     from apps.core.student_parent_alerts import notify_student_parent_events
     from apps.students.models import Student
 
@@ -108,4 +107,76 @@ def create_due_student_parent_notifications():
             "title": "New homework assigned",
             "body": f"{homework.title} · {homework.subject.name} · due {homework.due_date:%d %b %Y}.",
         })
+    invoices = with_fee_invoice_totals(FeeInvoice.objects.filter(
+        due_date__in=(today, today + timedelta(days=3)), school__is_active=True,
+        student__is_active=True, student__user__is_active=True,
+    ))
+    for invoice in invoices.iterator(chunk_size=500):
+        if invoice.balance <= 0:
+            continue
+        events.append({
+            "school_id": invoice.school_id, "student_ids": [invoice.student_id],
+            "event_key": f"fee-reminder:{invoice.pk}:{today.isoformat()}", "kind": "fee",
+            "title": "School fee reminder",
+            "body": f"{invoice.invoice_no} is due {invoice.due_date:%d %b %Y}. Open the portal to see the current balance.",
+            "include_students": False,
+        })
     notify_student_parent_events(events)
+
+
+@shared_task(ignore_result=True, acks_late=True, reject_on_worker_lost=True)
+def deliver_scheduled_communications():
+    """Fan out scheduled parent/teacher announcements once they become due."""
+    from .communication import deliver_communication
+    from .models import CommunicationMessage
+
+    due = CommunicationMessage.objects.filter(
+        delivered_at__isnull=True, publish_at__lte=timezone.now(), school__is_active=True,
+    ).select_related("school")[:100]
+    for message in due:
+        deliver_communication(message)
+
+
+@shared_task(ignore_result=True, acks_late=True, reject_on_worker_lost=True)
+def deliver_scheduled_reports():
+    """Send due school report summaries as CSV attachments with bounded retries."""
+    import csv
+    import io
+    from django.db import transaction
+    from apps.attendance.models import Attendance
+    from apps.exams.models import Result
+    from apps.campus.models import FeeInvoice
+    from .models import ScheduledReport
+
+    now = timezone.now()
+    due = ScheduledReport.objects.filter(is_active=True, next_run_at__lte=now).select_related("school")[:50]
+    for report in due:
+        try:
+            with transaction.atomic():
+                locked = ScheduledReport.objects.select_for_update().get(pk=report.pk)
+                if not locked.is_active or locked.next_run_at > timezone.now():
+                    continue
+                if locked.report_type == ScheduledReport.ReportType.ATTENDANCE:
+                    total = Attendance.objects.filter(school_id=locked.school_id).count()
+                elif locked.report_type == ScheduledReport.ReportType.FEES:
+                    total = FeeInvoice.objects.filter(school_id=locked.school_id).count()
+                else:
+                    total = Result.objects.filter(exam__school_id=locked.school_id).count()
+                output = io.StringIO()
+                writer = csv.writer(output)
+                writer.writerow(["school", "report", "generated_at", "records"])
+                writer.writerow([locked.school.name, locked.get_report_type_display(), timezone.now().isoformat(), total])
+                message = EmailMessage(
+                    subject=f"Oshitech {locked.get_report_type_display()} report",
+                    body="Your scheduled Oshitech report is attached.",
+                    to=[locked.recipient_email],
+                )
+                message.attach("oshitech-report.csv", output.getvalue(), "text/csv")
+                message.send(fail_silently=False)
+                locked.last_run_at = timezone.now()
+                locked.last_status = "sent"
+                locked.last_error = ""
+                locked.next_run_at = locked.next_run_at + (timedelta(days=1) if locked.frequency == ScheduledReport.Frequency.DAILY else timedelta(days=7) if locked.frequency == ScheduledReport.Frequency.WEEKLY else timedelta(days=30))
+                locked.save(update_fields=["last_run_at", "last_status", "last_error", "next_run_at", "updated_at"])
+        except Exception as exc:  # noqa: BLE001 - persist failure for admin retry
+            ScheduledReport.objects.filter(pk=report.pk).update(last_status="failed", last_error=str(exc)[:500])

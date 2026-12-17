@@ -29,7 +29,7 @@ export default function PublicTicker() {
     return true;
   });
   const extraAnnouncements = [
-    { key: "reg", text: "Student & teacher registration is open for schools on Oshitech ERP →", href: "/register/student" },
+    { key: "reg", text: "Admissions & teacher applications are open for schools on Oshitech ERP →", href: "/register/student" },
     { key: "stre-status", text: "STRE — Student Talent Recognition Exam: check registration & admit card status →", href: "/stre/status" },
   ];
   if (data) {

@@ -2,6 +2,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 class BaseModel(models.Model):
@@ -47,6 +48,69 @@ class AuditLog(models.Model):
         return f"{self.action} {self.model} {self.object_id}"
 
 
+class SecurityEvent(models.Model):
+    """Authentication signals for security monitoring; no secrets are stored."""
+
+    class Kind(models.TextChoices):
+        LOGIN_FAILURE = "login_failure", "Login failure"
+        ACCOUNT_LOCKED = "account_locked", "Account locked"
+        MFA_FAILURE = "mfa_failure", "MFA failure"
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    kind = models.CharField(max_length=32, choices=Kind.choices, db_index=True)
+    email = models.EmailField(blank=True, db_index=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="security_events")
+    school = models.ForeignKey("schools.School", null=True, blank=True, on_delete=models.SET_NULL, related_name="security_events")
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    details = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["kind", "created_at"], name="security_kind_created_idx"),
+            models.Index(fields=["email", "created_at"], name="security_email_created_idx"),
+        ]
+
+
+class SecurityAlertAcknowledgement(models.Model):
+    """Super Admin review state for a repeated-login alert fingerprint."""
+
+    fingerprint = models.CharField(max_length=64, unique=True)
+    acknowledged_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="security_alert_acknowledgements")
+    acknowledged_at = models.DateTimeField(auto_now=True)
+    note = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        ordering = ["-acknowledged_at"]
+
+
+class ScheduledReport(TenantModel):
+    """School-scoped recurring report delivery configuration."""
+
+    class ReportType(models.TextChoices):
+        ATTENDANCE = "attendance", "Attendance"
+        FEES = "fees", "Fees"
+        RESULTS = "results", "Results"
+
+    class Frequency(models.TextChoices):
+        DAILY = "daily", "Daily"
+        WEEKLY = "weekly", "Weekly"
+        MONTHLY = "monthly", "Monthly"
+
+    report_type = models.CharField(max_length=20, choices=ReportType.choices)
+    frequency = models.CharField(max_length=10, choices=Frequency.choices, default=Frequency.WEEKLY)
+    recipient_email = models.EmailField()
+    next_run_at = models.DateTimeField(db_index=True)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_status = models.CharField(max_length=20, blank=True)
+    last_error = models.CharField(max_length=500, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["next_run_at"]
+        constraints = [models.UniqueConstraint(fields=["school", "report_type", "recipient_email"], name="uniq_scheduled_report_recipient")]
+
+
 class SiteVisitor(models.Model):
     """Anonymous unique website visitors; only a one-way browser key hash is stored."""
 
@@ -72,6 +136,9 @@ class StudentParentNotification(models.Model):
     email_sent_at = models.DateTimeField(null=True, blank=True)
     email_attempts = models.PositiveSmallIntegerField(default=0)
     email_error = models.CharField(max_length=200, blank=True)
+    # Historical mobile delivery receipts are retained alongside email delivery state.
+    mobile_attempted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    mobile_status = models.CharField(max_length=20, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -80,6 +147,40 @@ class StudentParentNotification(models.Model):
             models.Index(fields=["user", "created_at"], name="notif_user_created_idx"),
             models.Index(fields=["email_sent_at", "email_attempts"], name="notif_email_pending_idx"),
         ]
+
+
+class CommunicationMessage(TenantModel):
+    """School announcement delivered to a role/class audience."""
+
+    class Audience(models.TextChoices):
+        PARENTS = "parents", "Parents"
+        TEACHERS = "teachers", "Teachers"
+        ALL = "all", "Parents and teachers"
+
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="sent_communications")
+    title = models.CharField(max_length=200)
+    body = models.TextField(max_length=5000)
+    audience = models.CharField(max_length=10, choices=Audience.choices, default=Audience.PARENTS)
+    class_level = models.CharField(max_length=2, blank=True)
+    publish_at = models.DateTimeField(default=timezone.now, db_index=True)
+    send_email = models.BooleanField(default=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-publish_at", "-created_at"]
+        indexes = [models.Index(fields=["school", "publish_at"], name="comm_school_publish_idx")]
+
+
+class CommunicationRecipient(models.Model):
+    message = models.ForeignKey(CommunicationMessage, on_delete=models.CASCADE, related_name="recipients")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="communication_messages")
+    read_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(fields=["message", "user"], name="uniq_communication_recipient")]
+        indexes = [models.Index(fields=["user", "created_at"], name="comm_recipient_user_idx")]
 
 
 class SupportRequest(BaseModel):

@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { AuthProvider } from "@/lib/auth";
 import FormValidationGuard from "@/components/FormValidationGuard";
 import { PwaRegister } from "@/components/PwaInstall";
-import ThemeToggle from "@/components/ThemeToggle";
+import HindiTranslationLayer from "@/components/HindiTranslationLayer";
 import Toaster from "@/components/Toaster";
 import "./globals.css";
 
@@ -26,8 +26,8 @@ export const viewport: Viewport = {
   themeColor: "#4f46e5",
 };
 
-// Light mode is the default before first paint; the user can switch it with the theme toggle.
-const THEME_SCRIPT = `document.documentElement.dataset.theme="light";`;
+// Apply preferences before first paint to avoid a flash when reopening the app.
+const THEME_SCRIPT = `document.documentElement.dataset.theme="light";try{var l=localStorage.getItem("oshitech:language");if(l==="hi")document.documentElement.lang="hi";}catch(e){}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -36,7 +36,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body>
-        <AuthProvider><FormValidationGuard /><PwaRegister />{children}<div className="theme-toggle-floating no-print"><ThemeToggle /></div><Toaster /></AuthProvider>
+        <AuthProvider><FormValidationGuard /><PwaRegister /><HindiTranslationLayer />{children}<Toaster /></AuthProvider>
       </body>
     </html>
   );

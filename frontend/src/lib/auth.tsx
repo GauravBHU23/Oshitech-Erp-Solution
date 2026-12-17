@@ -6,10 +6,12 @@ import type { Role, User } from "./types";
 interface AuthCtx {
   user: User | null;
   loading: boolean;
-  login: (email: string, password: string, allowedRoles: Role[], captcha: { captcha_id: string; captcha: string; turnstile_token: string }) => Promise<User>;
-  logout: () => Promise<void>;
+  login: (email: string, password: string, allowedRoles: Role[], captcha: LoginChallenge) => Promise<User>;
+  logout: (reason?: "idle") => Promise<void>;
   refreshUser: () => Promise<User>;
 }
+
+type LoginChallenge = { captcha_id: string; captcha: string; turnstile_token: string; authenticator_code?: string };
 
 const Ctx = createContext<AuthCtx | null>(null);
 const AUTH_SYNC_KEY = "oshitech-auth-sync";
@@ -18,6 +20,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const authRevision = useRef(0);
+
+  const clearLocalSession = useCallback(() => {
+    authRevision.current += 1;
+    setUser(null);
+    setLoading(false);
+  }, []);
 
   const checkSession = useCallback(async (hideCurrentUser = false) => {
     const revision = ++authRevision.current;
@@ -43,16 +51,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
     const expired = () => {
       try { window.sessionStorage.setItem("oshitech-logout-reason", "expired"); } catch { /* ignore */ }
-      authRevision.current += 1;
-      setUser(null);
-      setLoading(false);
+      clearLocalSession();
       try { window.localStorage.setItem(AUTH_SYNC_KEY, String(Date.now())); } catch { /* ignore */ }
     };
     const syncAuth = (event: StorageEvent) => {
       if (event.key !== AUTH_SYNC_KEY) return;
-      authRevision.current += 1;
-      setUser(null);
-      setLoading(false);
+      clearLocalSession();
     };
     window.addEventListener("pageshow", restoredFromCache);
     window.addEventListener("auth:expired", expired);
@@ -62,9 +66,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("auth:expired", expired);
       window.removeEventListener("storage", syncAuth);
     };
-  }, [checkSession]);
+  }, [checkSession, clearLocalSession]);
 
-  const login = useCallback(async (email: string, password: string, allowedRoles: Role[], captcha: { captcha_id: string; captcha: string; turnstile_token: string }): Promise<User> => {
+  const login = useCallback(async (email: string, password: string, allowedRoles: Role[], captcha: LoginChallenge): Promise<User> => {
     authRevision.current += 1;
     setLoading(false);
     const r = await api<{ user: User }>("/auth/login/", {
@@ -83,16 +87,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return r.user;
   }, []);
 
-  const logout = useCallback(async () => {
-    authRevision.current += 1;
-    setUser(null);
-    setLoading(false);
+  const logout = useCallback(async (reason?: "idle") => {
+    if (reason === "idle") clearLocalSession();
     try {
-      await api("/auth/logout/", { method: "POST" });
-    } finally {
-      try { window.localStorage.setItem(AUTH_SYNC_KEY, String(Date.now())); } catch { /* ignore */ }
+      await api("/auth/logout/", { method: "POST", silent: true });
+    } catch (error) {
+      if (reason !== "idle") throw error;
     }
-  }, []);
+    if (reason !== "idle") clearLocalSession();
+    try { window.localStorage.setItem(AUTH_SYNC_KEY, String(Date.now())); } catch { /* ignore */ }
+  }, [clearLocalSession]);
 
   const refreshUser = useCallback(async () => {
     const current = await api<User>("/auth/me/");

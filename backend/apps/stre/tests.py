@@ -64,7 +64,7 @@ class StreBase(APITestCase):
 
     def admit(self, token):
         c = self.captcha()
-        return self.client.get(f"/api/v1/stre/admit-card/{token}/?captcha_id={c['captcha_id']}&captcha={c['captcha']}&turnstile_token={c['turnstile_token']}")
+        return self.client.post("/api/v1/stre/admit-card/", {"token": token, **c})
 
     def register(self, **overrides):
         return self.client.post("/api/v1/stre/register/", self.form(**overrides), format="multipart")
@@ -113,6 +113,15 @@ class StrePublicTests(StreBase):
         self.assertEqual(registration.subject_interest, "Algebra And Physics")
         self.assertEqual(registration.interests, ["Game Development", "Chess"])
         self.assertEqual(registration.aim_of_life, "To Become A Scientist")
+
+    def test_public_info_uses_a_separate_limit(self):
+        cache.set("throttle_anon_127.0.0.1", 60, timeout=60)
+        cache.set("throttle_stre_127.0.0.1", 150, timeout=3600)
+        response = self.client.get("/api/v1/stre/public/")
+        self.assertEqual(response.status_code, 200, response.data)
+        cache.set("throttle_stre_public_info_127.0.0.1", 120, timeout=60)
+        self.assertEqual(self.client.get("/api/v1/stre/public/").status_code, 429)
+        self.assertEqual(self.client.get("/api/v1/auth/csrf/").status_code, 200)
 
     def test_public_info_payload_is_cached(self):
         from apps.stre.views import PublicInfoView
@@ -170,8 +179,9 @@ class StrePublicTests(StreBase):
             "last_payment_status": "",
             "last_payment_error": "",
             "results_published": False,
+            "exam_mode": "offline",
         })
-        token_status = self.client.get(f"/api/v1/stre/status/?token={registration['access_token']}")
+        token_status = self.client.post("/api/v1/stre/status/", {"token": registration["access_token"]})
         self.assertEqual(token_status.data, status.data)
         self.assertEqual(self.client.post("/api/v1/stre/status/", {"registration_no": reg_no, "mobile": "9000000000", **self.captcha()}).status_code, 400)
 
@@ -194,7 +204,7 @@ class StreFlowTests(StreBase):
         gen = self.client.post("/api/v1/stre/admin/registrations/generate-admit-cards/", {"exam": str(self.exam.id)})
         self.assertEqual(gen.data["issued"], 1)  # admit card sirf admin ke generate-admit-cards se banta hai, payment par nahi
         self.assertEqual(self.client.get(f"/api/v1/stre/admin/registrations/{reg.id}/file/photo/").status_code, 200)
-        self.assertIn("123456789012", self.client.get(f"/api/v1/stre/admin/registrations/{reg.id}/").data["aadhaar_number"])
+        self.assertEqual(self.client.get(f"/api/v1/stre/admin/registrations/{reg.id}/").data["aadhaar_number"], "XXXX XXXX 9012")
         csv = self.client.get("/api/v1/stre/admin/registrations/export/")
         self.assertIn("STRE26-000001", csv.content.decode("utf-8"))
 
@@ -210,7 +220,7 @@ class StreFlowTests(StreBase):
         token = registration["access_token"]
 
         # Payment pending: no PDF yet
-        before = self.client.get(f"/api/v1/stre/registration/{token}/download/")
+        before = self.client.post("/api/v1/stre/registration/download/", {"token": token})
         self.assertEqual(before.status_code, 400)
 
         reg = StreRegistration.objects.get()
@@ -218,7 +228,7 @@ class StreFlowTests(StreBase):
         self.client.post(f"/api/v1/stre/admin/registrations/{reg.id}/mark-paid/", {})
         self.client.force_authenticate(None)
 
-        after = self.client.get(f"/api/v1/stre/registration/{token}/download/")
+        after = self.client.post("/api/v1/stre/registration/download/", {"token": token})
         self.assertEqual(after.status_code, 200)
         self.assertEqual(after["Content-Type"], "application/pdf")
         self.assertIn("attachment;", after["Content-Disposition"])
@@ -238,7 +248,7 @@ class StreFlowTests(StreBase):
         self.client.post(f"/api/v1/stre/admin/registrations/{reg.id}/issue-admit-card/", {"send": "false"})
         self.client.force_authenticate(None)
 
-        response = self.client.get(f"/api/v1/stre/admit-card/{registration['access_token']}/download/")
+        response = self.client.post("/api/v1/stre/admit-card/download/", {"token": registration["access_token"]})
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "application/pdf")
@@ -487,7 +497,7 @@ class StreCashfreeTests(StreBase):
         token, _, _ = self.start()
         _cache.clear()
         with mock.patch("apps.stre.payments.fetch_cashfree_payment", return_value=("PAID", "777", 200.0)):
-            res = self.client.get(f"/api/v1/stre/status/?token={token}")
+            res = self.client.post("/api/v1/stre/status/", {"token": token})
         self.assertEqual(res.data["status"], "paid")
         self.assertEqual(StreRegistration.objects.get().gateway_payment_id, "777")
 
@@ -967,7 +977,7 @@ class StreResultTests(StreBase):
         self.assertTrue(listing[r[3]]["is_absent"])
         # publish se pehle candidate ko result nahi
         self.client.force_authenticate(None)
-        self.assertEqual(self.client.get(f"/api/v1/stre/result/?token={self.regs[1].access_token}").status_code, 400)
+        self.assertEqual(self.client.post("/api/v1/stre/result/", {"token": self.regs[1].access_token}).status_code, 400)
         self.assertFalse(self.client.get("/api/v1/stre/public/").data["results_published"])  # OFF: website par Result nahi
         self.assertIsNone(self.client.get("/api/v1/public-notices/").data["stre_result"])
         self.client.force_authenticate(self.stre_admin)
@@ -983,9 +993,9 @@ class StreResultTests(StreBase):
         verify = self.client.get(f"/api/v1/stre/certificate/verify/{top['certificate_code']}/")
         self.assertEqual((verify.data["valid"], verify.data["full_name"]), (True, self.regs[1].full_name))
         self.assertNotIn("mobile", verify.data)
-        absent = self.client.get(f"/api/v1/stre/result/?token={self.regs[3].access_token}").data
+        absent = self.client.post("/api/v1/stre/result/", {"token": self.regs[3].access_token}).data
         self.assertEqual((absent["is_absent"], absent["award"], absent["certificate_code"]), (True, "", ""))
-        self.assertTrue(self.client.get(f"/api/v1/stre/status/?token={self.regs[1].access_token}").data["results_published"])
+        self.assertTrue(self.client.post("/api/v1/stre/status/", {"token": self.regs[1].access_token}).data["results_published"])
         self.assertTrue(self.client.get("/api/v1/stre/public/").data["results_published"])
         self.assertEqual(self.client.get("/api/v1/public-notices/").data["stre_result"], self.exam.title)
         # exam form se ON/OFF nahi hota (sirf Results page se)
@@ -997,7 +1007,7 @@ class StreResultTests(StreBase):
         self.assertEqual(off.status_code, 200)
         self.client.force_authenticate(None)
         self.assertFalse(self.client.get("/api/v1/stre/public/").data["results_published"])
-        self.assertEqual(self.client.get(f"/api/v1/stre/result/?token={self.regs[1].access_token}").status_code, 400)
+        self.assertEqual(self.client.post("/api/v1/stre/result/", {"token": self.regs[1].access_token}).status_code, 400)
 
     def test_excel_upload_template_and_merit_export(self):
         from openpyxl import load_workbook

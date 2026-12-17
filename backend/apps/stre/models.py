@@ -43,6 +43,10 @@ class StreExam(models.Model):
     merit_count = models.PositiveSmallIntegerField(default=10, help_text="Top ranks that get a Certificate of Merit")
     results_published = models.BooleanField(default=False)
     results_published_at = models.DateTimeField(null=True, blank=True)
+    # Online exam: window + duration. Leave both window fields blank to not offer online mode for this exam.
+    online_window_start = models.TimeField(null=True, blank=True, help_text="e.g. 09:00 — candidates can start the online exam any time after this")
+    online_window_end = models.TimeField(null=True, blank=True, help_text="e.g. 18:00 — candidates must start the online exam before this")
+    online_duration_minutes = models.PositiveSmallIntegerField(default=90, help_text="Fixed duration given to each candidate once they start")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -107,6 +111,12 @@ def class_level_label(value):
     return dict(CLASS_LEVEL_CHOICES).get(value, "")
 
 
+EXAM_MODE_CHOICES = [
+    ("offline", "Offline (exam centre)"),
+    ("online", "Online (through the website)"),
+]
+
+
 class StreRegistration(models.Model):
     class Status(models.TextChoices):
         PAYMENT_PENDING = "payment_pending", "Payment pending"
@@ -120,6 +130,7 @@ class StreRegistration(models.Model):
     slot = models.ForeignKey(StreExamSlot, on_delete=models.SET_NULL, null=True, blank=True, related_name="registrations")
     registration_no = models.CharField(max_length=30, unique=True, editable=False)
     access_token = models.CharField(max_length=64, unique=True, default=_token, editable=False)
+    exam_mode = models.CharField(max_length=10, choices=EXAM_MODE_CHOICES, default="offline")
 
     first_name = models.CharField(max_length=100)
     last_name = models.CharField(max_length=100)
@@ -167,6 +178,16 @@ class StreRegistration(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["exam", "email"], name="stre_one_registration_per_email"),
             models.UniqueConstraint(fields=["exam", "mobile"], name="stre_one_registration_per_mobile"),
+        ]
+        # stre_reg_pending_cashfree_idx: physically created by migration 0017 via
+        # AddIndexConcurrently, declared here only so makemigrations stops proposing
+        # to drop it (see migration 0018a's SeparateDatabaseAndState comment).
+        indexes = [
+            models.Index(
+                fields=["payment_method", "-updated_at"],
+                name="stre_reg_pending_cashfree_idx",
+                condition=models.Q(status="payment_pending") & ~models.Q(gateway_order_id=""),
+            ),
         ]
 
     def __str__(self):
@@ -373,3 +394,84 @@ class StreResult(models.Model):
         if self.rank and self.rank <= self.exam.merit_count:
             return "Certificate of Merit"
         return "Certificate of Participation"
+
+
+class StreQuestion(models.Model):
+    """Ek MCQ, exam ke question bank me. Shuffling serve-time par hoti hai —
+    is `order` field ko admin ke authored order ke liye use karo, candidate
+    ko dikhne wala order alag (StreExamSession.question_order) me store hota hai."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    exam = models.ForeignKey(StreExam, on_delete=models.CASCADE, related_name="questions")
+    text = models.TextField()
+    marks = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("1"))
+    order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True, help_text="Inactive questions are kept for history but not served to candidates")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["order", "created_at"]
+
+    def __str__(self):
+        return self.text[:60]
+
+
+class StreQuestionOption(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    question = models.ForeignKey(StreQuestion, on_delete=models.CASCADE, related_name="options")
+    text = models.CharField(max_length=500)
+    is_correct = models.BooleanField(default=False)
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["order"]
+
+    def __str__(self):
+        return self.text[:60]
+
+
+class StreExamSession(models.Model):
+    """Ek online candidate ka exam attempt — timer/state machine. Sirf tab banta
+    hai jab registration.exam_mode == 'online'. started_at/ends_at server par
+    fix ho jaate hain taaki client clock ya disconnect se deadline na badle."""
+
+    class Status(models.TextChoices):
+        NOT_STARTED = "not_started", "Not started"
+        IN_PROGRESS = "in_progress", "In progress"
+        SUBMITTED = "submitted", "Submitted"
+        AUTO_SUBMITTED = "auto_submitted", "Auto-submitted (time over)"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    registration = models.OneToOneField(StreRegistration, on_delete=models.CASCADE, related_name="exam_session")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.NOT_STARTED, db_index=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    ends_at = models.DateTimeField(null=True, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    question_order = models.JSONField(default=list, blank=True, help_text="This candidate's shuffled question id order, fixed once at start")
+    score = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.registration.registration_no} session ({self.status})"
+
+
+class StreExamAnswer(models.Model):
+    """Ek candidate ka answer, ek question ke liye, ek session ke andar.
+    Auto-save ka unit — update_or_create(session, question) naturally idempotent
+    hai, isliye reconnect/resume safe hai."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session = models.ForeignKey(StreExamSession, on_delete=models.CASCADE, related_name="answers")
+    question = models.ForeignKey(StreQuestion, on_delete=models.PROTECT, related_name="answers")
+    selected_option = models.ForeignKey(StreQuestionOption, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    option_order = models.JSONField(default=list, blank=True, help_text="This candidate's shuffled option id order for this question, fixed once at start")
+    answered_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["session", "question"], name="stre_one_answer_per_question_per_session"),
+        ]
+
+    def __str__(self):
+        return f"{self.session_id} -> {self.question_id}"

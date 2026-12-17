@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, NGROK_SKIP_BROWSER_WARNING_HEADERS } from "@/lib/api";
 import type { StrePaymentInfo, StrePublicReg } from "@/lib/stre";
+import { getStrePublicInfo } from "@/lib/strePublic";
 import { toast } from "@/lib/toast";
 import { cleanPhone, isValidPhone } from "@/lib/validation";
 import Icon from "@/components/Icon";
@@ -12,7 +13,7 @@ import StreShell from "@/components/StreShell";
 import TurnstileWidget from "@/components/TurnstileWidget";
 import StreCaptcha, { type CaptchaValue } from "@/components/StreCaptcha";
 
-type RegistrationStatus = Pick<StrePublicReg, "access_token" | "status" | "status_label" | "registration_no" | "amount" | "payment_reference" | "payment_attempts" | "last_payment_status" | "last_payment_error">;
+type RegistrationStatus = Pick<StrePublicReg, "access_token" | "status" | "status_label" | "registration_no" | "amount" | "payment_reference" | "payment_attempts" | "last_payment_status" | "last_payment_error" | "exam_mode">;
 
 export default function StreStatusPage() {
   const [regNo, setRegNo] = useState("");
@@ -24,13 +25,20 @@ export default function StreStatusPage() {
   const [busy, setBusy] = useState(false);
   const [reg, setReg] = useState<RegistrationStatus | null>(null);
   const [payment, setPayment] = useState<StrePaymentInfo | null>(null);
+  const [paymentLoadError, setPaymentLoadError] = useState("");
   const [loadingToken, setLoadingToken] = useState(false);
   const [downloadingAdmitCard, setDownloadingAdmitCard] = useState(false);
   const [downloadingRegistration, setDownloadingRegistration] = useState(false);
 
-  useEffect(() => {
-    api<{ payment: StrePaymentInfo }>("/stre/public/").then((info) => setPayment(info.payment)).catch(() => {});
+  const loadPayment = useCallback(async () => {
+    setPaymentLoadError("");
+    try {
+      setPayment((await getStrePublicInfo()).payment);
+    } catch (error) {
+      setPaymentLoadError(error instanceof ApiError && error.status === 429 ? error.message : "Could not load payment options.");
+    }
   }, []);
+  useEffect(() => { void loadPayment(); }, [loadPayment]);
 
   useEffect(() => {
     const hashParams = new URLSearchParams(window.location.hash.slice(1));
@@ -225,6 +233,11 @@ export default function StreStatusPage() {
                 <p className="text-center text-base font-semibold text-slate-900">Your form is {reg.status_label}.</p>
               )}
               <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+                {reg.status === "paid" && reg.exam_mode === "online" && (
+                  <Link href={`/stre/exam#token=${encodeURIComponent(reg.access_token)}`} className="btn-primary w-full !py-3 sm:w-auto">
+                    <Icon name="ticket" size={16} className="mr-2" />Start exam
+                  </Link>
+                )}
                 {(reg.status === "paid" || reg.status === "admit_card_issued") && (
                   <button type="button" onClick={() => void downloadRegistration()} disabled={downloadingRegistration} className="btn-primary w-full !py-3 sm:w-auto">
                     {downloadingRegistration ? <><Spinner className="mr-2" />Downloading…</> : <><Icon name="ticket" size={16} className="mr-2" />Download registration PDF</>}
@@ -237,6 +250,7 @@ export default function StreStatusPage() {
                 )}
                 <button type="button" className="btn-ghost w-full !py-3 sm:w-auto" onClick={() => { setReg(null); window.history.replaceState(null, "", "/stre/status"); }}><Icon name="arrow" size={15} className="mr-2 rotate-180" />Check another registration</button>
               </div>
+              {paymentLoadError && (reg.status === "payment_pending" || reg.status === "payment_submitted") && <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700"><p role="alert">{paymentLoadError}</p><button type="button" className="btn-ghost mt-2" onClick={() => void loadPayment()}>Retry loading payment options</button></div>}
               {payment && (reg.status === "payment_pending" || reg.status === "payment_submitted") && (
                 <StrePayment reg={reg} payment={payment} onUpdate={setReg} />
               )}

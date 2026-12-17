@@ -22,6 +22,8 @@ describe("role-based route access", () => {
     ["teacher", "/manage/users", false, true],
     ["exam_controller", "/manage/exam-controllers", false, true],
     ["student", "/manage/teacher-feedback", true, true],
+    ["parent", "/fees/receipt/payment-id", true, true],
+    ["parent", "/fees", false, true],
     ["teacher", "/manage/exams/123", true, true],
     ["teacher", "/manage/exams-extra", false, true],
     ["school_admin", "/manage/schools", true, false],

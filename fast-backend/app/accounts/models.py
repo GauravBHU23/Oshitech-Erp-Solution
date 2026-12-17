@@ -7,12 +7,12 @@ backends during the coexistence window (see migration plan)."""
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, SmallInteger, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, LargeBinary, SmallInteger, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
-from app.db.mixins import BaseModel
+from app.db.mixins import _utcnow
 from app.schools.models import School as _School  # register the FK target in shared metadata
 
 
@@ -37,12 +37,18 @@ class User(Base):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     school_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("schools_school.id"), nullable=True)
     profile_photo: Mapped[str] = mapped_column(String(100), default="")
+    family_alert_channel: Mapped[str] = mapped_column(String(8), default="off")
 
 
-class RegistrationRequest(Base, BaseModel):
+class RegistrationRequest(Base):
+    """No updated_at — unlike BaseModel's usual id/created_at/updated_at trio, Django's
+    model here is a plain models.Model with only created_at (auto_now_add), verified
+    against the live accounts_registrationrequest schema."""
     __tablename__ = "accounts_registrationrequest"
     __table_args__ = (UniqueConstraint("email", "status", name="uniq_pending_registration_per_email"),)
 
+    id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     school_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("schools_school.id"))
     role: Mapped[str] = mapped_column(String(20))
     email: Mapped[str] = mapped_column(String(254))
@@ -57,14 +63,33 @@ class RegistrationRequest(Base, BaseModel):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class PasswordResetOtp(Base, BaseModel):
+class PasswordResetOtp(Base):
+    """No updated_at — Django's model here is a plain models.Model with only
+    created_at (auto_now_add), verified against the live accounts_passwordresetotp
+    schema. Do not inherit BaseModel; it adds an updated_at column the table
+    does not have."""
     __tablename__ = "accounts_passwordresetotp"
 
+    id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     user_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("accounts_user.id"))
     code_hash: Mapped[str] = mapped_column(String(64))
     attempts: Mapped[int] = mapped_column(SmallInteger, default=0)
     used: Mapped[bool] = mapped_column(Boolean, default=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AdminAuthenticator(Base):
+    """TOTP enrollment for school_admin/super_admin — one row per enrolled user.
+    No created_at/updated_at (verified against the live schema: user_id/
+    encrypted_secret/last_step/recovery_hashes only, matching Django's plain
+    models.Model with a OneToOneField primary key)."""
+    __tablename__ = "accounts_adminauthenticator"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("accounts_user.id", ondelete="CASCADE"), primary_key=True)
+    encrypted_secret: Mapped[bytes] = mapped_column(LargeBinary)
+    last_step: Mapped[int] = mapped_column(BigInteger, default=-1)
+    recovery_hashes: Mapped[list] = mapped_column(JSON, default=list)
 
 
 class OutstandingToken(Base):

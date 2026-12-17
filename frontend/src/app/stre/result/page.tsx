@@ -60,7 +60,7 @@ export default function StreResultPage() {
   };
 
   return (
-    <StreShell>
+    <StreShell notices={false}>
       {!result && resultsOn === false ? (
         <section className="mx-auto max-w-lg rounded-[28px] border border-slate-200 bg-white p-7 text-center shadow-xl">
           <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-violet-50 text-violet-700"><Icon name="clock" size={26} /></span>

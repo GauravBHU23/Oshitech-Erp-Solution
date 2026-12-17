@@ -1,0 +1,482 @@
+"""Port of apps/accounts/views.py's registration surface: RegistrationOptionsView,
+RegistrationOtpSendView, RegistrationOtpVerifyView, RegistrationCreateView, and
+RegistrationRequestViewSet (list/approve/reject). Needs apps/stre's shared
+captcha+OTP+email infrastructure (app/core/security/captcha.py, email_otp.py,
+app/core/emails.py) and the SecurityEvent/RegistrationRequest models — all ported
+alongside this module."""
+import re
+import uuid
+from datetime import date as date_type
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
+from fastapi.responses import Response as RawResponse
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.academics.models import AcademicYear, Course
+from app.accounts.models import RegistrationRequest, User
+from app.accounts.schemas import (
+    EmailTokenOut,
+    RegistrationCreatedOut,
+    RegistrationOptionsOut,
+    RegistrationOtpSendIn,
+    RegistrationOtpVerifyIn,
+    RegistrationRequestOut,
+    RegistrationReviewOut,
+)
+from app.config import get_settings
+from app.core.audit import log_action
+from app.core.deps import AuthenticatedUser, get_current_user, get_db_session
+from app.core.emails import send_otp
+from app.core.errors import ApiError
+from app.core.files import save_profile_photo, validate_profile_photo_upload
+from app.core.pagination import Page, PageParams, paginate
+from app.core.pii import encrypt_aadhaar
+from app.core.roles import Role
+from app.core.security.email_otp import OTP_RESEND_SECONDS, OTP_VALID_MINUTES, create_otp, verify_otp
+from app.core.security.email_token import EmailTokenError, check_email_token
+from app.students.service import issue_id_card
+from app.core.security.password_validation import validate_password_strength
+from app.core.security.passwords import hash_password
+from app.core.security.rate_limit import shared_ip_rate_limit
+from app.core.validators import normalize_mobile, validate_birth_date, validate_person_name
+from app.schools.models import School
+from app.students.models import Student
+from app.teachers.models import Teacher
+
+router = APIRouter(tags=["accounts-registration"])
+
+REGISTRATION_EMAIL_TOKEN_SALT = "portal-registration-email-verified"
+REGISTRATION_EMAIL_TOKEN_MAX_AGE = 60 * 60  # 1 hour, matches Django's EMAIL_TOKEN_MAX_AGE
+
+
+def _requires_admin(current: AuthenticatedUser) -> None:
+    if current.user.role == Role.SUPER_ADMIN.value:
+        return
+    raise ApiError(status.HTTP_403_FORBIDDEN, "You do not have permission to perform this action.")
+
+
+# ---------- RegistrationOptionsView ----------
+
+@router.get(
+    "/registration-options/",
+    response_model=RegistrationOptionsOut,
+    dependencies=[Depends(shared_ip_rate_limit(scope="registration_options", limit=60, window_seconds=60))],
+)
+async def registration_options(school_code: str = "", db: AsyncSession = Depends(get_db_session)):
+    code = school_code.strip()
+    school = (await db.execute(select(School).where(School.code.ilike(code), School.is_active.is_(True)))).scalar_one_or_none()
+    if not school:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "Enter a valid code for an active school.")
+    courses = (await db.execute(select(Course).where(Course.school_id == school.id, Course.is_active.is_(True)))).scalars().all()
+    years = (await db.execute(select(AcademicYear).where(AcademicYear.school_id == school.id))).scalars().all()
+    return RegistrationOptionsOut(
+        school={"name": school.name, "code": school.code},
+        courses=[{"id": str(c.id), "name": c.name, "code": c.code} for c in courses],
+        academic_years=[{"id": str(y.id), "name": y.name} for y in years],
+    )
+
+
+# ---------- RegistrationOtpSendView / VerifyView ----------
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+@router.post(
+    "/registration-otp/send/",
+    dependencies=[Depends(shared_ip_rate_limit(scope="registration_otp_send", limit=5, window_seconds=3600))],
+)
+async def registration_otp_send(body: RegistrationOtpSendIn, db: AsyncSession = Depends(get_db_session)):
+    email = body.email.strip().lower()
+    role = body.role.strip().lower()
+    if role not in (Role.STUDENT.value, Role.TEACHER.value):
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"role": ["Choose student or teacher registration."]})
+
+    existing_user = await db.scalar(select(User.id).where(User.email == email))
+    pending = await db.scalar(select(RegistrationRequest.id).where(
+        RegistrationRequest.email == email, RegistrationRequest.status == "pending",
+    ))
+    if existing_user or pending:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"email": ["This email is already linked to an account or pending registration."]})
+
+    code = await create_otp(db, email)
+    if not await send_otp(email, code, purpose=f"{role} registration"):
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"email": ["Could not send the OTP email. Please check the address and try again."]})
+    return {"detail": f"OTP sent to {email}. It is valid for {OTP_VALID_MINUTES} minutes.", "resend_after": OTP_RESEND_SECONDS}
+
+
+@router.post(
+    "/registration-otp/verify/",
+    response_model=EmailTokenOut,
+    dependencies=[Depends(shared_ip_rate_limit(scope="registration_otp_verify", limit=10, window_seconds=600))],
+)
+async def registration_otp_verify(body: RegistrationOtpVerifyIn, db: AsyncSession = Depends(get_db_session)):
+    email = body.email.strip().lower()
+    code = "".join(ch for ch in body.code if ch.isdigit())
+    if len(code) != 6:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"code": ["Enter the 6-digit OTP from your email."]})
+    token = await verify_otp(db, email, code, token_salt=REGISTRATION_EMAIL_TOKEN_SALT)
+    return EmailTokenOut(email_token=token, detail="Email verified.")
+
+
+# ---------- RegistrationCreateView ----------
+
+STUDENT_REQUIRED_FIELDS = ["last_name", "date_of_birth", "class_level", "gender", "caste_category", "state_code", "father_name", "mother_name", "guardian_phone", "address"]
+TEACHER_REQUIRED_FIELDS = ["phone", "qualification", "experience", "gender", "caste_category", "state_code"]
+
+
+@router.post(
+    "/register/",
+    response_model=RegistrationCreatedOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(shared_ip_rate_limit(scope="registration_create", limit=10, window_seconds=600))],
+)
+async def register(
+    request: Request,
+    school_code: str = Form(...),
+    role: str = Form(...),
+    email: str = Form(...),
+    email_token: str = Form(...),
+    password: str = Form(...),
+    first_name: str = Form(...),
+    last_name: str = Form(""),
+    phone: str = Form(""),
+    class_level: str | None = Form(None),
+    date_of_birth: str | None = Form(None),
+    gender: str = Form(""),
+    caste_category: str = Form(""),
+    state_code: str = Form(""),
+    father_name: str = Form(""),
+    mother_name: str = Form(""),
+    guardian_phone: str = Form(""),
+    address: str = Form(""),
+    aadhaar_number: str = Form(""),
+    course_id: uuid.UUID | None = Form(None),
+    academic_year_id: uuid.UUID | None = Form(None),
+    qualification: str = Form(""),
+    experience: str = Form(""),
+    course_ids: str = Form(""),  # comma-separated UUIDs (multipart form has no native list)
+    profile_photo: UploadFile | None = File(None),
+    db: AsyncSession = Depends(get_db_session),
+):
+    email = email.strip().lower()
+    try:
+        check_email_token(email, email_token, salt=REGISTRATION_EMAIL_TOKEN_SALT, max_age_seconds=REGISTRATION_EMAIL_TOKEN_MAX_AGE)
+    except EmailTokenError as exc:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"email": [str(exc)]}) from None
+
+    role = role.strip().lower()
+    if role not in (Role.STUDENT.value, Role.TEACHER.value):
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"role": ["Choose student or teacher registration."]})
+
+    school = (await db.execute(select(School).where(School.code.ilike(school_code), School.is_active.is_(True)))).scalar_one_or_none()
+    if not school:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"school_code": ["Enter a valid code for an active school."]})
+    if await db.scalar(select(User.id).where(User.email == email)):
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"email": ["An account with this email already exists."]})
+    if await db.scalar(select(RegistrationRequest.id).where(RegistrationRequest.email == email, RegistrationRequest.status == "pending")):
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"email": ["A registration request for this email is already pending review."]})
+
+    password_errors = validate_password_strength(password)
+    if password_errors:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"password": password_errors})
+
+    try:
+        first_name = validate_person_name(first_name)
+        last_name = validate_person_name(last_name, required=False)
+    except ValueError as exc:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"first_name": [str(exc)]}) from None
+
+    details: dict = {}
+    if role == Role.STUDENT.value:
+        try:
+            father_name = validate_person_name(father_name)
+            mother_name = validate_person_name(mother_name)
+        except ValueError as exc:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"detail": str(exc)}) from None
+        try:
+            guardian_phone = normalize_mobile(guardian_phone)
+        except ValueError as exc:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"guardian_phone": [str(exc)]}) from None
+        parsed_dob = None
+        if date_of_birth:
+            try:
+                parsed_dob = date_type.fromisoformat(date_of_birth)
+            except ValueError:
+                raise ApiError(status.HTTP_400_BAD_REQUEST, {"date_of_birth": ["Enter a valid date."]}) from None
+        try:
+            parsed_dob = validate_birth_date(parsed_dob)
+        except ValueError as exc:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"date_of_birth": [str(exc)]}) from None
+
+        required_values = {
+            "last_name": last_name, "date_of_birth": parsed_dob, "class_level": class_level, "gender": gender,
+            "caste_category": caste_category, "state_code": state_code, "father_name": father_name,
+            "mother_name": mother_name, "guardian_phone": guardian_phone, "address": address,
+        }
+        has_courses = bool(await db.scalar(select(Course.id).where(Course.school_id == school.id, Course.is_active.is_(True))))
+        has_years = bool(await db.scalar(select(AcademicYear.id).where(AcademicYear.school_id == school.id)))
+        required = list(STUDENT_REQUIRED_FIELDS)
+        if has_courses:
+            required.append("course_id")
+        if has_years:
+            required.append("academic_year_id")
+        missing = [name for name in required if not str(required_values.get(name) or (course_id if name == "course_id" else academic_year_id) or "").strip()]
+        if missing:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {name: ["This field is required."] for name in missing})
+
+        course = (await db.execute(select(Course).where(Course.id == course_id, Course.school_id == school.id, Course.is_active.is_(True)))).scalar_one_or_none() if course_id else None
+        year = (await db.execute(select(AcademicYear).where(AcademicYear.id == academic_year_id, AcademicYear.school_id == school.id))).scalar_one_or_none() if academic_year_id else None
+        if course_id and not course:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"course_id": ["Select an active course from this school."]})
+        if academic_year_id and not year:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"academic_year_id": ["Select an academic year from this school."]})
+
+        details = {
+            "date_of_birth": parsed_dob.isoformat(), "class_level": class_level, "gender": gender,
+            "caste_category": caste_category, "state_code": state_code, "father_name": father_name.strip(),
+            "mother_name": mother_name.strip(), "guardian_phone": guardian_phone, "address": address,
+        }
+        if course:
+            details.update({"course_id": str(course.id), "course_name": course.name})
+        if year:
+            details.update({"academic_year_id": str(year.id), "academic_year_name": year.name})
+        if aadhaar_number:
+            if not re.fullmatch(r"\d{12}", aadhaar_number):
+                raise ApiError(status.HTTP_400_BAD_REQUEST, {"aadhaar_number": ["Enter a valid 12-digit Aadhaar number."]})
+            details["aadhaar_encrypted"] = encrypt_aadhaar(aadhaar_number)
+        try:
+            phone = normalize_mobile(phone)
+        except ValueError as exc:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"phone": [str(exc)]}) from None
+    else:
+        requested_course_ids = [uuid.UUID(cid) for cid in course_ids.split(",") if cid.strip()] if course_ids else []
+        required_values = {"phone": phone, "qualification": qualification, "experience": experience, "gender": gender, "caste_category": caste_category, "state_code": state_code}
+        missing = [name for name in TEACHER_REQUIRED_FIELDS if not str(required_values.get(name) or "").strip()]
+        if missing:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {name: ["This field is required."] for name in missing})
+        courses = []
+        if requested_course_ids:
+            courses = (await db.execute(select(Course).where(Course.id.in_(requested_course_ids), Course.school_id == school.id, Course.is_active.is_(True)))).scalars().all()
+        if not requested_course_ids or len(courses) != len(set(requested_course_ids)):
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"course_ids": ["Select at least one active course from this school."]})
+        try:
+            phone = normalize_mobile(phone)
+        except ValueError as exc:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"phone": [str(exc)]}) from None
+        details = {
+            "qualification": qualification.strip(), "experience": experience, "gender": gender,
+            "caste_category": caste_category, "state_code": state_code,
+            "course_ids": [str(c.id) for c in courses], "course_names": [c.name for c in courses],
+        }
+
+    photo_path = ""
+    if profile_photo is not None:
+        content = await validate_profile_photo_upload(profile_photo)
+        # Saved under a throwaway id placeholder since the RegistrationRequest row
+        # doesn't exist yet; Django's upload_to callback has the same chicken/egg
+        # problem and resolves it the same way (path keyed by a fresh id below).
+        photo_path = save_profile_photo(uuid.uuid4(), content)
+
+    application = RegistrationRequest(
+        id=uuid.uuid4(), school_id=school.id, role=role, email=email, first_name=first_name, last_name=last_name,
+        phone=phone, profile_photo=photo_path, password_hash=hash_password(password), details=details,
+        status="pending", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
+    )
+    db.add(application)
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"email": ["A registration request for this email is already pending review."]}) from None
+
+    await log_action(db, request, "registration_submitted", user_id=None, model_name="RegistrationRequest", object_id=application.id, school_id=school.id, changes={"role": role})
+    return RegistrationCreatedOut(id=application.id, detail="Registration submitted. Your account will be activated after school administrator approval.")
+
+
+# ---------- RegistrationRequestViewSet (list/approve/reject) ----------
+
+@router.get("/registration-requests/", response_model=Page[RegistrationRequestOut])
+async def list_registration_requests(
+    request: Request,
+    status_filter: str = "",
+    role_filter: str = "",
+    params: PageParams = Depends(),
+    current: AuthenticatedUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    _requires_admin(current)
+    stmt = select(RegistrationRequest)
+    if current.user.role != Role.SUPER_ADMIN.value:
+        stmt = stmt.where(RegistrationRequest.school_id == current.user.school_id)
+    if status_filter:
+        stmt = stmt.where(RegistrationRequest.status == status_filter)
+    if role_filter:
+        stmt = stmt.where(RegistrationRequest.role == role_filter)
+    page = await paginate(db, stmt.order_by(RegistrationRequest.created_at.desc()), params, request)
+    rows = []
+    for application in page["results"]:
+        school = (await db.execute(select(School).where(School.id == application.school_id))).scalar_one_or_none()
+        rows.append({
+            **{c.name: getattr(application, c.name) for c in RegistrationRequest.__table__.c},
+            "school": application.school_id,
+            "school_name": school.name if school else "",
+            "profile_photo": f"/api/v1/auth/registration-photos/{application.id}/" if application.profile_photo else None,
+        })
+    page["results"] = rows
+    return page
+
+
+def _next_student_roll_no_sync(used_numbers: set[int]) -> str:
+    number = 1
+    while number in used_numbers:
+        number += 1
+    return str(number)
+
+
+async def _next_student_roll_no(db: AsyncSession, school_id: uuid.UUID, class_level: str) -> str:
+    rolls = (await db.execute(select(Student.roll_no).where(Student.school_id == school_id, Student.class_level == class_level))).scalars().all()
+    used = {int(value) for value in rolls if str(value).strip().isdecimal() and int(value) > 0}
+    return _next_student_roll_no_sync(used)
+
+
+@router.post("/registration-requests/{registration_id}/approve/", response_model=RegistrationReviewOut)
+async def approve_registration(
+    request: Request,
+    registration_id: uuid.UUID,
+    current: AuthenticatedUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    _requires_admin(current)
+    stmt = select(RegistrationRequest).where(RegistrationRequest.id == registration_id)
+    if current.user.role != Role.SUPER_ADMIN.value:
+        stmt = stmt.where(RegistrationRequest.school_id == current.user.school_id)
+    application = (await db.execute(stmt)).scalar_one_or_none()
+    if application is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "Not found.")
+    if application.status != "pending":
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "This registration has already been reviewed.")
+
+    details = dict(application.details)
+    generated_roll_no = None
+    if application.role == Role.STUDENT.value:
+        generated_roll_no = await _next_student_roll_no(db, application.school_id, details["class_level"])
+
+    user = User(
+        id=uuid.uuid4(), email=application.email, first_name=application.first_name, last_name=application.last_name,
+        phone=application.phone, role=application.role, school_id=application.school_id, is_active=False,
+        password=application.password_hash, date_joined=datetime.now(timezone.utc),
+        profile_photo=application.profile_photo,
+    )
+    db.add(user)
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "An account or profile already exists. Contact your school administrator.") from None
+
+    if application.role == Role.STUDENT.value:
+        student = Student(
+            id=uuid.uuid4(), school_id=application.school_id, user_id=user.id,
+            admission_no=f"REG-{str(application.id)[:8].upper()}", roll_no=generated_roll_no,
+            class_level=details["class_level"], date_of_birth=datetime.fromisoformat(details["date_of_birth"]).date(),
+            gender=details.get("gender", ""), caste_category=details.get("caste_category", ""), state_code=details.get("state_code", ""),
+            father_name=details.get("father_name") or details.get("guardian_name", ""), mother_name=details.get("mother_name", ""),
+            guardian_phone=details["guardian_phone"], address=details["address"], is_active=False,
+            created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
+        )
+        db.add(student)
+    else:
+        teacher = Teacher(
+            id=uuid.uuid4(), school_id=application.school_id, user_id=user.id,
+            employee_id=f"REG-{str(application.id)[:8].upper()}", phone=application.phone,
+            qualification=details["qualification"], experience=details.get("experience", ""),
+            gender=details.get("gender", ""), caste_category=details.get("caste_category", ""), state_code=details.get("state_code", ""),
+            is_active=False, created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
+        )
+        db.add(teacher)
+
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "An account or profile already exists. Contact your school administrator.") from None
+
+    # Matches Django's Student/Teacher post_save signal: an ID card is issued the
+    # moment the profile row is created, even while is_active is still False.
+    if application.role == Role.STUDENT.value:
+        await issue_id_card(db, school_id=application.school_id, student_id=student.id)
+    else:
+        await issue_id_card(db, school_id=application.school_id, teacher_id=teacher.id)
+
+    # Keep Aadhaar only while an application is pending review.
+    details.pop("aadhaar_encrypted", None)
+    application.details = details
+    application.status = "approved"
+    application.reviewed_by_id = current.user.id
+    application.reviewed_at = datetime.now(timezone.utc)
+    application.password_hash = ""
+    await db.flush()
+
+    await log_action(db, request, "registration_approved", user_id=current.user.id, model_name="RegistrationRequest", object_id=application.id, school_id=application.school_id, changes={"role": application.role, "email": application.email, "roll_no": generated_roll_no})
+    await db.commit()
+
+    if generated_roll_no is not None:
+        return RegistrationReviewOut(detail=f"Registration approved. Student roll number {generated_roll_no} was generated automatically. Assign a class to activate the profile.", roll_no=generated_roll_no)
+    return RegistrationReviewOut(detail="Registration approved. Assign a class or teaching responsibilities to activate the profile.")
+
+
+@router.post("/registration-requests/{registration_id}/reject/", response_model=RegistrationReviewOut)
+async def reject_registration(
+    request: Request,
+    registration_id: uuid.UUID,
+    current: AuthenticatedUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    _requires_admin(current)
+    stmt = select(RegistrationRequest).where(RegistrationRequest.id == registration_id)
+    if current.user.role != Role.SUPER_ADMIN.value:
+        stmt = stmt.where(RegistrationRequest.school_id == current.user.school_id)
+    application = (await db.execute(stmt)).scalar_one_or_none()
+    if application is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "Not found.")
+    if application.status != "pending":
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "This registration has already been reviewed.")
+
+    application.status = "rejected"
+    application.reviewed_by_id = current.user.id
+    application.reviewed_at = datetime.now(timezone.utc)
+    application.password_hash = ""
+    application.details = {}
+    await db.flush()
+    await log_action(db, request, "registration_rejected", user_id=current.user.id, model_name="RegistrationRequest", object_id=application.id, school_id=application.school_id, changes={"role": application.role, "email": application.email})
+    return RegistrationReviewOut(detail="Registration rejected.")
+
+
+# ---------- RegistrationPhotoView ----------
+
+CONTENT_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp"}
+
+
+@router.get("/registration-photos/{registration_id}/")
+async def registration_photo(
+    registration_id: uuid.UUID,
+    current: AuthenticatedUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    application = (await db.execute(select(RegistrationRequest).where(RegistrationRequest.id == registration_id))).scalar_one_or_none()
+    if application is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "Not found.")
+    if current.user.role != Role.SUPER_ADMIN.value and current.user.school_id != application.school_id:
+        raise ApiError(status.HTTP_403_FORBIDDEN, "You do not have permission to view this application photo.")
+    if not application.profile_photo:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "Not found.")
+    extension = application.profile_photo.rsplit(".", 1)[-1].lower()
+    content_type = CONTENT_TYPES.get(extension, "application/octet-stream")
+    file_path = Path(get_settings().media_root) / application.profile_photo
+    if not file_path.is_file():
+        raise ApiError(status.HTTP_404_NOT_FOUND, "Not found.")
+    return RawResponse(content=file_path.read_bytes(), media_type=content_type)

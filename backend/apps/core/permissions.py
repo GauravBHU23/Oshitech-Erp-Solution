@@ -3,6 +3,15 @@ from rest_framework.permissions import BasePermission
 from .roles import Role
 
 
+class SubscriptionAccessPermission(BasePermission):
+    """Plan entitlements and expired read-only mode for tenant APIs."""
+
+    def has_permission(self, request, view):
+        from apps.subscriptions.access import subscription_allows
+
+        return subscription_allows(request.user, request.path, request.method)
+
+
 class AdminEmailPermission(BasePermission):
     """Only school and platform admins may use the direct email tool."""
 
@@ -26,4 +35,8 @@ class RoleAccess(BasePermission):
             return True
         if not user.school_id:
             return False
-        return user.role in view.get_allowed_roles(request)
+        if user.role not in view.get_allowed_roles(request):
+            return False
+        from apps.subscriptions.access import subscription_allows
+
+        return subscription_allows(user, request.path, request.method)

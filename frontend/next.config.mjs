@@ -4,15 +4,26 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { withSentryConfig } = require("@sentry/nextjs/config");
 const API = (process.env.API_URL || "http://localhost:8000").replace(/\/+$/, "");
+const FAST_API = (process.env.FAST_API_URL || "http://localhost:8001").replace(/\/+$/, "");
 const isProd = process.env.NODE_ENV === "production";
+
+// Computed once per Node process and written back onto process.env itself (not just
+// forwarded below) so every later read — including from a separate server/client
+// compile pass during dev HMR — sees the exact same value. Reading a live "now" value
+// independently in each compile pass is what caused a hydration mismatch in
+// MarketingFooter's "Last updated" text when a recompile landed on the other side of
+// midnight from the previous one.
+if (!process.env.NEXT_PUBLIC_SITE_BUILD_DATE) {
+  process.env.NEXT_PUBLIC_SITE_BUILD_DATE = new Date().toISOString();
+}
 
 const csp = [
   "default-src 'self'",
   "img-src 'self' data: blob: https:",
   "style-src 'self' 'unsafe-inline'",
-  "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://sdk.cashfree.com",
+  "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://sdk.cashfree.com https://challenges.cloudflare.com",
   "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://*.cashfree.com https://*.ingest.sentry.io",
-  "frame-src https://api.razorpay.com https://checkout.razorpay.com https://*.cashfree.com",
+  "frame-src https://api.razorpay.com https://checkout.razorpay.com https://*.cashfree.com https://challenges.cloudflare.com",
   "worker-src 'self'",
   "manifest-src 'self'",
   "frame-ancestors 'none'",
@@ -34,7 +45,10 @@ const nextConfig = {
   },
 
   env: {
-    NEXT_PUBLIC_SITE_BUILD_DATE: new Date().toISOString(),
+    // process.env.NEXT_PUBLIC_SITE_BUILD_DATE is set once, above, the first time
+    // this module runs in this Node process — so every compile pass (server,
+    // client, and any HMR recompile) forwards the identical value.
+    NEXT_PUBLIC_SITE_BUILD_DATE: process.env.NEXT_PUBLIC_SITE_BUILD_DATE,
   },
 
   eslint: { ignoreDuringBuilds: true },
@@ -45,12 +59,19 @@ const nextConfig = {
   skipTrailingSlashRedirect: true,
   async rewrites() {
     // Keep every browser API request same-origin; set API_URL for local or tunneled backends.
-    return [
+    const routes = [
       {
         source: "/api/:path*",
         destination: `${API}/api/:path*/`,
       },
     ];
+    if (!isProd) {
+      routes.push(
+        { source: "/fast-api", destination: `${FAST_API}/` },
+        { source: "/fast-api/:path*", destination: `${FAST_API}/:path*` },
+      );
+    }
+    return routes;
   },
 
   async headers() {
@@ -66,7 +87,10 @@ const nextConfig = {
       base.push({ key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" });
     }
 
-    return [{ source: "/:path*", headers: base }];
+    return [
+      { source: "/_next/static/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
+      { source: "/:path*", headers: base },
+    ];
   },
 };
 

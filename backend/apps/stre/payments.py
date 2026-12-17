@@ -20,7 +20,9 @@ CASHFREE_API_VERSION = "2023-08-01"
 
 
 class PaymentError(Exception):
-    pass
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 # ---------------------------------------------------------------- provider
@@ -60,30 +62,39 @@ def _block_network_in_tests():
         raise PaymentError("Real payment gateway calls are disabled while running tests.")
 
 
-def _cashfree_request(method, path, payload=None):
+def cashfree_request(method, path, payload=None, *, account=None, idempotency_key=None, api_version=None):
     _block_network_in_tests()
+    base = _cashfree_base()
+    app_id, secret_key, version = settings.CASHFREE_APP_ID, settings.CASHFREE_SECRET_KEY, api_version or CASHFREE_API_VERSION
+    if account is not None:
+        base = "https://api.cashfree.com/pg" if account["mode"] == "production" else "https://sandbox.cashfree.com/pg"
+        app_id, secret_key, version = account["app_id"], account["secret_key"], "2025-01-01"
+    headers = {
+        "x-client-id": app_id,
+        "x-client-secret": secret_key,
+        "x-api-version": version,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    if idempotency_key is not None:
+        headers["x-idempotency-key"] = str(idempotency_key)
     request = urllib.request.Request(
-        _cashfree_base() + path,
+        base + path,
         data=json.dumps(payload).encode() if payload is not None else None,
         method=method,
-        headers={
-            "x-client-id": settings.CASHFREE_APP_ID,
-            "x-client-secret": settings.CASHFREE_SECRET_KEY,
-            "x-api-version": CASHFREE_API_VERSION,
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        },
+        headers=headers,
     )
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with urllib.request.urlopen(request, timeout=8 if account is not None else 20) as response:
             return json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as exc:
         try:
             body = json.loads(exc.read() or b"{}")
         except ValueError:
             body = {}
-        raise PaymentError(body.get("message") or f"Payment gateway error ({exc.code}).") from exc
-    except (urllib.error.URLError, ValueError) as exc:
+        message = body.get("message") if isinstance(body, dict) else None
+        raise PaymentError(message or f"Payment gateway error ({exc.code}).", status=exc.code) from exc
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
         raise PaymentError("Could not reach the payment gateway. Please try again in a moment.") from exc
 
 
@@ -114,7 +125,7 @@ def create_cashfree_order(registration, return_url=None):
         meta["notify_url"] = notify
     if meta:
         payload["order_meta"] = meta
-    data = _cashfree_request("POST", "/orders", payload)
+    data = cashfree_request("POST", "/orders", payload)
     if not data.get("payment_session_id"):
         raise PaymentError("The payment gateway did not return a payment session.")
     return data.get("order_id", order_id), data["payment_session_id"]
@@ -122,11 +133,11 @@ def create_cashfree_order(registration, return_url=None):
 
 def fetch_cashfree_payment(order_id):
     """Order ka haal: ('PAID', cf_payment_id) / ('ACTIVE', '') waghera."""
-    order = _cashfree_request("GET", f"/orders/{order_id}")
+    order = cashfree_request("GET", f"/orders/{order_id}")
     status = order.get("order_status", "")
     payment_id = ""
     if status == "PAID":
-        payments = _cashfree_request("GET", f"/orders/{order_id}/payments")
+        payments = cashfree_request("GET", f"/orders/{order_id}/payments")
         for p in payments if isinstance(payments, list) else []:
             if p.get("payment_status") == "SUCCESS":
                 payment_id = str(p.get("cf_payment_id", ""))
@@ -134,9 +145,10 @@ def fetch_cashfree_payment(order_id):
     return status, payment_id, float(order.get("order_amount") or 0)
 
 
-def verify_cashfree_webhook(raw_body: bytes, timestamp: str, signature: str):
+def verify_cashfree_webhook(raw_body: bytes, timestamp: str, signature: str, *, secret_key=None):
+    secret = settings.CASHFREE_SECRET_KEY if secret_key is None else secret_key
     expected = base64.b64encode(
-        hmac.new(settings.CASHFREE_SECRET_KEY.encode(), (timestamp or "").encode() + raw_body, hashlib.sha256).digest()
+        hmac.new(secret.encode(), (timestamp or "").encode() + raw_body, hashlib.sha256).digest()
     ).decode()
     return hmac.compare_digest(expected, signature or "")
 
@@ -144,7 +156,7 @@ def verify_cashfree_webhook(raw_body: bytes, timestamp: str, signature: str):
 def check_cashfree_credentials():
     """Read-only check: koi order nahi banta. Galat keys par 401 aata hai, sahi keys par 'order not found'."""
     try:
-        _cashfree_request("GET", "/orders/credential_check_does_not_exist")
+        cashfree_request("GET", "/orders/credential_check_does_not_exist")
     except PaymentError as exc:
         text = str(exc).lower()
         if "not found" in text or "order" in text and "exist" in text:

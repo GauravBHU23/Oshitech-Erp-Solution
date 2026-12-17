@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import Icon from "@/components/Icon";
+import { SchoolFeePaymentButton, SchoolFeePaymentReturn } from "@/components/SchoolFeePayment";
 
 type Child = {
   id: string;
@@ -33,11 +35,13 @@ type Child = {
   homework: { title: string; description: string; subject: string; assigned_on: string; due_date: string }[];
   leave_requests: { from_date: string; to_date: string; status: string; status_code: string; reason: string; review_note: string }[];
   fees: {
+    online_payment_enabled: boolean;
     total: string;
     paid: string;
     balance: string;
     overdue_invoices: number;
     invoices: {
+      id: string;
       invoice_no: string;
       title: string;
       amount: string;
@@ -45,7 +49,7 @@ type Child = {
       balance: string;
       due_date: string;
       status: string;
-      payments: { receipt_no: string; paid_on: string; amount: string; mode: string }[];
+      payments: { id: string; receipt_no: string; paid_on: string; amount: string; mode: string; adjustment_total: string }[];
     }[];
   };
   exam_schedule: { exam: string; date: string; start_time: string; end_time: string; subject: string; venue: string }[];
@@ -80,14 +84,22 @@ export default function ParentDashboard() {
   const [children, setChildren] = useState<Child[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [checkoutId, setCheckoutId] = useState("");
 
-  useEffect(() => {
+  const refreshFamily = useCallback(() => {
     if (user?.role !== "parent") return;
+    setError("");
     api<{ children: Child[] }>("/parent-portal/")
       .then((data) => setChildren(data.children))
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load the family portal."))
       .finally(() => setLoading(false));
   }, [user?.role]);
+
+  useEffect(refreshFamily, [refreshFamily]);
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("fee_checkout");
+    if (id && /^[0-9a-f-]{36}$/i.test(id)) setCheckoutId(id);
+  }, []);
 
   if (user?.role !== "parent") return <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">This page is for parent accounts.</div>;
 
@@ -97,6 +109,7 @@ export default function ParentDashboard() {
       <p className="mt-4 max-w-3xl text-sm leading-6 text-indigo-100">View school, profile, attendance, timetable, homework, fees, exam information, published results and notices for children linked to your account.</p>
     </header>
     {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
+    {checkoutId && <SchoolFeePaymentReturn checkoutId={checkoutId} refresh={refreshFamily} />}
     {loading ? <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">Loading your family information…</div>
       : !children.length && !error ? <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center"><Icon name="users" size={26} className="mx-auto text-slate-400" /><h2 className="mt-3 font-semibold text-slate-900">No student linked yet</h2><p className="mt-2 text-sm text-slate-500">Ask your school admin to connect your account to your child.</p></div>
         : <div className="space-y-7">{children.map((child) => <article key={child.id} className="space-y-5 rounded-3xl border border-slate-200 bg-slate-50/60 p-4 sm:p-6">
@@ -133,7 +146,19 @@ export default function ParentDashboard() {
 
           <div className="grid gap-5 lg:grid-cols-2">
             <Section title="Fees & payment history" icon="ticket">
-              {child.fees.invoices.length ? <div className="mt-3 space-y-3">{child.fees.invoices.map((invoice) => <article key={invoice.invoice_no} className="rounded-xl border border-slate-100 bg-slate-50 p-3"><div className="flex flex-wrap items-start justify-between gap-2"><div><h4 className="text-sm font-semibold text-slate-900">{invoice.title}</h4><p className="mt-1 text-[11px] text-slate-500">{invoice.invoice_no} · Due {dateLabel(invoice.due_date)}</p></div><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${invoice.status === "paid" ? "bg-emerald-50 text-emerald-700" : invoice.status === "overdue" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}`}>{invoice.status}</span></div><div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600"><span>Total <b className="text-slate-900">{money(invoice.amount)}</b></span><span>Paid <b className="text-emerald-700">{money(invoice.paid)}</b></span><span>Balance <b className="text-slate-900">{money(invoice.balance)}</b></span></div>{invoice.payments.length > 0 && <div className="mt-3 border-t border-slate-200 pt-2">{invoice.payments.map((payment) => <p key={payment.receipt_no} className="py-1 text-xs text-slate-500">Receipt {payment.receipt_no} · {dateLabel(payment.paid_on)} · {payment.mode} · {money(payment.amount)}</p>)}</div>}</article>)}</div> : <Empty>No fee invoices are listed.</Empty>}
+              {child.fees.invoices.length ? <div className="mt-3 space-y-3">{child.fees.invoices.map((invoice) => (
+                <article key={invoice.id} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div><h4 className="text-sm font-semibold text-slate-900">{invoice.title}</h4><p className="mt-1 text-[11px] text-slate-500">{invoice.invoice_no} · Due {dateLabel(invoice.due_date)}</p></div>
+                    <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${invoice.status === "paid" ? "bg-emerald-50 text-emerald-700" : invoice.status === "overdue" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}`}>{invoice.status}</span>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600"><span>Total <b className="text-slate-900">{money(invoice.amount)}</b></span><span>Paid <b className="text-emerald-700">{money(invoice.paid)}</b></span><span>Balance <b className="text-slate-900">{money(invoice.balance)}</b></span></div>
+                  {child.fees.online_payment_enabled && Number(invoice.balance) >= 1 && <SchoolFeePaymentButton invoiceId={invoice.id} amount={invoice.balance} refresh={refreshFamily} />}
+                  {invoice.payments.length > 0 && <div className="mt-3 border-t border-slate-200 pt-2">{invoice.payments.map((payment) => (
+                    <p key={payment.id} className="py-1 text-xs text-slate-500"><Link href={`/fees/receipt/${payment.id}`} className="font-semibold text-indigo-700 underline">Receipt {payment.receipt_no}</Link> · {dateLabel(payment.paid_on)} · {payment.mode} · {money(payment.amount)}{Number(payment.adjustment_total) > 0 && ` · ${money(payment.adjustment_total)} adjusted`}</p>
+                  ))}</div>}
+                </article>
+              ))}</div> : <Empty>No fee invoices are listed.</Empty>}
             </Section>
             <Section title="Leave applications" icon="calendarCheck">
               {child.leave_requests.length ? <div className="mt-3 divide-y divide-slate-100">{child.leave_requests.map((item, index) => <div key={`${item.from_date}-${index}`} className="py-3"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-medium text-slate-800">{dateLabel(item.from_date)} – {dateLabel(item.to_date)}</span><span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700">{item.status}</span></div><p className="mt-1 text-xs leading-5 text-slate-600">{item.reason}</p>{item.review_note && <p className="mt-1 text-xs leading-5 text-slate-500">School note: {item.review_note}</p>}</div>)}</div> : <Empty>No leave applications are listed.</Empty>}

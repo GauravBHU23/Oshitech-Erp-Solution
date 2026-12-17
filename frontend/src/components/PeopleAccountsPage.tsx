@@ -40,6 +40,7 @@ const roleIcon: Record<Role, string> = {
   stre_admin: "award",
   super_admin: "key",
   school_admin: "school",
+  accountant: "wallet",
   teacher: "teacher",
   student: "student",
   parent: "users",
@@ -95,6 +96,8 @@ export default function PeopleAccountsPage({ initialRole = "" }: { initialRole?:
     students: data?.role_counts.student ?? 0,
     controllers: data?.role_counts.exam_controller ?? 0,
     admins: (data?.role_counts.school_admin ?? 0) + (data?.role_counts.super_admin ?? 0),
+    parents: data?.role_counts.parent ?? 0,
+    streAdmins: data?.role_counts.stre_admin ?? 0,
   }), [data]);
 
   const submitSearch = (event: FormEvent) => {
@@ -169,8 +172,8 @@ export default function PeopleAccountsPage({ initialRole = "" }: { initialRole?:
       <div className="portal-admin-card rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-right shadow-sm"><div className="text-xs text-slate-500">{initialRole === "exam_controller" ? "Exam controllers" : "Total accounts"}</div><div className="text-lg font-semibold text-slate-900">{data?.count ?? "—"}</div></div>
     </header>
 
-    {!initialRole && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Accounts by role">
-      {[["Teachers", counts.teachers, "teacher"], ["Students", counts.students, "student"], ["Exam controllers", counts.controllers, "ticket"], ["Administrators", counts.admins, "school"]].map(([label, value, icon]) => <div key={String(label)} className="portal-admin-card flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm"><span className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-50 text-indigo-700"><Icon name={String(icon)} size={18} /></span><div><div className="text-xs text-slate-500">{label}</div><div className="text-xl font-semibold text-slate-900">{loading ? "—" : value}</div></div></div>)}
+    {!initialRole && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Accounts by role">
+      {[["Teachers", counts.teachers, "teacher"], ["Students", counts.students, "student"], ["Exam controllers", counts.controllers, "ticket"], ["Administrators", counts.admins, "school"], ["Parents", counts.parents, "users"], ["Exam Portal Admins", counts.streAdmins, "award"]].map(([label, value, icon]) => <div key={String(label)} className="portal-admin-card flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm"><span className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-50 text-indigo-700"><Icon name={String(icon)} size={18} /></span><div><div className="text-xs text-slate-500">{label}</div><div className="text-xl font-semibold text-slate-900">{loading ? "—" : value}</div></div></div>)}
     </section>}
 
     <section className="portal-admin-card flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:flex-row">

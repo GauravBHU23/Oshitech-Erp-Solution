@@ -43,6 +43,43 @@ vi.mock("@/components/StreCaptcha", () => ({
 
 const apiMock = vi.mocked(api);
 
+type FormControl = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+function setValue(container: HTMLElement, selector: string, value: string) {
+  const control = container.querySelector<FormControl>(selector);
+  if (!control) throw new Error(`Could not find registration control: ${selector}`);
+  const prototype = control instanceof HTMLSelectElement
+    ? HTMLSelectElement.prototype
+    : control instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+  if (!setter) throw new Error(`Could not set registration control: ${selector}`);
+  setter.call(control, value);
+  control.dispatchEvent(new Event(control instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+}
+
+async function verifyEmail(container: HTMLElement, email: string) {
+  await act(async () => setValue(container, 'input[name="email"]', email));
+  const sendButton = Array.from(container.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === "Verify email"
+  );
+  expect(sendButton).toBeDefined();
+  await act(async () => {
+    sendButton?.click();
+    await Promise.resolve();
+  });
+  await act(async () => setValue(container, 'input[aria-label="OTP"]', "123456"));
+  const verifyButton = Array.from(container.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === "Verify OTP"
+  );
+  expect(verifyButton).toBeDefined();
+  await act(async () => {
+    verifyButton?.click();
+    await Promise.resolve();
+  });
+}
+
 describe("RegistrationForm", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -91,7 +128,7 @@ describe("RegistrationForm", () => {
     });
 
     expect(container.textContent).toContain("no active courses");
-    const submitButton = container.querySelector<HTMLButtonElement>("form button.btn-primary");
+    const submitButton = container.querySelector<HTMLButtonElement>("form button[data-skip-validation-guard]");
     expect(submitButton?.disabled).toBe(true);
     expect(submitButton?.textContent).toContain("No active courses available");
   });
@@ -105,6 +142,12 @@ describe("RegistrationForm", () => {
           academic_years: [],
         } as T;
       }
+      if (path === "/auth/registration-otp/send/") {
+        return { detail: "OTP sent.", resend_after: 60 } as T;
+      }
+      if (path === "/auth/registration-otp/verify/") {
+        return { email_token: "verified-email-token", detail: "Email verified." } as T;
+      }
       return {
         id: "01234567-89ab-cdef-0123-456789abcdef",
         detail: "Registration submitted.",
@@ -113,26 +156,8 @@ describe("RegistrationForm", () => {
     vi.stubGlobal("print", vi.fn());
     await act(async () => root.render(<RegistrationForm portal="teacher" />));
 
-    const setInput = (labelPrefix: string, value: string) => {
-      const label = Array.from(container.querySelectorAll("form label")).find((item) =>
-        item.textContent?.trim().startsWith(labelPrefix)
-      );
-      const input = label?.querySelector("input");
-      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setValue?.call(input, value);
-      input?.dispatchEvent(new Event("input", { bubbles: true }));
-    };
-    const setSelect = (labelPrefix: string, value: string) => {
-      const label = Array.from(container.querySelectorAll("form label")).find((item) =>
-        item.textContent?.trim().startsWith(labelPrefix)
-      );
-      const select = label?.querySelector("select");
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(select, value);
-      select?.dispatchEvent(new Event("change", { bubbles: true }));
-    };
-
     await act(async () => {
-      setInput("School registration code", "EXAMPLE");
+      setValue(container, 'input[name="school_code"]', "EXAMPLE");
     });
     const findSchoolButton = Array.from(container.querySelectorAll("button")).find((button) =>
       button.textContent?.includes("Find school")
@@ -142,17 +167,17 @@ describe("RegistrationForm", () => {
       await Promise.resolve();
     });
 
+    await verifyEmail(container, "asha@example.com");
     await act(async () => {
-      setInput("First name", "Asha");
-      setInput("Last name", "Sharma");
-      setInput("Email address", "asha@example.com");
-      setInput("Create password", "SecurePass!234");
-      setInput("Phone number", "9876543210");
-      setInput("Highest qualification", "M.Ed");
-      setSelect("Teaching experience", "0");
-      setSelect("Gender", "F");
-      setSelect("Category", "general");
-      setSelect("State", "9");
+      setValue(container, 'input[name="first_name"]', "Asha");
+      setValue(container, 'input[name="last_name"]', "Sharma");
+      setValue(container, 'input[name="password"]', "SecurePass!234");
+      setValue(container, 'input[name="phone"]', "9876543210");
+      setValue(container, 'input[name="qualification"]', "M.Ed");
+      setValue(container, 'select[name="experience"]', "0");
+      setValue(container, 'select[name="gender"]', "F");
+      setValue(container, 'select[name="caste_category"]', "general");
+      setValue(container, 'select[name="state_code"]', "9");
       container.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
     });
 
@@ -161,7 +186,7 @@ describe("RegistrationForm", () => {
       await Promise.resolve();
     });
 
-    expect(container.textContent).toContain("Teacher Registration & Approval Slip");
+    expect(container.textContent).toContain("Teacher Application & Approval Slip");
     expect(container.textContent).toContain("01234567");
     expect(container.textContent).toContain("Asha Sharma");
     expect(container.textContent).toContain("asha@example.com");
@@ -184,6 +209,12 @@ describe("RegistrationForm", () => {
           academic_years: [{ id: "year-1", name: "2026-27" }],
         } as T;
       }
+      if (path === "/auth/registration-otp/send/") {
+        return { detail: "OTP sent.", resend_after: 60 } as T;
+      }
+      if (path === "/auth/registration-otp/verify/") {
+        return { email_token: "verified-email-token", detail: "Email verified." } as T;
+      }
       return {
         id: "89abcdef-0123-4567-89ab-cdef01234567",
         detail: "Registration submitted.",
@@ -192,23 +223,7 @@ describe("RegistrationForm", () => {
     vi.stubGlobal("print", vi.fn());
     await act(async () => root.render(<RegistrationForm portal="student" />));
 
-    const setControl = (labelPrefix: string, value: string) => {
-      const label = Array.from(container.querySelectorAll("form label")).find((item) =>
-        item.textContent?.trim().startsWith(labelPrefix)
-      );
-      const control = label?.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
-        "input, select, textarea"
-      );
-      const prototype = control instanceof HTMLSelectElement
-        ? HTMLSelectElement.prototype
-        : control instanceof HTMLTextAreaElement
-          ? HTMLTextAreaElement.prototype
-          : HTMLInputElement.prototype;
-      Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(control, value);
-      control?.dispatchEvent(new Event(control instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
-    };
-
-    await act(async () => setControl("School registration code", "EXAMPLE"));
+    await act(async () => setValue(container, 'input[name="school_code"]', "EXAMPLE"));
     const findSchoolButton = Array.from(container.querySelectorAll("button")).find((button) =>
       button.textContent?.includes("Find school")
     );
@@ -217,31 +232,31 @@ describe("RegistrationForm", () => {
       await Promise.resolve();
     });
 
+    await verifyEmail(container, "riya@example.com");
     await act(async () => {
-      setControl("First name", "Riya");
-      setControl("Last name", "Verma");
-      setControl("Email address", "riya@example.com");
-      setControl("Create password", "SecurePass!234");
-      setControl("Class", "8");
-      setControl("Date of birth", "15/04/2012");
-      setControl("Gender", "F");
-      setControl("Caste category", "general");
-      setControl("State", "9");
-      setControl("Father's name", "Rakesh Verma");
-      setControl("Mother's name", "Anita Verma");
-      setControl("Parent phone", "9876543210");
-      setControl("Student phone", "9876501234");
-      setControl("Aadhaar number", "123456789012");
-      setControl("Full address", "12 Main Road, Jaipur");
-      setControl("Applying for course", "course-1");
-      setControl("Academic year", "year-1");
+      setValue(container, 'input[name="first_name"]', "Riya");
+      setValue(container, 'input[name="last_name"]', "Verma");
+      setValue(container, 'input[name="password"]', "SecurePass!234");
+      setValue(container, 'select[name="class_level"]', "8");
+      setValue(container, "#reg-date_of_birth", "15/04/2012");
+      setValue(container, 'select[name="gender"]', "F");
+      setValue(container, 'select[name="caste_category"]', "general");
+      setValue(container, 'select[name="state_code"]', "9");
+      setValue(container, 'input[name="father_name"]', "Rakesh Verma");
+      setValue(container, 'input[name="mother_name"]', "Anita Verma");
+      setValue(container, 'input[name="guardian_phone"]', "9876543210");
+      setValue(container, 'input[name="phone"]', "9876501234");
+      setValue(container, 'input[name="aadhaar_number"]', "123456789012");
+      setValue(container, 'textarea[name="address"]', "12 Main Road, Jaipur");
+      setValue(container, 'select[name="course_id"]', "course-1");
+      setValue(container, 'select[name="academic_year_id"]', "year-1");
     });
     await act(async () => {
       container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       await Promise.resolve();
     });
 
-    expect(container.textContent).toContain("Student Registration & Approval Slip");
+    expect(container.textContent).toContain("Admission Application & Approval Slip");
     expect(container.textContent).toContain("89ABCDEF");
     expect(container.textContent).not.toContain("89abcdef-0123-4567-89ab-cdef01234567");
     expect(container.textContent).toContain("Class 8");

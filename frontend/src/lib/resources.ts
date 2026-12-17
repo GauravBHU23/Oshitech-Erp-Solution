@@ -86,6 +86,7 @@ export interface Resource {
   key: string;
   title: string;
   endpoint: string;
+  exportPath?: string;
   columns: Column[];
   fields: Field[];
   writeRoles: Role[];
@@ -173,6 +174,63 @@ const userFields: Field[] = [
 ];
 
 const list: Resource[] = [
+  {
+    key: "inventory-items",
+    title: "Inventory Items",
+    endpoint: "/inventory-items/",
+    writeRoles: ["school_admin"],
+    search: true,
+    canDelete: true,
+    columns: [{ key: "name", label: "Item" }, { key: "category", label: "Category" }, { key: "quantity", label: "Quantity" }, { key: "unit", label: "Unit" }, { key: "low_stock", label: "Low stock" }],
+    fields: [{ name: "name", label: "Item name", required: true }, { name: "category", label: "Category" }, { name: "sku", label: "SKU" }, { name: "quantity", label: "Quantity", type: "number", required: true, default: "0" }, { name: "minimum_quantity", label: "Minimum quantity", type: "number", default: "0" }, { name: "unit", label: "Unit", default: "unit" }, { name: "location", label: "Storage location" }, { name: "is_active", label: "Active", type: "checkbox", default: true }],
+  },
+  {
+    key: "inventory-transactions",
+    title: "Inventory Stock Movements",
+    endpoint: "/inventory-transactions/",
+    writeRoles: ["school_admin"],
+    columns: [{ key: "item", label: "Item" }, { key: "kind", label: "Type" }, { key: "quantity", label: "Quantity" }, { key: "note", label: "Note" }, { key: "recorded_at", label: "Recorded" }],
+    fields: [{ name: "item", label: "Item ID", required: true }, { name: "kind", label: "Movement", type: "select", options: [{ value: "in", label: "Stock in" }, { value: "out", label: "Stock out" }, { value: "adjustment", label: "Adjustment" }], required: true }, { name: "quantity", label: "Quantity", type: "number", required: true }, { name: "note", label: "Note" }],
+  },
+  {
+    key: "transport-vehicles",
+    title: "Transport Vehicles",
+    endpoint: "/transport-vehicles/",
+    writeRoles: ["school_admin"],
+    search: true,
+    canDelete: true,
+    columns: [{ key: "registration_no", label: "Registration" }, { key: "driver_name", label: "Driver" }, { key: "driver_phone", label: "Phone" }, { key: "capacity", label: "Capacity" }, { key: "is_active", label: "Active", render: activePill }],
+    fields: [{ name: "registration_no", label: "Registration number", required: true }, { name: "driver_name", label: "Driver name", required: true }, { name: "driver_phone", label: "Driver phone" }, { name: "capacity", label: "Capacity", type: "number", required: true, default: "40" }, { name: "is_active", label: "Active", type: "checkbox", default: true }],
+  },
+  {
+    key: "transport-routes",
+    title: "Transport Routes",
+    endpoint: "/transport-routes/",
+    writeRoles: ["school_admin"],
+    search: true,
+    canDelete: true,
+    columns: [{ key: "name", label: "Route" }, { key: "vehicle", label: "Vehicle" }, { key: "is_active", label: "Active", render: activePill }],
+    fields: [{ name: "name", label: "Route name", required: true }, { name: "vehicle", label: "Vehicle ID" }, { name: "morning_departure", label: "Morning departure", type: "time" }, { name: "evening_departure", label: "Evening departure", type: "time" }, { name: "is_active", label: "Active", type: "checkbox", default: true }],
+  },
+  {
+    key: "transport-stops",
+    title: "Transport Stops",
+    endpoint: "/transport-stops/",
+    writeRoles: ["school_admin"],
+    search: true,
+    canDelete: true,
+    columns: [{ key: "name", label: "Stop" }, { key: "route", label: "Route" }, { key: "sequence", label: "Order" }, { key: "pickup_time", label: "Pickup" }],
+    fields: [{ name: "route", label: "Route ID", required: true }, { name: "name", label: "Stop name", required: true }, { name: "sequence", label: "Order", type: "number", required: true, default: "1" }, { name: "pickup_time", label: "Pickup time", type: "time" }],
+  },
+  {
+    key: "transport-assignments",
+    title: "Student Transport Assignments",
+    endpoint: "/transport-assignments/",
+    writeRoles: ["school_admin"],
+    search: true,
+    columns: [{ key: "student", label: "Student" }, { key: "route", label: "Route" }, { key: "stop", label: "Stop" }, { key: "is_active", label: "Active", render: activePill }],
+    fields: [{ name: "student", label: "Student ID", required: true }, { name: "route", label: "Route ID", required: true }, { name: "stop", label: "Stop ID", required: true }, { name: "active_from", label: "Active from", type: "date", required: true }, { name: "is_active", label: "Active", type: "checkbox", default: true }],
+  },
   {
     key: "schools",
     title: "Schools",
@@ -358,6 +416,12 @@ const list: Resource[] = [
       ...userFields,
       { name: "phone", label: "Phone" },
       { name: "qualification", label: "Qualification" },
+      { name: "designation", label: "Designation" },
+      { name: "domain", label: "Mentoring / subject domain" },
+      { name: "experience_years", label: "Experience (years)", type: "number", default: "0" },
+      { name: "mentor_bio", label: "Mentor profile / bio", type: "textarea" },
+      { name: "is_mentor", label: "Show as mentor on homepage", type: "checkbox", default: false },
+      { name: "mentor_order", label: "Mentor display order", type: "number", default: "0" },
       { name: "joining_date", label: "Joining date", type: "date" },
       { name: "is_public", label: "Show on public teacher directory", type: "checkbox", default: true },
       { name: "is_active", label: "Active", type: "checkbox", default: true },
@@ -741,8 +805,8 @@ const list: Resource[] = [
     actions: [
       {
         label: "Record payment",
-        roles: ADMIN,
-        show: (r) => Number(r.balance) > 0,
+        roles: [...ADMIN, "accountant"],
+        show: (r) => Number(r.balance) > 0 && !r.pending_checkout_id,
         fields: [
           { name: "amount", label: "Amount received (₹)", type: "number", required: true },
           { name: "mode", label: "Payment mode", type: "select", required: true, default: "cash", options: [{ value: "cash", label: "Cash" }, { value: "upi", label: "UPI" }, { value: "card", label: "Card" }, { value: "bank", label: "Bank transfer" }, { value: "cheque", label: "Cheque" }, { value: "online", label: "Online" }] },
@@ -752,6 +816,17 @@ const list: Resource[] = [
         run: async (row, values) => {
           const pay = await api<{ id: string; receipt_no: string }>("/fee-payments/", { method: "POST", body: { ...(values as Record<string, unknown>), invoice: row.id } });
           return "Payment saved. Receipt " + pay.receipt_no + " — open Fee Payments to print it.";
+        },
+      },
+      {
+        label: "Check online payment",
+        roles: [...ADMIN, "accountant"],
+        show: (row) => Boolean(row.pending_checkout_id),
+        run: async (row) => {
+          const result = await api<{ status: "paid" | "expired" | "pending" }>(`/fee-checkouts/${row.pending_checkout_id}/verify/`, { method: "POST" });
+          if (result.status === "paid") return "Payment verified. Open Fee Payments to see the receipt.";
+          if (result.status === "expired") return "Checkout expired. You can now record a payment for this invoice.";
+          return "Cashfree confirmation is pending. Check again shortly.";
         },
       },
     ],
@@ -764,6 +839,7 @@ const list: Resource[] = [
     writeRoles: ADMIN,
     createRoles: [],
     canDelete: true,
+    rowEditable: (row) => !row.cashfree_payment && !Number(row.adjustment_total),
     filters: [{ param: "mode", label: "Mode", options: [{ value: "cash", label: "Cash" }, { value: "upi", label: "UPI" }, { value: "card", label: "Card" }, { value: "bank", label: "Bank transfer" }, { value: "cheque", label: "Cheque" }, { value: "online", label: "Online" }] }],
     columns: [
       { key: "receipt_no", label: "Receipt" },
@@ -771,11 +847,46 @@ const list: Resource[] = [
       { key: "student", label: "Student", render: (r) => r.student_name + " (" + r.admission_no + ")" },
       { key: "invoice", label: "Fee", render: (r) => r.invoice_title },
       { key: "amount", label: "Amount", render: (r) => rupees(r.amount) },
+      { key: "adjustment_total", label: "Adjusted", render: (r) => rupees(r.adjustment_total) },
       { key: "mode", label: "Mode", render: (r) => String(r.mode).toUpperCase() },
       { key: "reference", label: "Reference", render: (r) => r.reference || "—" },
       { key: "print", label: "Receipt", render: (r) => createElement("a", { href: "/fees/receipt/" + r.id, className: "resource-action-btn resource-action-btn--primary" }, "Print") },
     ],
     fields: [],
+    actions: [
+      {
+        label: "Verify Cashfree refund",
+        roles: ADMIN,
+        show: (row) => Boolean(row.cashfree_payment) && Number(row.amount) > Number(row.adjustment_total),
+        fields: [
+          { name: "refund_id", label: "Cashfree merchant refund ID", required: true },
+          { name: "reason", label: "Reason for refund", required: true },
+        ],
+        run: async (row, values) => {
+          const result = await api<{ recorded: boolean }>(`/fee-payments/${row.id}/record-adjustment/`, { method: "POST", body: values, silent: true });
+          return result.recorded ? "Cashfree refund verified and recorded." : "This refund is already recorded.";
+        },
+      },
+      {
+        label: "Record refund or correction",
+        roles: ADMIN,
+        show: (row) => !row.cashfree_payment && Number(row.amount) > Number(row.adjustment_total),
+        fields: [
+          { name: "kind", label: "Adjustment type", type: "select", required: true, options: [
+            { value: "offline_refund", label: "Money already refunded by the school" },
+            { value: "correction", label: "Reverse an incorrect payment entry" },
+          ] },
+          { name: "amount", label: "Adjustment amount (₹)", type: "number", required: true },
+          { name: "effective_date", label: "Adjustment date", type: "date", required: true },
+          { name: "reference", label: "Refund reference or correction reference", required: true },
+          { name: "reason", label: "Reason for adjustment", required: true },
+        ],
+        run: async (row, values) => {
+          const result = await api<{ recorded: boolean }>(`/fee-payments/${row.id}/record-adjustment/`, { method: "POST", body: values, silent: true });
+          return result.recorded ? "Adjustment recorded and invoice balance updated." : "This adjustment is already recorded.";
+        },
+      },
+    ],
   },
 
   {
@@ -806,6 +917,9 @@ const list: Resource[] = [
       { name: "total_marks", label: "Total marks (for result)", type: "number", default: "100" },
       { name: "merit_count", label: "Top ranks that get a Certificate of Merit", type: "number", default: "10" },
       { name: "registration_open", label: "Registration open", type: "checkbox", default: true },
+      { name: "online_window_start", label: "Online exam window start (leave blank to not offer online mode)", type: "time" },
+      { name: "online_window_end", label: "Online exam window end", type: "time" },
+      { name: "online_duration_minutes", label: "Online exam duration (minutes)", type: "number", default: "90" },
     ],
   },
   {
@@ -876,6 +990,73 @@ const list: Resource[] = [
     ],
   },
   {
+    key: "library-books",
+    title: "Library Catalogue",
+    endpoint: "/library-books/",
+    search: true,
+    writeRoles: ["school_admin"],
+    canDelete: true,
+    columns: [{ key: "title", label: "Book" }, { key: "author", label: "Author" }, { key: "category", label: "Category" }, { key: "total_copies", label: "Copies" }, { key: "available_copies", label: "Available" }, { key: "is_active", label: "Active", render: activePill }],
+    fields: [{ name: "title", label: "Title", required: true }, { name: "author", label: "Author" }, { name: "isbn", label: "ISBN" }, { name: "category", label: "Category" }, { name: "total_copies", label: "Total copies", type: "number", required: true, default: "1" }, { name: "available_copies", label: "Available copies", type: "number", required: true, default: "1" }, { name: "is_active", label: "Active", type: "checkbox", default: true }],
+  },
+  {
+    key: "library-loans",
+    title: "Library Issue / Return",
+    endpoint: "/library-loans/",
+    search: true,
+    writeRoles: ["school_admin", "teacher"],
+    columns: [{ key: "book_title", label: "Book" }, { key: "student_name", label: "Student" }, { key: "issued_on", label: "Issued" }, { key: "due_on", label: "Due" }, { key: "returned_on", label: "Returned" }, { key: "fine_amount", label: "Fine" }],
+    fields: [{ name: "book", label: "Book ID", required: true }, { name: "student", label: "Student ID", required: true }, { name: "due_on", label: "Due date", type: "date", required: true }],
+  },
+  {
+    key: "scheduled-reports",
+    title: "Scheduled Reports",
+    endpoint: "/scheduled-reports/",
+    writeRoles: ["school_admin", "super_admin"],
+    canDelete: true,
+    columns: [{ key: "report_type", label: "Report" }, { key: "frequency", label: "Frequency" }, { key: "recipient_email", label: "Recipient" }, { key: "next_run_at", label: "Next run", render: (r) => new Date(r.next_run_at).toLocaleString() }, { key: "last_status", label: "Last status" }, { key: "is_active", label: "Active", render: activePill }],
+    fields: [{ name: "school", label: "School ID", required: true, createOnly: true }, { name: "report_type", label: "Report", type: "select", options: [{ value: "attendance", label: "Attendance" }, { value: "fees", label: "Fees" }, { value: "results", label: "Results" }], required: true }, { name: "frequency", label: "Frequency", type: "select", options: [{ value: "daily", label: "Daily" }, { value: "weekly", label: "Weekly" }, { value: "monthly", label: "Monthly" }], required: true, default: "weekly" }, { name: "recipient_email", label: "Recipient email", type: "email", required: true }, { name: "next_run_at", label: "First run at (ISO date/time)", type: "text", required: true }, { name: "is_active", label: "Active", type: "checkbox", default: true }],
+  },
+  {
+    key: "security-alerts",
+    title: "Security Alerts",
+    endpoint: "/security-events/alerts/",
+    writeRoles: [],
+    columns: [
+      { key: "severity", label: "Severity" },
+      { key: "email", label: "Account" },
+      { key: "ip_address", label: "IP" },
+      { key: "attempts", label: "Attempts" },
+      { key: "window_minutes", label: "Window" },
+      { key: "acknowledged", label: "Status", render: (r) => r.acknowledged ? "Reviewed" : "Open" },
+    ],
+    fields: [],
+    actions: [{
+      label: "Acknowledge",
+      roles: ["super_admin"],
+      show: (row) => !row.acknowledged,
+      fields: [{ name: "note", label: "Review note", type: "textarea" }],
+      run: async (row, values) => {
+        await api(`/security-events/alerts/${row.fingerprint}/acknowledge/`, { method: "POST", body: { note: values.note ?? "" } });
+        return "Security alert acknowledged.";
+      },
+    }],
+  },
+  {
+    key: "security-events",
+    title: "Security Events",
+    endpoint: "/security-events/",
+    writeRoles: [],
+    columns: [
+      { key: "created_at", label: "When", render: (r) => new Date(r.created_at).toLocaleString() },
+      { key: "kind", label: "Event" },
+      { key: "email", label: "Account" },
+      { key: "ip_address", label: "IP" },
+      { key: "details", label: "Reason", render: (r) => r.details?.reason ?? "—" },
+    ],
+    fields: [],
+  },
+  {
     key: "audit-logs",
     title: "Audit Logs",
     endpoint: "/audit-logs/",
@@ -896,6 +1077,7 @@ const list: Resource[] = [
       { key: "ip_address", label: "IP" },
     ],
     fields: [],
+    exportPath: "/audit-logs/export/",
   },
 ];
 

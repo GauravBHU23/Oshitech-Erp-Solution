@@ -18,6 +18,7 @@ interface AuthState {
   loading: boolean;
   login: (params: LoginParams) => Promise<AuthUser>;
   logout: () => Promise<void>;
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -31,12 +32,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // may be expired or revoked, so verify it against /me/ (which apiFetch
     // already retries once via refresh on 401) before trusting it.
     (async () => {
-      const accessToken = await getAccessToken();
-      if (!accessToken) {
-        setLoading(false);
-        return;
-      }
       try {
+        if (!(await getAccessToken())) return;
         const me = await fetchCurrentUser();
         if (me) {
           setUser(me as unknown as AuthUser);
@@ -61,11 +58,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    await apiLogout();
-    setUser(null);
+    try {
+      await apiLogout();
+    } finally {
+      setUser(null);
+    }
   }, []);
 
-  const value = useMemo(() => ({ user, loading, login, logout }), [user, loading, login, logout]);
+  const refreshUser = useCallback(async () => {
+    const me = await fetchCurrentUser();
+    if (me) setUser(me as unknown as AuthUser);
+  }, []);
+
+  const value = useMemo(
+    () => ({ user, loading, login, logout, refreshUser }),
+    [user, loading, login, logout, refreshUser],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

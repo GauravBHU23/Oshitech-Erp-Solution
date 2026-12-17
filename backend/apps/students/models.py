@@ -73,6 +73,43 @@ class ParentStudentLink(TenantModel):
         return f"{self.parent} → {self.student}"
 
 
+class AdmissionDocument(TenantModel):
+    class Kind(models.TextChoices):
+        BIRTH = "birth", "Birth certificate"
+        PRIOR_RECORD = "prior_record", "Prior school record"
+        ADDRESS = "address", "Address proof"
+        OTHER = "other", "Other document"
+
+    student = models.ForeignKey(Student, on_delete=models.PROTECT, related_name="admission_documents")
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    reference = models.CharField(max_length=140)
+    verified = models.BooleanField(default=False)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["student", "kind"], name="uniq_admission_document_kind")]
+
+
+class StudentWithdrawal(TenantModel):
+    student = models.OneToOneField(Student, on_delete=models.PROTECT, related_name="withdrawal")
+    left_on = models.DateField()
+    reason = models.CharField(max_length=250)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+
+
+class StudentCertificate(TenantModel):
+    class Kind(models.TextChoices):
+        TRANSFER = "transfer", "Transfer Certificate"
+        BONAFIDE = "bonafide", "Bonafide Certificate"
+
+    student = models.ForeignKey(Student, on_delete=models.PROTECT, related_name="certificates")
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    number = models.CharField(max_length=35, unique=True)
+    issued_on = models.DateField(default=timezone.localdate)
+    issued_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    snapshot = models.JSONField()
+
+
 def _new_card_code():
     return secrets.token_hex(6).upper()
 

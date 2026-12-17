@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model, password_validation
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -14,7 +14,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.attendance.models import Attendance
-from apps.campus.models import FeeInvoice, Homework, LeaveRequest, Notice, TimetableEntry
+from apps.campus.fee_checkout import merchant_account
+from apps.campus.models import FeeInvoice, Homework, LeaveRequest, Notice, TimetableEntry, with_fee_invoice_totals
 from apps.core.audit import log_action
 from apps.core.permissions import RoleAccess
 from apps.core.roles import Role
@@ -181,9 +182,9 @@ class ParentPortalView(APIView):
             leave_requests = LeaveRequest.objects.filter(
                 school_id=link.school_id, student=student
             ).order_by("-created_at")[:20]
-            invoices = FeeInvoice.objects.filter(
+            invoices = with_fee_invoice_totals(FeeInvoice.objects.filter(
                 school_id=link.school_id, student=student
-            ).annotate(_paid_total=Sum("payments__amount")).prefetch_related("payments").order_by("due_date", "-created_at")[:50]
+            )).prefetch_related("payments__adjustments").order_by("due_date", "-created_at")[:50]
             fee_total = Decimal("0")
             fee_paid = Decimal("0")
             fee_overdue = 0
@@ -194,6 +195,7 @@ class ParentPortalView(APIView):
                 fee_paid += paid
                 fee_overdue += int(invoice.status == "overdue")
                 invoice_data.append({
+                    "id": str(invoice.pk),
                     "invoice_no": invoice.invoice_no,
                     "title": invoice.title,
                     "amount": str(invoice.total),
@@ -202,9 +204,11 @@ class ParentPortalView(APIView):
                     "due_date": invoice.due_date,
                     "status": invoice.status,
                     "payments": [{
+                        "id": str(payment.pk),
                         "receipt_no": payment.receipt_no,
                         "paid_on": payment.paid_on,
                         "amount": str(payment.amount),
+                        "adjustment_total": str(sum((entry.amount for entry in payment.adjustments.all()), Decimal("0.00"))),
                         "mode": payment.get_mode_display(),
                     } for payment in invoice.payments.all()],
                 })
@@ -279,6 +283,7 @@ class ParentPortalView(APIView):
                     "paid": str(fee_paid),
                     "balance": str(fee_total - fee_paid),
                     "overdue_invoices": fee_overdue,
+                    "online_payment_enabled": merchant_account(link.school_id) is not None,
                     "invoices": invoice_data,
                 },
                 "exam_schedule": [{

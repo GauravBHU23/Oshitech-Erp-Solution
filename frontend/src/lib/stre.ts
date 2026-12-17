@@ -21,6 +21,7 @@ export interface StrePublicReg { results_published?: boolean;
   last_payment_error?: string;
   slot_label?: string;
   slot_time?: string;
+  exam_mode?: "online" | "offline";
 }
 
 export interface StreExamSlot {
@@ -39,6 +40,15 @@ export const STRE_GENDERS = [
 
 export function streGenderLabel(value?: string | null) {
   return STRE_GENDERS.find((item) => item.value === value)?.label ?? "";
+}
+
+export const STRE_EXAM_MODES = [
+  { value: "offline", label: "Offline (exam centre)" },
+  { value: "online", label: "Online (through the website)" },
+] as const;
+
+export function streExamModeLabel(value?: string | null) {
+  return STRE_EXAM_MODES.find((item) => item.value === value)?.label ?? "";
 }
 
 export const STRE_CASTE_CATEGORIES = [
@@ -134,7 +144,7 @@ export function formatDate(value?: string | null) {
 type CashfreeResult = { error?: { message?: string }; paymentDetails?: unknown; redirect?: boolean };
 declare global {
   interface Window {
-    Cashfree?: (options: { mode: "production" | "sandbox" }) => { checkout: (options: { paymentSessionId: string; redirectTarget?: string }) => Promise<CashfreeResult> };
+    Cashfree?: (options: { mode: "production" | "sandbox" }) => { checkout: (options: { paymentSessionId?: string; subsSessionId?: string; redirectTarget?: string }) => Promise<CashfreeResult> };
     Razorpay?: new (options: Record<string, unknown>) => { open: () => void; on: (event: string, cb: (r: unknown) => void) => void } }
 }
 

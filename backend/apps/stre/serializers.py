@@ -9,12 +9,17 @@ from apps.core.validators import normalize_mobile, validate_person_name
 from .models import (
     CASTE_CATEGORY_CHOICES,
     CLASS_LEVEL_CHOICES,
+    EXAM_MODE_CHOICES,
     GENDER_CHOICES,
     STATE_CHOICES,
     StreEmailLog,
     StreExam,
+    StreExamAnswer,
+    StreExamSession,
     StreExamSlot,
     StreNotice,
+    StreQuestion,
+    StreQuestionOption,
     StreRegistration,
     StreSubject,
     StreSupportTicket,
@@ -77,6 +82,52 @@ class StreExamSlotSerializer(serializers.ModelSerializer):
 
     def validate_label(self, value):
         return " ".join(value.split())
+
+
+class StreQuestionOptionSerializer(serializers.ModelSerializer):
+    """Admin-facing — includes is_correct. NEVER reuse this for candidate-facing
+    payloads (see StreExamQuestionSerializer below, which deliberately omits it)."""
+
+    class Meta:
+        model = StreQuestionOption
+        fields = ["id", "text", "is_correct", "order"]
+
+
+class StreQuestionSerializer(serializers.ModelSerializer):
+    """Admin question-bank editor: nested create/update of a question + its
+    options in one request."""
+
+    options = StreQuestionOptionSerializer(many=True)
+
+    class Meta:
+        model = StreQuestion
+        fields = ["id", "exam", "text", "marks", "order", "is_active", "options", "created_at"]
+        read_only_fields = ["id", "created_at"]
+
+    def validate_options(self, value):
+        if len(value) < 2:
+            raise serializers.ValidationError("Add at least 2 options.")
+        if sum(1 for opt in value if opt.get("is_correct")) != 1:
+            raise serializers.ValidationError("Exactly one option must be marked correct.")
+        return value
+
+    def create(self, validated_data):
+        options = validated_data.pop("options")
+        question = StreQuestion.objects.create(**validated_data)
+        for order, opt in enumerate(options):
+            StreQuestionOption.objects.create(question=question, order=opt.get("order", order), **{k: v for k, v in opt.items() if k != "order"})
+        return question
+
+    def update(self, instance, validated_data):
+        options = validated_data.pop("options", None)
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+        if options is not None:
+            instance.options.all().delete()
+            for order, opt in enumerate(options):
+                StreQuestionOption.objects.create(question=instance, order=opt.get("order", order), **{k: v for k, v in opt.items() if k != "order"})
+        return instance
 
 
 class StreSubjectSerializer(serializers.ModelSerializer):
@@ -146,6 +197,7 @@ class StreRegistrationCreateSerializer(serializers.Serializer):
     signature = serializers.FileField()
     slot = serializers.PrimaryKeyRelatedField(queryset=StreExamSlot.objects.filter(is_active=True), required=False, allow_null=True, default=None)
     email_token = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
+    exam_mode = serializers.ChoiceField(choices=EXAM_MODE_CHOICES, required=False, default="offline")
 
     def validate_first_name(self, value):
         return validate_person_name(value)
@@ -257,7 +309,7 @@ class StrePublicRegistrationSerializer(serializers.ModelSerializer):
             "results_published", "registration_no", "access_token", "full_name", "email", "mobile", "subject", "exam_title", "exam_date",
             "status", "status_label", "amount", "payment_method", "payment_reference", "paid_at", "roll_no",
             "admit_card_issued_at", "created_at", "payment_attempts", "last_payment_status", "last_payment_error",
-            "slot_label", "slot_time",
+            "slot_label", "slot_time", "exam_mode",
         ]
 
 
@@ -444,3 +496,31 @@ class StreNoticeSerializer(PdfAttachmentMixin, serializers.ModelSerializer):
         if start and end and end < start:
             raise serializers.ValidationError({"expires_on": "The hide date must be on or after the publish date."})
         return attrs
+
+
+class StreExamOptionOutSerializer(serializers.Serializer):
+    """Candidate-safe option — is_correct is deliberately never included here."""
+
+    id = serializers.UUIDField()
+    text = serializers.CharField()
+
+
+class StreExamQuestionOutSerializer(serializers.Serializer):
+    """Candidate-safe question, built by the view from the shuffled order — never
+    pass a StreQuestion/StreQuestionOption instance through a generic ModelSerializer
+    here, or is_correct could leak."""
+
+    id = serializers.UUIDField()
+    text = serializers.CharField()
+    marks = serializers.DecimalField(max_digits=5, decimal_places=2)
+    options = StreExamOptionOutSerializer(many=True)
+    selected_option_id = serializers.UUIDField(allow_null=True)
+
+
+class StreExamStateSerializer(serializers.Serializer):
+    status = serializers.CharField()
+    started_at = serializers.DateTimeField(allow_null=True)
+    ends_at = serializers.DateTimeField(allow_null=True)
+    remaining_seconds = serializers.IntegerField(allow_null=True)
+    questions = StreExamQuestionOutSerializer(many=True)
+    score = serializers.DecimalField(max_digits=6, decimal_places=2, allow_null=True)

@@ -267,9 +267,27 @@ class SessionTimeoutTests(APITestCase):
         res = first_device_client.get("/api/v1/auth/me/")
         self.assertEqual(res.status_code, 401, res.content)
 
-    def test_logout_revokes_access_token_immediately(self):
+    def test_session_routes_are_independent_of_unrelated_rate_limits(self):
         self.login()
-        self.client.post("/api/v1/auth/logout/", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+        cache.set("throttle_anon_127.0.0.1", 60, timeout=60)
+        cache.set("throttle_public_media_127.0.0.1", 240, timeout=60)
+        self.assertEqual(self.client.get("/api/v1/auth/csrf/").status_code, 200)
+        refreshed = self.refresh()
+        self.assertEqual(refreshed.status_code, 200, refreshed.data)
+        access_cookie = self.client.cookies[settings.AUTH_COOKIE_ACCESS].value
+        cache.set("throttle_session_refresh_127.0.0.1", 180, timeout=60)
+        blocked = self.refresh()
+        self.assertEqual(blocked.status_code, 429)
+        self.assertGreater(int(blocked["Retry-After"]), 0)
+
+        response = self.client.post(
+            "/api/v1/auth/logout/", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.cookies[settings.AUTH_COOKIE_ACCESS].value, "")
+        self.assertEqual(response.cookies[settings.AUTH_COOKIE_REFRESH].value, "")
+
+        self.client.cookies[settings.AUTH_COOKIE_ACCESS] = access_cookie
         self.assertEqual(self.client.get("/api/v1/auth/me/").status_code, 401)
 
     def test_revoked_session_id_rejects_access_token(self):

@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/api";
-import { formatDate, STRE_CASTE_CATEGORIES, STRE_GENDERS, STRE_STATES, STRE_CLASS_LEVELS, STRE_COLLEGE_LEVELS, streCasteCategoryLabel, streClassLabel, streGenderLabel, streSchoolFieldLabel, streStateLabel, type StreExamSlot, type StrePaymentInfo, type StrePublicReg } from "@/lib/stre";
+import { getStrePublicInfo, type StrePublicInfo } from "@/lib/strePublic";
+import { formatDate, STRE_CASTE_CATEGORIES, STRE_EXAM_MODES, STRE_GENDERS, STRE_STATES, STRE_CLASS_LEVELS, STRE_COLLEGE_LEVELS, streCasteCategoryLabel, streClassLabel, streGenderLabel, streSchoolFieldLabel, streStateLabel, type StrePublicReg } from "@/lib/stre";
 import { toast } from "@/lib/toast";
 import { imageErrorMessage, shrinkPhoto, shrinkSignature } from "@/lib/image";
 import { PHONE_HINT, cleanPhone, fieldErrors, isValidPhone, nameError } from "@/lib/validation";
@@ -15,14 +16,6 @@ import StreOfflineForm from "@/components/StreOfflineForm";
 import TurnstileWidget from "@/components/TurnstileWidget";
 import StreCaptcha, { type CaptchaValue } from "@/components/StreCaptcha";
 
-type Info = {
-  exam: null | { title: string; code: string; exam_date: string; exam_time: string; last_date: string; fee: string; venue: string; instructions: string };
-  slots: StreExamSlot[];
-  subjects: string[];
-  interest_options: string[];
-  payment: StrePaymentInfo;
-};
-
 const OTHER = "__other__";
 const CAPITALIZED_FIELDS = new Set([
   "first_name", "last_name", "father_name", "school_name", "address",
@@ -30,7 +23,7 @@ const CAPITALIZED_FIELDS = new Set([
 ]);
 const LABELS: Record<string, string> = {
   first_name: "First Name", last_name: "Last Name", email: "Email", mobile: "Mobile Number", father_name: "Father's Name", gender: "Gender", caste_category: "Caste Category", state_code: "State", school_name: "School / College Name", class_level: "Qualification", address: "Address",
-  subject: "Subject", subject_interest: "Subject Interest", interests: "Hobbies & Interests", aim_of_life: "Aim Of Life", slot: "Exam Slot",
+  subject: "Subject", subject_interest: "Subject Interest", interests: "Hobbies & Interests", aim_of_life: "Aim Of Life", slot: "Exam Slot", exam_mode: "Exam Mode",
   aadhaar_number: "Aadhaar Number", photo: "Photo", signature: "Signature",
 };
 
@@ -64,7 +57,7 @@ async function fileToDataUrl(file: File | null) {
 }
 
 async function printStreOfflineForm(
-  exam: Info["exam"],
+  exam: StrePublicInfo["exam"],
   values: Record<string, string> = {},
   interests: string[] = [],
   result?: StrePublicReg,
@@ -182,7 +175,7 @@ async function printStreOfflineForm(
 
 
 export default function StreRegisterPage() {
-  const [info, setInfo] = useState<Info | null>(null);
+  const [info, setInfo] = useState<StrePublicInfo | null>(null);
   const [loadError, setLoadError] = useState("");
   const [v, setV] = useState<Record<string, string>>({});
   const [interests, setInterests] = useState<string[]>([]);
@@ -199,9 +192,15 @@ export default function StreRegisterPage() {
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileKey, setTurnstileKey] = useState(0);
 
-  useEffect(() => {
-    api<Info>("/stre/public/").then(setInfo).catch(() => setLoadError("Could not load exam details. Check your connection and refresh."));
+  const loadExam = useCallback(async () => {
+    setLoadError("");
+    try {
+      setInfo(await getStrePublicInfo());
+    } catch (error) {
+      setLoadError(error instanceof ApiError && error.status === 429 ? error.message : "Could not load exam details. Please try again.");
+    }
   }, []);
+  useEffect(() => { void loadExam(); }, [loadExam]);
   useEffect(() => () => { Object.values(preview).forEach((url) => url && URL.revokeObjectURL(url)); }, [preview]);
 
   const set = (k: string, value: string) => {
@@ -276,6 +275,7 @@ export default function StreRegisterPage() {
     for (const k of ["first_name", "last_name", "email", "mobile", "father_name", "gender", "caste_category", "state_code", "class_level", "school_name", "address", "subject_interest", "aim_of_life", "aadhaar_number"]) form.append(k, (v[k] ?? "").trim());
     form.append("subject", subject.trim());
     if (v.slot) form.append("slot", v.slot);
+    form.append("exam_mode", info?.exam?.online_window_start ? (v.exam_mode || "offline") : "offline");
     interests.forEach((i) => form.append("interests", i));
     form.append("email_token", emailToken);
     form.append("captcha_id", captcha.captcha_id);
@@ -334,7 +334,8 @@ export default function StreRegisterPage() {
               {done.slot_label && <div className="rounded-xl border border-slate-200 p-3 sm:col-span-2"><p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Exam slot</p><p className="mt-1 text-sm font-semibold text-slate-900">{done.slot_label}{done.slot_time ? ` — ${done.slot_time}` : ""}</p></div>}
             </div>
             {info && <StrePayment reg={done} payment={info.payment} onUpdate={setDone} autoStart />}
-            {done.status === "paid" && <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">Payment received — your registration is confirmed{done.roll_no ? ` (Roll no. ${done.roll_no})` : ""}. The admit card will be available after the exam cell issues it.</p>}
+            {done.status === "paid" && done.exam_mode === "online" && <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">Payment received — your registration is confirmed{done.roll_no ? ` (Roll no. ${done.roll_no})` : ""}. On exam day, open your status page and use the "Start exam" link during the exam window.</p>}
+            {done.status === "paid" && done.exam_mode !== "online" && <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">Payment received — your registration is confirmed{done.roll_no ? ` (Roll no. ${done.roll_no})` : ""}. The admit card will be available after the exam cell issues it.</p>}
             {done.status === "admit_card_issued" && <div className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800"><b className="block">Your admit card is ready — Roll no. {done.roll_no}</b><span className="block">The exam cell has issued it.</span><Link href={`/stre/admit-card#token=${encodeURIComponent(done.access_token)}`} className="btn-primary mt-3 flex w-full sm:inline-flex sm:w-auto">Download admit card</Link></div>}
             <p className="text-xs leading-5 text-slate-500">Keep your registration number safe. You can check your status, pay the fee later and download your admit card any time using your registration number and mobile number.</p>
             <div className="flex flex-wrap gap-3">
@@ -369,7 +370,7 @@ export default function StreRegisterPage() {
           )}
         </header>
 
-        {loadError && <p className="m-5 rounded-xl bg-red-50 p-3 text-sm text-red-700">{loadError}</p>}
+        {loadError && <div className="m-5 rounded-xl bg-red-50 p-3 text-sm text-red-700"><p role="alert">{loadError}</p><button type="button" className="btn-ghost mt-2" onClick={() => void loadExam()}>Retry loading exam details</button></div>}
         {!info && !loadError && <p className="p-6 text-sm text-slate-500"><Spinner className="mr-2" />Loading…</p>}
         {info && !info.exam && <p className="m-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Registration is closed right now. Please check back later for the next exam.</p>}
 
@@ -424,6 +425,14 @@ export default function StreRegisterPage() {
                       {info.slots.map((s) => <option key={s.id} value={s.id}>{s.label}{s.slot_time ? ` — ${s.slot_time}` : ""}</option>)}
                     </select>
                     {errors.slot && <span role="alert" className="field-error mt-1 block text-[11px] font-medium">{errors.slot}</span>}
+                  </label>
+                )}
+                {info.exam?.online_window_start && (
+                  <label className={`block text-xs font-semibold text-slate-800 ${errors.exam_mode ? "has-error" : ""}`}>Exam Mode<Req />
+                    <select id="stre-exam_mode" name="exam_mode" className="input mt-1.5" value={v.exam_mode ?? "offline"} aria-invalid={errors.exam_mode ? true : undefined} onChange={(e) => set("exam_mode", e.target.value)}>
+                      {STRE_EXAM_MODES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    </select>
+                    {errors.exam_mode && <span role="alert" className="field-error mt-1 block text-[11px] font-medium">{errors.exam_mode}</span>}
                   </label>
                 )}
                 <label className={`block text-xs font-semibold text-slate-800 ${errors.school_name ? "has-error" : ""}`}>{streSchoolFieldLabel(v.class_level)}<Req />

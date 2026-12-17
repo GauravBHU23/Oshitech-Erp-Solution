@@ -10,6 +10,13 @@ from django.db.models import Q
 from apps.core.roles import Role
 
 
+class AdminAuthenticator(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, primary_key=True, on_delete=models.CASCADE, related_name="admin_authenticator")
+    encrypted_secret = models.BinaryField()
+    last_step = models.BigIntegerField(default=-1)
+    recovery_hashes = models.JSONField(default=list)
+
+
 def profile_photo_upload_path(instance, filename):
     uploaded = getattr(instance, "profile_photo", None)
     file_obj = getattr(uploaded, "file", None)
@@ -51,6 +58,11 @@ class UserManager(BaseUserManager):
 
 
 class User(AbstractUser):
+    class FamilyAlertChannel(models.TextChoices):
+        OFF = "off", "In-app and email"
+        SMS = "sms", "SMS"
+        WHATSAPP = "whatsapp", "WhatsApp"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     username = None
     email = models.EmailField(unique=True)
@@ -59,6 +71,8 @@ class User(AbstractUser):
         "schools.School", null=True, blank=True, on_delete=models.CASCADE, related_name="users"
     )
     phone = models.CharField(max_length=15, blank=True)
+    # Keep the stored preference for compatibility with databases from the mobile alerts rollout.
+    family_alert_channel = models.CharField(max_length=8, choices=FamilyAlertChannel.choices, default=FamilyAlertChannel.OFF)
     profile_photo = models.FileField(upload_to=profile_photo_upload_path, blank=True)
     failed_login_attempts = models.PositiveSmallIntegerField(default=0)
     locked_until = models.DateTimeField(null=True, blank=True)

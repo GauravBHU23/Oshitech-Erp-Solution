@@ -1,9 +1,11 @@
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from apps.core.roles import Role
 from apps.core.serializers import PdfAttachmentMixin, TenantSerializer
 
-from .models import FeeInvoice, FeePayment, FeeStructure, Homework, LeaveRequest, Notice, TimetableEntry
+from .models import FeeAdjustment, FeeInvoice, FeePayment, FeeStructure, Homework, LeaveRequest, LibraryBook, LibraryLoan, Notice, ParentTeacherAppointment, TimetableEntry, TransportRoute, TransportStop, TransportVehicle, StudentTransportAssignment, InventoryItem, InventoryTransaction, SalaryStructure, PayrollRun, Payslip
 
 RO = ["id", "school", "created_at", "updated_at"]
 CLASS_CHOICES = [("", "All classes")] + [(str(n), f"Class {n}") for n in range(1, 13)]
@@ -38,6 +40,154 @@ class NoticeSerializer(PdfAttachmentMixin, TenantSerializer):
         _check_dates(attrs, self.instance, "event_date", "end_date", "The end date must be on or after the event date.")
         _check_dates(attrs, self.instance, "publish_on", "expires_on", "The expiry date must be on or after the publish date.")
         return attrs
+
+
+class ParentTeacherAppointmentSerializer(TenantSerializer):
+    parent_name = serializers.SerializerMethodField()
+    teacher_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ParentTeacherAppointment
+        fields = "__all__"
+        read_only_fields = RO + ["parent"]
+
+    def get_parent_name(self, obj): return _name(obj.parent)
+    def get_teacher_name(self, obj): return _name(obj.teacher)
+
+    def validate(self, attrs):
+        request = self.context["request"]
+        teacher = attrs.get("teacher") or getattr(self.instance, "teacher", None)
+        if self.instance and "teacher" in attrs and attrs["teacher"].pk != self.instance.teacher_id:
+            raise serializers.ValidationError({"teacher": "The meeting teacher cannot be changed."})
+        if request.user.role == Role.PARENT:
+            attrs["parent"] = request.user
+        if not teacher or getattr(teacher, "role", None) != Role.TEACHER or teacher.school_id != request.user.school_id:
+            raise serializers.ValidationError({"teacher": "Select a teacher from your school."})
+        starts_at = attrs.get("starts_at", getattr(self.instance, "starts_at", None))
+        ends_at = attrs.get("ends_at", getattr(self.instance, "ends_at", None))
+        if not starts_at or not ends_at:
+            raise serializers.ValidationError({"starts_at": "Start and end time are required."})
+        if ends_at <= starts_at:
+            raise serializers.ValidationError({"ends_at": "End time must be after start time."})
+        active = ParentTeacherAppointment.Status.REQUESTED, ParentTeacherAppointment.Status.APPROVED
+        clashes = ParentTeacherAppointment.objects.filter(
+            school=request.user.school, teacher=teacher, status__in=active,
+            starts_at__lt=ends_at, ends_at__gt=starts_at,
+        )
+        if self.instance:
+            clashes = clashes.exclude(pk=self.instance.pk)
+        if clashes.exists():
+            raise serializers.ValidationError({"starts_at": "This teacher already has an appointment in that time range."})
+        return attrs
+
+
+class LibraryBookSerializer(TenantSerializer):
+    class Meta:
+        model = LibraryBook
+        fields = "__all__"
+        read_only_fields = RO
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        total = attrs.get("total_copies", getattr(self.instance, "total_copies", 0))
+        available = attrs.get("available_copies", getattr(self.instance, "available_copies", 0))
+        if available > total:
+            raise serializers.ValidationError({"available_copies": "Available copies cannot exceed total copies."})
+        return attrs
+
+
+class LibraryLoanSerializer(TenantSerializer):
+    book_title = serializers.CharField(source="book.title", read_only=True)
+    student_name = serializers.SerializerMethodField()
+    issued_by_name = serializers.SerializerMethodField()
+    is_open = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = LibraryLoan
+        fields = "__all__"
+        read_only_fields = RO + ["issued_by", "returned_on", "fine_amount"]
+
+    def get_student_name(self, obj):
+        return _name(obj.student.user)
+
+    def get_issued_by_name(self, obj):
+        return _name(obj.issued_by)
+
+
+class TransportVehicleSerializer(TenantSerializer):
+    class Meta:
+        model = TransportVehicle
+        fields = "__all__"
+        read_only_fields = RO
+
+
+class TransportRouteSerializer(TenantSerializer):
+    class Meta:
+        model = TransportRoute
+        fields = "__all__"
+        read_only_fields = RO
+
+
+class TransportStopSerializer(TenantSerializer):
+    class Meta:
+        model = TransportStop
+        fields = "__all__"
+        read_only_fields = RO
+
+
+class StudentTransportAssignmentSerializer(TenantSerializer):
+    class Meta:
+        model = StudentTransportAssignment
+        fields = "__all__"
+        read_only_fields = RO
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        student = attrs.get("student", getattr(self.instance, "student", None))
+        route = attrs.get("route", getattr(self.instance, "route", None))
+        stop = attrs.get("stop", getattr(self.instance, "stop", None))
+        if student and student.school_id != self.context["request"].user.school_id:
+            raise serializers.ValidationError({"student": "Student must belong to your school."})
+        if route and stop and stop.route_id != route.pk:
+            raise serializers.ValidationError({"stop": "Stop must belong to the selected route."})
+        return attrs
+
+
+class InventoryItemSerializer(TenantSerializer):
+    low_stock = serializers.SerializerMethodField()
+    class Meta:
+        model = InventoryItem
+        fields = "__all__"
+        read_only_fields = RO
+    def get_low_stock(self, obj): return obj.quantity <= obj.minimum_quantity
+
+
+class InventoryTransactionSerializer(TenantSerializer):
+    class Meta:
+        model = InventoryTransaction
+        fields = "__all__"
+        read_only_fields = RO + ["recorded_by", "recorded_at"]
+
+
+class SalaryStructureSerializer(TenantSerializer):
+    class Meta:
+        model = SalaryStructure
+        fields = "__all__"
+        read_only_fields = RO
+
+
+class PayrollRunSerializer(TenantSerializer):
+    class Meta:
+        model = PayrollRun
+        fields = "__all__"
+        read_only_fields = RO + ["processed_at"]
+
+
+class PayslipSerializer(TenantSerializer):
+    class Meta:
+        model = Payslip
+        fields = "__all__"
+        read_only_fields = RO + ["net_pay"]
 
 
 class TimetableEntrySerializer(TenantSerializer):
@@ -158,6 +308,7 @@ class FeeInvoiceSerializer(TenantSerializer):
     paid = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     balance = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     status = serializers.CharField(read_only=True)
+    pending_checkout_id = serializers.UUIDField(read_only=True, default=None, allow_null=True)
 
     class Meta:
         model = FeeInvoice
@@ -175,12 +326,24 @@ class FeeInvoiceSerializer(TenantSerializer):
         return attrs
 
 
+class FeeAdjustmentSerializer(serializers.ModelSerializer):
+    label = serializers.CharField(source="get_kind_display", read_only=True)
+
+    class Meta:
+        model = FeeAdjustment
+        fields = ("id", "label", "amount", "effective_date", "reference")
+
+
 class FeePaymentSerializer(TenantSerializer):
     invoice_no = serializers.CharField(source="invoice.invoice_no", read_only=True)
     invoice_title = serializers.CharField(source="invoice.title", read_only=True)
     student_name = serializers.CharField(source="invoice.student.user.get_full_name", read_only=True)
     admission_no = serializers.CharField(source="invoice.student.admission_no", read_only=True)
     received_by_name = serializers.SerializerMethodField()
+    school_details = serializers.SerializerMethodField()
+    adjustments = FeeAdjustmentSerializer(many=True, read_only=True)
+    adjustment_total = serializers.SerializerMethodField()
+    cashfree_payment = serializers.SerializerMethodField()
 
     class Meta:
         model = FeePayment
@@ -189,6 +352,16 @@ class FeePaymentSerializer(TenantSerializer):
 
     def get_received_by_name(self, obj):
         return _name(obj.received_by)
+
+    def get_adjustment_total(self, obj):
+        return str(sum((entry.amount for entry in obj.adjustments.all()), Decimal("0.00")))
+
+    def get_cashfree_payment(self, obj):
+        return hasattr(obj, "online_checkout")
+
+    def get_school_details(self, obj):
+        school = obj.school
+        return {field: getattr(school, field) for field in ("name", "address", "city", "state", "pincode", "phone")}
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

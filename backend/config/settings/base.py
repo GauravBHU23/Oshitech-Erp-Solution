@@ -1,3 +1,4 @@
+import json
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -67,6 +68,7 @@ INSTALLED_APPS = [
     "apps.attendance",
     "apps.campus",
     "apps.stre",
+    "apps.subscriptions",
 ]
 
 # Slow-query / N+1 investigation tool (django-silk). Off by default — turn it on
@@ -77,6 +79,11 @@ ENABLE_SILK = env("ENABLE_SILK", "False") == "True"
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    # Must come right after SecurityMiddleware (WhiteNoise's own requirement). Needed
+    # because runserver's --insecure flag (the only thing serving static files locally
+    # before this) is being retired in favor of waitress, which doesn't serve static
+    # files on its own.
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "apps.core.middleware.NoStoreApiMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -118,7 +125,14 @@ TEMPLATES = [
 
 DATABASES = {
     "default": dj_database_url.config(
-        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}", conn_max_age=600
+        # No PgBouncer in front of Postgres (max_connections=100, shared with
+        # fast-backend/Celery) — each waitress worker thread holds its own persistent
+        # connection while it's non-idle, so a long conn_max_age under real concurrency
+        # keeps far more connections open than are actually doing work. 600s let an
+        # idle thread pin a connection for 10 minutes; 60s still reuses it across a
+        # burst of requests from the same thread but frees it back to Postgres quickly
+        # once that thread goes idle.
+        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}", conn_max_age=60
     )
 }
 
@@ -147,12 +161,18 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_ROOT = BASE_DIR / "media"
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    # Compressed + content-hashed filenames, served directly by WhiteNoiseMiddleware
+    # (no separate `collectstatic`-to-Nginx step needed for local/this deployment).
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+}
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # ---------- DRF ----------
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["apps.accounts.authentication.CookieJWTAuthentication"],
-    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated", "apps.core.permissions.SubscriptionAccessPermission"],
     "DEFAULT_FILTER_BACKENDS": [
         "django_filters.rest_framework.DjangoFilterBackend",
         "rest_framework.filters.SearchFilter",
@@ -167,7 +187,27 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "anon": "60/min",
         "user": "300/min",
+        "public_site_visitors": "60/min",
+        "public_site_overview": "60/min",
+        # Homepage polls this read-only endpoint from behind shared ingress IPs.
+        # A low per-IP limit made normal visitors see an empty notice board after
+        # the proxy returned 429, even though notices existed in the database.
+        # Public homepage is served through the same Next.js proxy for all visitors;
+        # keep a generous read budget while write/auth endpoints remain strict.
+        "public_notices": "600/min",
+        "public_teacher_directory": "60/min",
+        "subscription_catalog": "120/min",
+        "public_media": "240/min",
+        "stre_public_info": "120/min",
+        "stre_public_notices": "60/min",
+        "stre_captcha": "60/min",
         "login": "10/min",
+        "login_captcha": "60/min",
+        "logout": "60/min",
+        "csrf_bootstrap": "120/min",
+        "session_refresh": "180/min",
+        "registration_options": "60/min",
+        "registration_create": "60/min",
         "verify": "30/min",
         "support": "10/hour",
         "live_chat_message": "30/min",
@@ -231,8 +271,10 @@ LOCKOUT_MINUTES = 15
 
 # Sirf tab True karein jab Nginx/Cloudflare ke peeche ho (audit log IP ke liye)
 USE_X_FORWARDED_FOR = env("USE_X_FORWARDED_FOR", "False") == "True"
+TRUST_CLOUDFLARE_CLIENT_IP = env("TRUST_CLOUDFLARE_CLIENT_IP", "False") == "True"
 
 ADMIN_URL = env("ADMIN_URL", "admin/")
+RELEASE_VERSION = (env("RELEASE_VERSION", "local") or "local").strip()[:80]
 
 # ---------- Celery ----------
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", "redis://localhost:6379/0")
@@ -240,6 +282,10 @@ CELERY_RESULT_BACKEND = env("CELERY_RESULT_BACKEND", "redis://localhost:6379/1")
 CELERY_BEAT_SCHEDULE = {
     "stre-payment-sync-every-two-minutes": {
         "task": "apps.stre.tasks.sync_stre_payments",
+        "schedule": 120.0,
+    },
+    "school-fee-reconciliation": {
+        "task": "apps.campus.tasks.reconcile_school_fee_checkouts",
         "schedule": 120.0,
     },
     "purge-closed-website-chats-every-30-seconds": {
@@ -254,6 +300,14 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.core.tasks.create_due_student_parent_notifications",
         "schedule": 300.0,
     },
+    "deliver-communication-messages-every-minute": {
+        "task": "apps.core.tasks.deliver_scheduled_communications",
+        "schedule": 60.0,
+    },
+    "deliver-scheduled-reports-every-minute": {
+        "task": "apps.core.tasks.deliver_scheduled_reports",
+        "schedule": 60.0,
+    },
     "purge-expired-import-credentials-every-hour": {
         "task": "apps.students.tasks.purge_expired_import_credentials",
         "schedule": 3600.0,
@@ -261,6 +315,10 @@ CELERY_BEAT_SCHEDULE = {
     "purge-expired-stre-security-records-every-hour": {
         "task": "apps.stre.tasks.purge_expired_security_records",
         "schedule": 3600.0,
+    },
+    "subscription-expiry-reminders-daily": {
+        "task": "apps.subscriptions.tasks.send_subscription_expiry_reminders",
+        "schedule": 86400.0,
     },
 }
 
@@ -358,6 +416,8 @@ CASHFREE_APP_ID = env("CASHFREE_APP_ID", "")
 CASHFREE_SECRET_KEY = env("CASHFREE_SECRET_KEY", "")
 CASHFREE_ENV = env("CASHFREE_ENV", "")  # production / sandbox (khali = secret key se pata lagao)
 CASHFREE_NOTIFY_URL = env("CASHFREE_NOTIFY_URL", "")  # https://<backend-domain>/api/v1/stre/pay/cashfree-webhook/
+CASHFREE_SUBSCRIPTION_NOTIFY_URL = env("CASHFREE_SUBSCRIPTION_NOTIFY_URL", "")
+SCHOOL_FEE_CASHFREE_ACCOUNTS = json.loads(env("SCHOOL_FEE_CASHFREE_ACCOUNTS") or "{}")
 STRE_PAYEE_NAME = env("STRE_PAYEE_NAME", "STRE Exam Cell")
 
 # Cloudflare Turnstile ("I'm not a robot" check). Default values are Cloudflare's

@@ -6,6 +6,10 @@ html { scroll-behavior: smooth; color-scheme: light; }
 html[data-theme="dark"] { color-scheme: dark; }
 body { @apply bg-[#f6f7fb] text-slate-800 antialiased; }
 ::selection { @apply bg-indigo-100 text-indigo-900; }
+:where(a, button, input, select, textarea):focus-visible { outline: 3px solid rgb(99 102 241 / 55%); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
+}
 
 .input { @apply w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100; }
 /* Site-wide button feel: every <button> (not just .btn-primary/.btn-ghost/.btn-danger —
@@ -251,6 +255,20 @@ html[data-theme="dark"] .home-page #teachers p { color: #aab8ca; }
 html[data-theme="dark"] .home-page #teachers article,
 html[data-theme="dark"] .home-page #teachers > div > div.border-dashed { background-color: #172338; border-color: rgb(148 163 184 / 18%); }
 html[data-theme="dark"] .home-page #teachers article > div.border-slate-100 { border-color: rgb(148 163 184 / 18%); }
+html[data-theme="dark"] .home-page #mentors { background: linear-gradient(135deg, #111b2e, #0b1220 55%, #17204a); color: #e2e8f0; }
+html[data-theme="dark"] .home-page #mentors h2 { color: #f8fafc; }
+html[data-theme="dark"] .home-page #mentors p { color: #aab8ca; }
+html[data-theme="dark"] .home-page #mentors article { background-color: rgb(23 35 56 / 88%); border-color: rgb(148 163 184 / 22%); box-shadow: 0 20px 45px rgb(0 0 0 / 18%); }
+html[data-theme="dark"] .home-page #mentors article h3 { color: #f8fafc; }
+html[data-theme="dark"] .home-page #mentors article .text-indigo-700 { color: #a5b4fc; }
+html[data-theme="dark"] .home-page #mentors article .text-amber-700 { color: #fcd34d; }
+html[data-theme="dark"] .home-page #mentors article .bg-amber-50 { background-color: rgb(120 83 20 / 28%); }
+html[data-theme="dark"] .home-page #mentors article .border-slate-100 { border-color: rgb(148 163 184 / 18%); }
+html[data-theme="dark"] .home-page #mentor-detail-modal { background-color: #172338; border-color: rgb(148 163 184 / 24%); color: #e2e8f0; }
+html[data-theme="dark"] .home-page #mentor-detail-modal h2 { color: #f8fafc; }
+html[data-theme="dark"] .home-page #mentor-detail-modal .bg-indigo-50 { background-color: rgb(79 70 229 / 22%); color: #c7d2fe; }
+html[data-theme="dark"] .home-page #mentor-detail-modal .bg-slate-50 { background-color: #24324a; border-color: rgb(148 163 184 / 22%); color: #cbd5e1; }
+html[data-theme="dark"] .home-page #mentor-detail-modal .border-slate-100 { border-color: rgb(148 163 184 / 18%); }
 
 /* Portal dashboard light/dark theme */
 html[data-theme="dark"] .portal-shell { background-color: #0b1220 !important; color: #e2e8f0; }
@@ -949,9 +967,9 @@ html[data-theme="dark"] .portal-shell .idcard { background: #fff !important; col
 
 html[data-theme="dark"] .install-app-btn { background-color: #252d56 !important; border-color: rgb(129 140 248 / 35%) !important; color: #c7d2fe !important; }
 
-/* Night mode ka ek hi toggle: har page par niche-baayein (bottom-left) floating button */
-.theme-toggle-floating { position: fixed; left: max(1rem, env(safe-area-inset-left)); bottom: max(1rem, env(safe-area-inset-bottom)); z-index: 65; }
-.theme-toggle-floating .theme-toggle { height: 2.75rem; width: 2.75rem; border-radius: 999px; box-shadow: 0 8px 24px rgb(15 23 42 / 18%); }
+/* Floating controls are intentionally disabled globally. Theme/language controls
+   belong in each page's header so they do not cover content or duplicate there. */
+.theme-toggle-floating { display: none !important; }
 @media print { .theme-toggle-floating { display: none !important; } }
 
 /* Weekly timetable */
@@ -1018,11 +1036,22 @@ html[data-theme="dark"] .school-found span.bg-white { background-color: #0b1220 
 
 /* Home / Contact page: night mode button header me hai, isliye floating button chhupao */
 /* Jin pages ke header me night mode button hai wahan floating button chhupao */
-body:has(.site-header) .theme-toggle-floating,
-body:has(.portal-shell) .theme-toggle-floating,
-body:has(.auth-page) .theme-toggle-floating,
-body:has(.registration-page) .theme-toggle-floating,
-body:has(.support-page) .theme-toggle-floating { display: none; }
+/* Keep the language and theme controls visible on every public and portal page. */
+
+@keyframes premium-plan-glow {
+  0%, 100% { box-shadow: 0 18px 44px rgb(99 102 241 / 24%), 0 0 0 1px rgb(165 180 252 / 25%); }
+  50% { box-shadow: 0 22px 54px rgb(129 140 248 / 38%), 0 0 0 2px rgb(196 181 253 / 42%); }
+}
+.plan-card { will-change: transform; }
+.plan-card-premium { animation: premium-plan-glow 3.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .plan-card-premium { animation: none; } }
+html[data-theme="dark"] .public-plans-page { background: radial-gradient(circle at top, #1b2850 0%, #0b1220 45%, #070d18 100%); color: #e2e8f0; }
+html[data-theme="dark"] .public-plans-page h1,
+html[data-theme="dark"] .public-plans-page h2 { color: #f8fafc; }
+html[data-theme="dark"] .public-plans-page > div > div:first-child a { color: #cbd5e1; }
+html[data-theme="dark"] .public-plans-page .plan-card:not(.plan-card-premium) { background: #111b2e; border-color: rgb(148 163 184 / 22%); }
+html[data-theme="dark"] .public-plans-page .plan-card:not(.plan-card-premium) p,
+html[data-theme="dark"] .public-plans-page .plan-card:not(.plan-card-premium) li { color: #cbd5e1; }
 .site-header .theme-toggle { height: 2.5rem; width: 2.5rem; }
 html[data-theme="dark"] .site-header .theme-toggle { background-color: #1e293b !important; border-color: rgb(148 163 184 / 25%) !important; color: #fcd34d !important; }
 
@@ -1047,7 +1076,6 @@ html[data-theme="dark"] .stre-page [class~="bg-emerald-50"] { background-color: 
 html[data-theme="dark"] .stre-page [class~="bg-amber-50"] { background-color: #3a2d18 !important; color: #fde68a !important; }
 html[data-theme="dark"] .stre-page [class~="bg-red-50"] { background-color: #3b2028 !important; color: #fca5a5 !important; }
 html[data-theme="dark"] .stre-page [class~="bg-indigo-50"] { background-color: #252d56 !important; color: #c7d2fe !important; }
-body:has(.stre-page) .theme-toggle-floating { display: none; }
 
 /* Phone: niche ke floating buttons (Report a problem / night mode) kisi button ko na dhakein */
 @media (max-width: 639px) {

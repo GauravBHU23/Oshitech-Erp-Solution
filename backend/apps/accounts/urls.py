@@ -1,5 +1,6 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
+from .admin_mfa import AdminMfaView
 
 from . import password_reset, views
 
@@ -10,6 +11,7 @@ urlpatterns = [
     path("csrf/", views.CsrfView.as_view()),
     path("captcha/", views.LoginCaptchaView.as_view()),
     path("login/", views.LoginView.as_view()),
+    path("admin-mfa/", AdminMfaView.as_view()),
     path("refresh/", views.RefreshView.as_view()),
     path("logout/", views.LogoutView.as_view()),
     path("change-password/", views.PasswordChangeView.as_view()),
@@ -20,6 +22,7 @@ urlpatterns = [
     path("users/<uuid:user_id>/", views.AccountManagementView.as_view()),
     path("users/<uuid:user_id>/<str:action_name>/", views.AccountManagementActionView.as_view()),
     path("profile/", views.ProfileView.as_view()),
+    path("notification-preferences/", views.NotificationPreferencesView.as_view()),
     path("profile-photos/<uuid:user_id>/", views.ProfilePhotoView.as_view()),
     path("registration-photos/<uuid:registration_id>/", views.RegistrationPhotoView.as_view()),
     path("registration-options/", views.RegistrationOptionsView.as_view()),

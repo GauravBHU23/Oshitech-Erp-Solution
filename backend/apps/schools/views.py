@@ -43,6 +43,7 @@ class SchoolViewSet(TenantModelViewSet):
     action_roles = {
         "create_admin": [],
         "create_exam_controller": ADMIN_ONLY,
+        "create_accountant": ADMIN_ONLY,
         "update": ADMIN_ONLY,
         "partial_update": ADMIN_ONLY,
     }
@@ -85,4 +86,13 @@ class SchoolViewSet(TenantModelViewSet):
         s.is_valid(raise_exception=True)
         user = User.objects.create_user(role=Role.EXAM_CONTROLLER, school=school, **s.validated_data)
         log_action(request, "create_exam_controller", user)
+        return Response({"id": str(user.pk), "email": user.email}, status=201)
+
+    @action(detail=True, methods=["post"], url_path="create-accountant")
+    def create_accountant(self, request, pk=None):
+        school = self.get_object()
+        serializer = CreateSchoolAdminSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = User.objects.create_user(role=Role.ACCOUNTANT, school=school, **serializer.validated_data)
+        log_action(request, "create_accountant", user)
         return Response({"id": str(user.pk), "email": user.email}, status=201)

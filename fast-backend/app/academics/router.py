@@ -19,6 +19,7 @@ from app.core.crud_base import check_roles, resolve_school_id, tenant_router
 from app.core.deps import AuthenticatedUser, get_current_user, get_db_session
 from app.core.roles import ADMIN_ONLY, ALL_SCHOOL_ROLES, Role
 from app.students.models import Student
+from app.teachers.models import Teacher
 
 # School ke liye standard Class 1-12 course list (aur common subjects) — matches
 # apps/academics/views.py's SCHOOL_CLASSES / DEFAULT_SUBJECTS exactly.
@@ -157,6 +158,7 @@ subject_router = tenant_router(
     read_roles=ALL_SCHOOL_ROLES, write_roles=ADMIN_ONLY,
     order_by=Subject.name,
     queryset_scope=_student_scope_subject,
+    related_object_models={"course_id": Course},
 )
 
 classroom_router = tenant_router(
@@ -164,6 +166,11 @@ classroom_router = tenant_router(
     read_schema=ClassRoomOut, create_schema=ClassRoomCreate, update_schema=ClassRoomUpdate,
     read_roles=ALL_SCHOOL_ROLES, write_roles=ADMIN_ONLY,
     queryset_scope=_role_scope_classroom,
+    related_object_models={
+        "course_id": Course,
+        "academic_year_id": AcademicYear,
+        "class_teacher_id": Teacher,
+    },
 )
 
 teaching_assignment_router = tenant_router(
@@ -171,6 +178,11 @@ teaching_assignment_router = tenant_router(
     read_schema=TeachingAssignmentOut, create_schema=TeachingAssignmentCreate, update_schema=TeachingAssignmentUpdate,
     read_roles=ALL_SCHOOL_ROLES, write_roles=ADMIN_ONLY,
     queryset_scope=_role_scope_teaching_assignment,
+    related_object_models={
+        "classroom_id": ClassRoom,
+        "subject_id": Subject,
+        "teacher_id": Teacher,
+    },
 )
 
 

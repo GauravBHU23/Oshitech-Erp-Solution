@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     aadhaar_encryption_key: str = ""
     debug: bool = False
     allowed_hosts: str = "localhost,127.0.0.1"
+    release_version: str = "local"
 
     database_url: str = f"postgresql://erp:erp_password@localhost:5432/erp"
 
@@ -58,6 +59,11 @@ class Settings(BaseSettings):
 
     admin_url: str = "admin/"
 
+    # ---------- Media storage ----------
+    # Same disk location as Django's MEDIA_ROOT (backend/config/settings/base.py) —
+    # in Docker both backends mount the same `mediafiles` volume at this relative path.
+    media_root: str = str(DJANGO_BACKEND_DIR / "media")
+
     # ---------- Redis ----------
     redis_cache_url: str = "redis://localhost:6379/2"
     sentry_dsn: str = ""
@@ -82,7 +88,11 @@ class Settings(BaseSettings):
     cashfree_secret_key: str = ""
     cashfree_env: str = ""
     cashfree_notify_url: str = ""
+    cashfree_subscription_notify_url: str = ""
     stre_payee_name: str = "STRE Exam Cell"
+    # Per-school Cashfree sub-merchant accounts for online fee payments — JSON object
+    # {school_id: {mode, app_id, secret_key}}, same env var Django reads.
+    school_fee_cashfree_accounts: str = "{}"
 
     # ---------- Cloudflare Turnstile ----------
     # Defaults are Cloudflare's published always-pass test keys for local dev.
@@ -101,6 +111,15 @@ class Settings(BaseSettings):
     @property
     def csrf_trusted_origins_list(self) -> list[str]:
         return [o.strip() for o in self.csrf_trusted_origins.split(",") if o.strip()]
+
+    @property
+    def school_fee_cashfree_accounts_dict(self) -> dict:
+        import json
+
+        try:
+            return json.loads(self.school_fee_cashfree_accounts or "{}")
+        except ValueError:
+            return {}
 
 
 @lru_cache

@@ -71,6 +71,48 @@ def _scope_to_tenant(stmt: Select, model: type[ModelT], current: AuthenticatedUs
     return stmt.where(model.school_id == current.user.school_id)
 
 
+def _to_orm_fields(model: type[ModelT], data: dict[str, Any], related_object_models: dict[str, type[Base]] | None) -> dict[str, Any]:
+    """Create/update schemas name FK fields after the related resource (e.g.
+    `vehicle`), matching the API's input shape, but the ORM column is `vehicle_id`
+    (SQLAlchemy relationship attributes aren't declared on these models). Rename
+    only the related_object_models keys the model doesn't already have as-is."""
+    if not related_object_models:
+        return data
+    renamed = dict(data)
+    for field in related_object_models:
+        if field in renamed and not hasattr(model, field) and hasattr(model, f"{field}_id"):
+            renamed[f"{field}_id"] = renamed.pop(field)
+    return renamed
+
+
+async def validate_related_objects(
+    db: AsyncSession,
+    school_id: UUID,
+    data: dict[str, Any],
+    related_object_models: dict[str, type[Base]],
+) -> None:
+    for field, related_model in related_object_models.items():
+        related_id = data.get(field)
+        if related_id is None:
+            continue
+
+        columns = related_model.__table__.c
+        id_column = columns["id"]
+        school_id_column = columns["school_id"]
+        result = await db.execute(
+            select(id_column).where(
+                id_column == related_id,
+                school_id_column == school_id,
+            )
+        )
+        if result.scalar_one_or_none() is None:
+            api_field = field[:-3] if field.endswith("_id") else field
+            raise ApiError(
+                status.HTTP_400_BAD_REQUEST,
+                {api_field: ["A valid choice for this school is required."]},
+            )
+
+
 def tenant_router(
     *,
     prefix: str,
@@ -86,8 +128,11 @@ def tenant_router(
     enable_create: bool = True,
     enable_update: bool = True,
     enable_destroy: bool = True,
+    enable_list: bool = True,
+    enable_retrieve: bool = True,
     audit_changes: AuditExtractor | None = None,
     after_save: AfterSaveHook | None = None,
+    related_object_models: dict[str, type[Base]] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix=prefix, tags=[tag])
     model_name = model.__name__
@@ -98,7 +143,7 @@ def tenant_router(
         if queryset_scope is not None:
             stmt = await queryset_scope(stmt, current, db)
         if order_by is not None:
-            stmt = stmt.order_by(order_by)
+            stmt = stmt.order_by(*order_by) if isinstance(order_by, tuple) else stmt.order_by(order_by)
         return stmt
 
     async def _get_or_404(db: AsyncSession, current: AuthenticatedUser, obj_id: UUID) -> ModelT:
@@ -108,24 +153,26 @@ def tenant_router(
             raise ApiError(status.HTTP_404_NOT_FOUND, "Not found.")
         return obj
 
-    @router.get("/", response_model=Page[read_schema])
-    async def list_(
-        request: Request,
-        params: PageParams = Depends(),
-        current: AuthenticatedUser = Depends(get_current_user),
-        db: AsyncSession = Depends(get_db_session),
-    ):
-        check_roles(current, read_roles)
-        return await paginate(db, await _base_stmt(current, db), params, request)
+    if enable_list:
+        @router.get("/", response_model=Page[read_schema])
+        async def list_(
+            request: Request,
+            params: PageParams = Depends(),
+            current: AuthenticatedUser = Depends(get_current_user),
+            db: AsyncSession = Depends(get_db_session),
+        ):
+            check_roles(current, read_roles)
+            return await paginate(db, await _base_stmt(current, db), params, request)
 
-    @router.get("/{obj_id}/", response_model=read_schema)
-    async def retrieve(
-        obj_id: UUID,
-        current: AuthenticatedUser = Depends(get_current_user),
-        db: AsyncSession = Depends(get_db_session),
-    ):
-        check_roles(current, read_roles)
-        return await _get_or_404(db, current, obj_id)
+    if enable_retrieve:
+        @router.get("/{obj_id}/", response_model=read_schema)
+        async def retrieve(
+            obj_id: UUID,
+            current: AuthenticatedUser = Depends(get_current_user),
+            db: AsyncSession = Depends(get_db_session),
+        ):
+            check_roles(current, read_roles)
+            return await _get_or_404(db, current, obj_id)
 
     if enable_create and create_schema is not None:
         @router.post("/", response_model=read_schema, status_code=status.HTTP_201_CREATED)
@@ -139,7 +186,9 @@ def tenant_router(
             data = body.model_dump(exclude_unset=True)
             body_school = data.pop("school", None)
             school_id = await resolve_school_id(current, db, body_school)
-            instance = model(**data, school_id=school_id)
+            if related_object_models:
+                await validate_related_objects(db, school_id, data, related_object_models)
+            instance = model(**_to_orm_fields(model, data, related_object_models), school_id=school_id)
             db.add(instance)
             try:
                 await db.flush()
@@ -156,6 +205,11 @@ def tenant_router(
             return instance
 
     if enable_update and update_schema is not None:
+        # DRF's default ModelViewSet exposes both PUT and PATCH on /{id}/ (same
+        # serializer either way, since Django's update schemas are already
+        # effectively partial here) — register both verbs on one handler so a
+        # PUT-issuing caller gets the same behavior as PATCH, matching parity.
+        @router.put("/{obj_id}/", response_model=read_schema, include_in_schema=False)
         @router.patch("/{obj_id}/", response_model=read_schema)
         async def update(
             request: Request,
@@ -167,15 +221,22 @@ def tenant_router(
             check_roles(current, write_roles)
             instance = await _get_or_404(db, current, obj_id)
             data = body.model_dump(exclude_unset=True)
-            old = {f: str(getattr(instance, f, None)) for f in data if hasattr(instance, f)} if audit_changes is None else audit_changes(instance)
-            for field, value in data.items():
+            if related_object_models:
+                related_data = {
+                    field: data.get(field, getattr(instance, field, None) or getattr(instance, f"{field}_id", None))
+                    for field in related_object_models
+                }
+                await validate_related_objects(db, instance.school_id, related_data, related_object_models)
+            orm_data = _to_orm_fields(model, data, related_object_models)
+            old = {f: str(getattr(instance, f, None)) for f in orm_data if hasattr(instance, f)} if audit_changes is None else audit_changes(instance)
+            for field, value in orm_data.items():
                 setattr(instance, field, value)
             try:
                 await db.flush()
             except IntegrityError:
                 await db.rollback()
                 raise ApiError(status.HTTP_400_BAD_REQUEST, "A record with these details already exists.")
-            new = {f: str(getattr(instance, f, None)) for f in data} if audit_changes is None else audit_changes(instance)
+            new = {f: str(getattr(instance, f, None)) for f in orm_data} if audit_changes is None else audit_changes(instance)
             if after_save is not None:
                 await after_save(db, instance)
             await log_action(

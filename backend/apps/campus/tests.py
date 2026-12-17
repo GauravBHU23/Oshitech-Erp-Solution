@@ -8,8 +8,8 @@ from rest_framework.test import APITestCase
 from django.test.utils import CaptureQueriesContext
 
 from apps.academics.models import TeachingAssignment
-from apps.campus.models import FeeInvoice, FeePayment, LeaveRequest, Notice
-from apps.core.models import SupportRequest
+from apps.campus.models import FeeInvoice, FeePayment, LeaveRequest, Notice, ParentTeacherAppointment
+from apps.core.models import StudentParentNotification, SupportRequest
 from apps.core.roles import Role
 from apps.core.tests import PW, User, make_school
 from apps.students.tests import make_student, make_teacher
@@ -27,6 +27,58 @@ class CampusBase(APITestCase):
         self.student = make_student(self.a, 1)
         self.ec = User.objects.create_user(email="ec@a.com", password=PW, role=Role.EXAM_CONTROLLER, school=self.a["school"])
         self.today = timezone.localdate()
+
+
+class ParentTeacherAppointmentTests(CampusBase):
+    def setUp(self):
+        super().setUp()
+        self.parent = User.objects.create_user(email="parent@a.com", password=PW, role=Role.PARENT, school=self.a["school"])
+        self.starts = timezone.now() + datetime.timedelta(days=2)
+        self.ends = self.starts + datetime.timedelta(minutes=30)
+
+    def body(self, **extra):
+        value = {"teacher": str(self.teacher.user_id), "starts_at": self.starts.isoformat(), "ends_at": self.ends.isoformat(), "mode": "online", "note": "Please discuss progress."}
+        value.update(extra)
+        return value
+
+    def test_parent_can_request_and_cancel_with_teacher_notification(self):
+        self.client.force_authenticate(self.parent)
+        response = self.client.post("/api/v1/parent-teacher-appointments/", self.body(), format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        appointment = ParentTeacherAppointment.objects.get(pk=response.data["id"])
+        self.assertEqual(appointment.parent_id, self.parent.id)
+        self.assertTrue(StudentParentNotification.objects.filter(user=self.teacher.user, kind="appointment").exists())
+        self.assertEqual(self.client.patch(f"/api/v1/parent-teacher-appointments/{appointment.pk}/", {"status": "cancelled"}, format="json").status_code, 200)
+        self.assertEqual(appointment.__class__.objects.get(pk=appointment.pk).status, "cancelled")
+
+    def test_teacher_can_approve_with_response_note_and_parent_is_notified(self):
+        appointment = ParentTeacherAppointment.objects.create(school=self.a["school"], parent=self.parent, teacher=self.teacher.user, starts_at=self.starts, ends_at=self.ends)
+        self.client.force_authenticate(self.teacher.user)
+        response = self.client.patch(f"/api/v1/parent-teacher-appointments/{appointment.pk}/", {"status": "approved", "response_note": "See you then."}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["response_note"], "See you then.")
+        self.assertTrue(StudentParentNotification.objects.filter(user=self.parent, event_key__startswith="appointment:approved:").exists())
+
+    def test_overlapping_active_teacher_slot_is_rejected(self):
+        ParentTeacherAppointment.objects.create(school=self.a["school"], parent=self.parent, teacher=self.teacher.user, starts_at=self.starts, ends_at=self.ends)
+        self.client.force_authenticate(self.parent)
+        response = self.client.post("/api/v1/parent-teacher-appointments/", self.body(starts_at=(self.starts + datetime.timedelta(minutes=10)).isoformat()), format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("starts_at", response.data)
+
+    def test_parent_cannot_approve_or_view_other_school_appointment(self):
+        appointment = ParentTeacherAppointment.objects.create(school=self.a["school"], parent=self.parent, teacher=self.teacher.user, starts_at=self.starts, ends_at=self.ends)
+        other_parent = User.objects.create_user(email="other-parent@a.com", password=PW, role=Role.PARENT, school=self.a["school"])
+        self.client.force_authenticate(other_parent)
+        response = self.client.patch(f"/api/v1/parent-teacher-appointments/{appointment.pk}/", {"status": "approved"}, format="json")
+        self.assertEqual(response.status_code, 403)
+
+    def test_parent_cannot_edit_meeting_time(self):
+        appointment = ParentTeacherAppointment.objects.create(school=self.a["school"], parent=self.parent, teacher=self.teacher.user, starts_at=self.starts, ends_at=self.ends)
+        self.client.force_authenticate(self.parent)
+        shifted = self.starts + datetime.timedelta(hours=1)
+        response = self.client.patch(f"/api/v1/parent-teacher-appointments/{appointment.pk}/", {"starts_at": shifted.isoformat(), "ends_at": (shifted + datetime.timedelta(minutes=30)).isoformat()}, format="json")
+        self.assertEqual(response.status_code, 403)
 
 
 class NoticeTests(CampusBase):

@@ -42,6 +42,62 @@ Useful commands:
   (name, email, phone, school, status, review info), with role/status counts printed to the terminal.
   Add `--school <school-id>` to report on a single school only.
 
+### Run the complete application locally without Docker (Windows)
+From the repository root, run:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1
+```
+The launcher uses the configured PostgreSQL database (it refuses SQLite), starts the installed
+PostgreSQL and Redis Windows services if they are stopped, checks that Django and FastAPI use the
+same database, applies Django migrations, and starts Django, FastAPI, the Celery worker, Celery Beat,
+the Next.js development server, and Traefik. Open the full app through Traefik at
+`https://localhost:8443`; HTTP on `http://127.0.0.1:8080` redirects to HTTPS. On the first normal
+launch, the script creates a localhost CA and server certificate under
+`%LOCALAPPDATA%\Oshitech\local-stack\certs` and trusts the CA for the current Windows user. The CA
+private key remains outside the repository, and the launcher restricts certificate-directory access
+to the current Windows user. Run `.\start-local.ps1 -PrepareHttps` to prepare or repair the certificate
+without starting services or running migrations. Keep the CA key private.
+The browser-facing proxy is HTTPS; Traefik forwards to application services over HTTP on loopback,
+while PostgreSQL and Redis use their native local protocols. Direct development endpoints remain
+bound to loopback on ports 3000, 8000, and 8001. The launcher's HTTPS readiness probe validates the
+certificate chain and hostname with curl; it skips revocation lookup because the private local CA
+does not publish a revocation list.
+The launcher downloads the pinned official Traefik Windows release into `%LOCALAPPDATA%` if needed
+and verifies its SHA-256 digest before running it. Redis-backed Django sessions are enabled for this
+local stack so FastAPI can validate the same login sessions. Secure cookies, explicit localhost
+hosts, HTTPS CORS/CSRF origins, and API rate limiting are enabled. FastAPI docs are disabled in this
+secure local mode. The local stack uses Cloudflare's published Turnstile test keys in both APIs
+and the frontend so the widget works on `localhost`; real keys in local environment files remain
+untouched for their registered hostnames.
+The local single Celery worker keeps task processing enabled but disables worker
+remote-control, peer discovery, and gossip because the installed Windows Redis 5
+service does not support the newer Lua queue-binding command those features use.
+
+The script can prepare missing Python virtual environments/dependencies and run `npm ci` if needed.
+OpenSSL must be installed and available on `PATH`; Windows provides `certutil.exe` and `icacls.exe`.
+It does not install PostgreSQL or Redis; install those Windows services first. Existing application
+ports 3000, 8000, 8001, 8080, or 8443 cause a safe stop rather than killing an unknown process. Netdata is
+used through its existing Windows service; if installed but stopped, the launcher attempts to start
+it. Installing Netdata itself requires its official MSI and Administrator rights. PgBouncer is not
+started in this Windows local stack: upstream supports Windows builds only with MinGW, and no
+supported PgBouncer binary/toolchain is present here, so app connections remain direct to the same
+PostgreSQL database. Uptime Kuma is intentionally excluded because its upstream data store is SQLite,
+which conflicts with the PostgreSQL-only requirement. No SQLite fallback is used. The launcher does
+not rewrite Windows service configuration. Run
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\local-infra\secure-windows-services.ps1`
+from an elevated PowerShell session to back up the PostgreSQL and Netdata configs, bind PostgreSQL
+to `localhost`, and bind Netdata to `127.0.0.1`; it refuses to restart either service while TCP
+clients are connected. The launcher warns in `-CheckOnly` mode and refuses normal startup if the
+PostgreSQL, Redis, or Netdata listener is non-loopback. Netdata is not exposed through Traefik.
+
+Use
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -CheckOnly` to check
+configuration/connectivity without installing dependencies or applying migrations, and
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Stop` to stop only application processes started by the launcher (PostgreSQL and
+Redis and Netdata are left running). Logs and process state are stored under `%LOCALAPPDATA%\Oshitech\local-stack`.
+Because this uses the database configured in `backend/.env.local` / `backend/.env`, back up important
+data before the first launch; migrations may update its schema.
+
 ### Slow-query / N+1 investigation (django-silk)
 Off by default. To investigate a slow endpoint or suspected N+1 problem:
 1. Set `ENABLE_SILK=True` in your `.env` (or `ENABLE_SILK=True python manage.py runserver` for a one-off local run)
@@ -52,7 +108,43 @@ Off by default. To investigate a slow endpoint or suspected N+1 problem:
 4. Turn `ENABLE_SILK` back off when done; recording every query adds real overhead and should
    never be left on during normal production traffic.
 
-## Production (Docker + Postgres + Nginx load balancer)
+## Production on Windows behind Cloudflare Tunnel (no Docker)
+
+Use this only when the Cloudflare Tunnel already routes `oshitech.in` to
+`http://127.0.0.1:3000` and `api.oshitech.in` to `http://127.0.0.1:8000`. The launcher does not
+change Cloudflare routes or DNS. It checks production Django settings, confirms there are no
+pending migrations (it does not apply migrations), verifies that the frontend and backend use the
+same real Turnstile Site Key, and checks PostgreSQL and Redis before building or starting services.
+
+Install the Windows-specific WSGI server and frontend dependencies once:
+```powershell
+.\backend\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
+Set-Location .\frontend
+npm ci
+Set-Location ..
+```
+
+Then run from the repository root:
+```powershell
+.\start-production.ps1 -CheckOnly
+.\start-production.ps1
+```
+
+The production launcher binds Django through the Windows no-Docker runner (four Uvicorn worker
+processes by default, with a Waitress threaded fallback) and Next.js to loopback only, and starts
+the Celery worker and Beat for background jobs. It sets Redis URLs to the local Windows service rather than
+Docker's `redis` hostname. It records only its own process identities and logs under
+`%LOCALAPPDATA%\Oshitech\production-stack`; stop only those processes with
+`.\start-production.ps1 -Stop`. PostgreSQL, Redis, and Cloudflared are left running. Do not expose
+ports 3000 or 8000 directly through the Windows firewall; the tunnel should remain the only public
+path to these loopback origins. This is a single-PC origin and is unavailable if the PC or internet
+connection is offline.
+
+Django's loopback-only Windows launcher uses the Cloudflare visitor IP for per-client limits. For
+other deployments, enable `TRUST_CLOUDFLARE_CLIENT_IP=True` only when all public requests reach the
+backend through a trusted Cloudflare ingress that sets the visitor IP header.
+
+## Production (Docker + Postgres + Traefik reverse proxy)
 Copy `backend/.env.example` to `backend/.env` and set the production secrets and configuration.
 FastAPI (`fast-backend`) has no `.env` of its own — it reads `backend/.env` directly (same
 `DATABASE_URL`, same secrets), so there is nothing to configure separately for it.
@@ -61,17 +153,20 @@ FastAPI (`fast-backend`) has no `.env` of its own — it reads `backend/.env` di
 be set in `backend/.env` and match the password in `DATABASE_URL`.
 Then run from the repository root:
 ```
-docker compose --env-file backend/.env -f backend/docker-compose.yml up --build
+docker compose --env-file backend/.env -f backend/docker-compose.yml up --build --remove-orphans
 ```
 Production settings now refuse to start with sample secrets, an invalid Aadhaar key, SQLite, a weak
 PostgreSQL password, localhost-only hosts, an HTTP `SITE_URL`, or the default/placeholder admin path.
 Set `REDIS_CACHE_URL` to a Redis instance reachable by every backend replica; DRF throttles and shared
 cache locks use it; public STRE metadata is cached for 30 seconds. Terminate HTTPS at the public load
-balancer and forward `X-Forwarded-Proto: https`. The Nginx origin accepts requests only from
-Cloudflare's published IPv4/IPv6 ranges (plus loopback for its health check), so keep the site's DNS
-proxied through Cloudflare and keep `allow` entries in `nginx.conf.template` synchronized with
-https://www.cloudflare.com/ips/. At the hosting firewall/security-group level, also allow inbound
-port 80 only from Cloudflare's ranges where possible.
+balancer and forward `X-Forwarded-Proto: https`. Traefik publishes port 80, discovers only
+labelled application services through the restricted Docker socket proxy, and accepts requests only
+from Cloudflare's published IPv4/IPv6 ranges (plus loopback for its health check). Keep the site's
+DNS proxied through Cloudflare and keep the Cloudflare CIDRs in `docker-compose.yml` synchronized
+with https://www.cloudflare.com/ips/. Traefik trusts forwarded headers only from those Cloudflare
+addresses. At the hosting firewall/security-group level, also allow inbound port 80 only from
+Cloudflare's ranges where possible. Django static files are served by a private Nginx container;
+only Traefik is published to the host.
 Outgoing email uses GoDaddy Professional Email SMTP by default (`smtpout.secureserver.net:465` with SSL). Set
 `EMAIL_HOST_USER=admin@oshitech.in` and store the Titan mailbox password in `EMAIL_HOST_PASSWORD`
 through the hosting provider's secret settings. Do not commit the password. Production refuses to start
@@ -79,15 +174,18 @@ without authenticated SMTP settings; local development falls back to console ema
 The admin email tool permits Super Admins to send one message to one address, while School Admins can
 send only to active accounts in their own school. Requests are limited to 10 per admin per hour and audited.
 STRE Admin announcements remain scoped to STRE candidates through the existing Email Center.
-Only Nginx's port 80 is published publicly; frontend, backend, database, Redis, Celery worker and
-Celery Beat stay on the internal network. Uptime Kuma and Netdata bind only to loopback at
+Only Traefik's port 80 is published publicly; frontend, backend, database, Redis, Celery worker and
+Celery Beat stay on private Docker networks. Uptime Kuma and Netdata bind only to loopback at
 `127.0.0.1:3001` and `127.0.0.1:19999` by default (change `UPTIME_KUMA_PORT` and `NETDATA_PORT`
 to use other local ports). On a remote server, access them through SSH tunnels; create Uptime Kuma
-monitors for the public site and `/api/health/`. Netdata collects Linux host CPU, memory, processes, disk and network metrics, plus per-container CPU,
-memory, network and filesystem usage. It uses host networking for complete system metrics; both the
-dashboard and a read-only Docker socket proxy are bound to loopback. The proxy is restricted to
-container endpoints, and anonymous telemetry is disabled. Host filesystem mounts are read-only; do
-not publish either monitoring port to the public internet. For example, use
+monitors for the public site and `/api/health/`. Netdata uses the permitted Docker API for
+per-container metrics; this Compose service is not configured for complete host-level monitoring.
+Its dashboard is published only on loopback. The read-only
+Docker socket proxy has no published host port and is attached only to the isolated internal
+`docker_api` network shared with Traefik and Netdata; application containers are not attached to
+that network. The proxy is restricted to container endpoints, and anonymous telemetry is disabled.
+Host filesystem mounts are read-only; do not publish either monitoring port to the public internet.
+For example, use
 `ssh -L 19999:127.0.0.1:19999 user@server` and
 open `http://127.0.0.1:19999` locally. On Docker Desktop for Windows, host charts represent the
 Docker Linux VM rather than the Windows host. Celery processes STRE bulk-email batches, and Beat queues
@@ -106,7 +204,9 @@ Migrations run once before the replicas start.
 ## Performance defaults
 - The frontend image runs `npm run build` and `next start`, not the development server.
 - FastAPI runs two Uvicorn workers per container; scale containers after checking CPU and memory.
-- Nginx enables gzip, upstream keep-alive, and a one-hour browser cache for Django static files.
+- Traefik discovers labelled services for load balancing, enables compression, and keeps the
+  Cloudflare-only origin policy; the private Nginx static-files service caches Django static files
+  for one hour.
 - Redis holds shared auth-session state, throttling counters, short-lived coordination locks, and the Celery broker queue.
 - Redis caches only public STRE metadata for 30 seconds; do not cache authorization/permission results without versioned invalidation.
 - Fee invoice lists and summaries aggregate payment totals in SQL instead of issuing payment queries per invoice.
@@ -115,8 +215,9 @@ Migrations run once before the replicas start.
 - Optional Sentry error reporting is wired for Django, FastAPI, and Next.js. Set `SENTRY_DSN` in the backend and FastAPI environment files, and `NEXT_PUBLIC_SENTRY_DSN` in `backend/.env` before building. Event configuration excludes request bodies, cookies, authorization headers, and query strings.
 
 The API already has shared Redis-backed rate limits, login lockout, HTTPS redirect, secure cookies, and HSTS.
-Nginx gzip is enabled; a Cloudflare CDN/WAF and origin TLS certificate still require the domain owner to
-configure the external Cloudflare zone and HTTPS proxy. Do not cache `/api/` responses at the CDN.
+Traefik listens on HTTP at the origin because HTTPS is expected to terminate at Cloudflare. A
+Cloudflare CDN/WAF and origin TLS certificate still require the domain owner to configure the
+external Cloudflare zone and HTTPS proxy. Do not cache `/api/` responses at the CDN.
 
 PgBouncer is not enabled until PostgreSQL connection metrics show a need; extra pooling can complicate
 transactions and migrations. Fail2ban is a host-level control, not a Compose service, and should only be
@@ -164,6 +265,42 @@ Private API views default to authentication. Login, refresh, health, public noti
 payment webhooks, and verification/lookups intentionally remain anonymous and retain their own CAPTCHA,
 Turnstile, OTP, signature or rate-limit controls.
 
+## Online school fees
+
+A linked parent can pay the outstanding INR balance from the Family Overview. Verified payments appear in
+the school's existing payment ledger and the parent receives a printable receipt. Online checkout opens on
+Cashfree, and the backend verifies the amount and currency before recording the payment. Signed webhooks
+and Celery Beat reconcile checkout attempts when the parent closes the browser.
+
+Apply the campus migration and set `SCHOOL_FEE_CASHFREE_ACCOUNTS` in the backend environment. The JSON
+maps each school UUID to the credentials for that school's own Cashfree account. Start in sandbox.
+
+```dotenv
+SCHOOL_FEE_CASHFREE_ACCOUNTS='{"<school-uuid>":{"mode":"sandbox","app_id":"<app-id>","secret_key":"<secret-key>"}}'
+```
+
+Use the approved public HTTPS frontend origin as `SITE_URL`. Cashfree sends events to
+`/api/v1/fee-checkouts/cashfree-webhook/` on that origin. Keep the credentials for a school's current
+merchant available while its orders are still open. An empty `{}` keeps the checkout disabled.
+
+### Fee refunds, corrections and collection export
+
+School admins can record an offline refund or reverse an incorrect payment under **Fee Payments**.
+For online payments, complete the refund in Cashfree and use **Verify Cashfree refund** with its merchant
+refund ID. Oshitech verifies the original payment, refund status, amount and currency before entering
+the adjustment. The original receipt remains available with the adjustment history and net amount.
+
+In **Fees Overview**, choose a date range and download the collection CSV. Each payment appears on its
+payment date and each adjustment appears as a negative amount on its effective date. Apply migration
+`campus.0005_fee_adjustment` before deploying these changes.
+
+## School office and family controls
+
+- **Accounts Staff** can record payments, verify open checkouts and download fee reports for their assigned school. School admins create staff logins from **Accounts Staff**. Refunds and fee configuration require a school or platform admin.
+- **Fees Overview** exports pending balances by class. **Attendance → Monthly summary** exports the selected classroom and month. Both CSVs open in Excel.
+- **Student Documents** records document verification with the school's file reference. Withdrawal disables the student login and ID card. Issued Transfer and Bonafide Certificates have their own reference numbers and print views.
+- School Admin and Super Admin can enable an authenticator from **My Profile**. Save the one-time recovery codes during setup. Keep the Django `SECRET_KEY` available because it protects stored authenticator secrets. Use the Django-backed Oshitech portal to sign in to an enrolled account.
+- Parents receive fee reminders at their registered email address three days before the due date and again on the due date if the balance is still outstanding. Reminders also appear in the portal. Email delivery uses the configured SMTP account and requires Celery worker and Beat. Apply the latest accounts, core, campus and students migrations before running the updated services.
+
 ## Next steps
-Server-side PDFs (Celery), 2FA for admins/teachers, online payment for school fees, SMS/WhatsApp alerts,
-S3 storage for uploads.
+Server-side PDFs (Celery) and S3 storage for uploads.

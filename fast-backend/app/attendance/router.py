@@ -16,6 +16,7 @@ from app.attendance.models import Attendance
 from app.attendance.schemas import AttendanceMarkIn, AttendanceOut, AttendanceSummaryOut
 from app.core.audit import log_action
 from app.core.crud_base import check_roles
+from app.core.csv_export import csv_download
 from app.core.deps import AuthenticatedUser, get_current_user, get_db_session
 from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, paginate
@@ -161,14 +162,14 @@ async def mark_attendance(
     return {"saved": saved, "detail": f"Attendance saved for {saved} students."}
 
 
-@router.get("/summary/", response_model=list[AttendanceSummaryOut])
-async def attendance_summary(
-    classroom: uuid.UUID | None = None,
-    current: AuthenticatedUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db_session),
-):
-    check_roles(current, READ_ROLES)
+async def _summary_rows(
+    db: AsyncSession, current: AuthenticatedUser, classroom: uuid.UUID | None, from_: date_type | None, to: date_type | None,
+) -> list[dict]:
     stmt = await _base_stmt(current, db)
+    if from_:
+        stmt = stmt.where(Attendance.date >= from_)
+    if to:
+        stmt = stmt.where(Attendance.date <= to)
     if current.user.role != Role.STUDENT.value:
         if not classroom:
             raise ApiError(400, {"classroom": ["Select a classroom."]})
@@ -203,6 +204,40 @@ async def attendance_summary(
             "percentage": round(attended * 100 / total, 1) if total else None,
         })
     return results
+
+
+@router.get("/summary/", response_model=list[AttendanceSummaryOut])
+async def attendance_summary(
+    classroom: uuid.UUID | None = None,
+    from_: date_type | None = Query(None, alias="from"),
+    to: date_type | None = None,
+    current: AuthenticatedUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    check_roles(current, READ_ROLES)
+    return await _summary_rows(db, current, classroom, from_, to)
+
+
+@router.get("/monthly-csv/")
+async def attendance_monthly_csv(
+    classroom: uuid.UUID | None = None,
+    from_: date_type | None = Query(None, alias="from"),
+    to: date_type | None = None,
+    current: AuthenticatedUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Registered BEFORE /{attendance_id}/ — literal-before-parameterized, same
+    reasoning used throughout this codebase. Matches AttendanceViewSet.monthly_csv()."""
+    check_roles(current, MARK_ROLES)
+    if not from_ or not to or from_ > to or (from_.year, from_.month) != (to.year, to.month):
+        raise ApiError(400, "Select a valid date range within one month.")
+    rows = await _summary_rows(db, current, classroom, from_, to)
+    keys = ("admission_no", "roll_no", "student_name", "present", "absent", "late", "leave", "total", "percentage")
+    return csv_download(
+        f"attendance-{from_:%Y-%m}.csv",
+        ["Admission no.", "Roll no.", "Student", "Present", "Absent", "Late", "Leave", "Recorded days", "Attendance (%)"],
+        ([row[key] for key in keys] for row in rows),
+    )
 
 
 @router.get("/{attendance_id}/", response_model=AttendanceOut)

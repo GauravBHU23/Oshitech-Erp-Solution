@@ -6,9 +6,7 @@ writes custom create/update/list/retrieve/destroy routes directly, matching
 TenantModelViewSet's tenant-scoping/role-gating/audit-logging behavior by hand.
 
 Public directory + photo-serving (PublicTeacherDirectoryView/PublicTeacherPhotoView)
-is ported minus the actual photo byte-serving endpoint (core/files.py — a shared
-streaming/magic-byte helper — is a deferred follow-up, per explicit user decision);
-the photo_url field is still returned, just points at a route not live yet.
+are both ported, including the photo byte-serving endpoint.
 
 Route order matters here: Starlette matches routes in registration order, and
 "/teachers/{teacher_id}/" would otherwise swallow literal paths like
@@ -20,6 +18,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from fastapi.responses import Response as RawResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,7 +36,8 @@ from app.core.roles import ADMIN_ONLY, STAFF_ROLES, Role
 from app.core.security.password_validation import validate_password_strength
 from app.core.security.passwords import hash_password
 from app.core.security.rate_limit import shared_ip_rate_limit
-from app.students.models import Student
+from app.students.models import ParentStudentLink, Student
+from app.students.service import issue_id_card
 from app.teachers.models import Teacher, TeacherRating
 from app.teachers.schemas import TeacherCreate, TeacherOut, TeacherRatingSubmissionIn, TeacherUpdate
 
@@ -109,6 +109,10 @@ async def create_teacher(
         await db.rollback()
         raise ApiError(400, "A record with these details already exists.")
 
+    # Matches Django's post_save signal: a new Teacher automatically gets an ID
+    # card (apps/students/signals.py's teacher_joined).
+    await issue_id_card(db, school_id=school_id, teacher_id=teacher.id)
+
     await log_action(db, request, "create", user_id=current.user.id, model_name=MODEL_NAME, object_id=teacher.id, school_id=school_id)
     await db.refresh(teacher, attribute_names=["user"])
     return teacher
@@ -175,6 +179,40 @@ async def public_teacher_directory(
     next_url = str(request.url.include_query_params(page=page_no + 1)) if page_no < last_page else None
     previous_url = str(request.url.include_query_params(page=page_no - 1)) if page_no > 1 else None
     return {"count": total, "next": next_url, "previous": previous_url, "results": results}
+
+
+@router.get(
+    "/teachers/directory/{teacher_id}/photo/",
+    dependencies=[Depends(shared_ip_rate_limit(scope="public_media", limit=240, window_seconds=60))],
+)
+async def public_teacher_photo(teacher_id: uuid.UUID, db: AsyncSession = Depends(get_db_session)):
+    """Matches PublicTeacherPhotoView — AllowAny, no auth."""
+    from app.schools.models import School
+
+    row = (
+        await db.execute(
+            select(Teacher, User).join(User, User.id == Teacher.user_id).join(School, School.id == Teacher.school_id).where(
+                Teacher.id == teacher_id, Teacher.is_active.is_(True), Teacher.is_public.is_(True),
+                User.is_active.is_(True), School.is_active.is_(True),
+            )
+        )
+    ).first()
+    if row is None:
+        raise ApiError(404, "Not found.")
+    _, user = row
+    if not user.profile_photo:
+        raise ApiError(404, "Not found.")
+
+    from pathlib import Path
+
+    from app.config import get_settings
+
+    extension = user.profile_photo.rsplit(".", 1)[-1].lower()
+    content_type = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp"}.get(extension, "application/octet-stream")
+    file_path = Path(get_settings().media_root) / user.profile_photo
+    if not file_path.is_file():
+        raise ApiError(404, "Not found.")
+    return RawResponse(content=file_path.read_bytes(), media_type=content_type)
 
 
 # ---------- Student: my teacher ratings ----------
@@ -273,6 +311,43 @@ async def submit_teacher_rating(
         status_code=201 if created else 200,
         content={"id": str(existing.id), "rating": existing.rating, "feedback": existing.feedback},
     )
+
+
+# ---------- Parent: teachers of linked children (for booking appointments) ----------
+
+@router.get("/teachers/my-children-teachers/")
+async def my_children_teachers(
+    current: AuthenticatedUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    if current.user.role != Role.PARENT.value:
+        raise ApiError(403, "Only parents can list their children's teachers.")
+    classroom_ids = (await db.execute(
+        select(Student.classroom_id)
+        .join(ParentStudentLink, ParentStudentLink.student_id == Student.id)
+        .where(
+            ParentStudentLink.parent_id == current.user.id,
+            ParentStudentLink.is_active.is_(True),
+            Student.is_active.is_(True),
+            Student.classroom_id.isnot(None),
+        )
+    )).scalars().all()
+    if not classroom_ids:
+        return []
+    teachers = (await db.execute(
+        select(Teacher)
+        .options(selectinload(Teacher.user))
+        .join(TeachingAssignment, TeachingAssignment.teacher_id == Teacher.id)
+        .where(TeachingAssignment.classroom_id.in_(classroom_ids), Teacher.is_active.is_(True))
+        .distinct()
+    )).scalars().all()
+    return [
+        # "id" must be the accounts_user id (not the Teacher row's own id) since callers
+        # feed it straight into POST /parent-teacher-appointments/ as `teacher`, which is
+        # an FK to accounts_user.
+        {"id": str(teacher.user_id), "name": f"{teacher.user.first_name} {teacher.user.last_name}".strip() or teacher.user.email}
+        for teacher in teachers
+    ]
 
 
 # ---------- Admin: all ratings ----------
