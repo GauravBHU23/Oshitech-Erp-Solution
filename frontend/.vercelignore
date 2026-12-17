@@ -1,0 +1,8 @@
+node_modules
+.next
+.next-audit
+.next-prod
+.next-release
+.next-review
+*.tsbuildinfo
+next-env.d.ts

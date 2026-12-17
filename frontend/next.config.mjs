@@ -94,4 +94,4 @@ const nextConfig = {
   },
 };
 
-export default withSentryConfig(nextConfig, { silent: true });
+export default withSentryConfig(nextConfig, { silent: true, tunnelRoute: false });
