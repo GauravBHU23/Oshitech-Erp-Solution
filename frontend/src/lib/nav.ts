@@ -36,7 +36,7 @@ const leaves = m("leave-requests", "Leave Requests");
 const feesOverview: NavItem = { href: "/fees", label: "Fees Overview" };
 const myFees: NavItem = { href: "/fees", label: "My Fees" };
 const studentRecords: NavItem = { href: "/student-records", label: "Student Documents" };
-const accountsStaff: NavItem = { href: "/accounts-staff", label: "Accounts Staff" };
+const accountsStaff: NavItem = { href: "/accounts-staff", label: "Fee Accountant Logins" };
 const communication: NavItem = { href: "/communication", label: "Communication Hub" };
 const libraryBooks: NavItem = m("library-books", "Library Catalogue");
 const libraryLoans: NavItem = m("library-loans", "Library Issue / Return");
@@ -50,8 +50,8 @@ export function navFor(role: Role): NavItem[] {
       return [
         dash,
         m("schools", "Schools"),
-        m("users", "People & Accounts"),
-        m("accounts", "Accounts & Access"),
+        m("users", "All Accounts Directory"),
+        m("accounts", "Student & Teacher Approvals"),
         m("academic-years", "Academic Years"),
         m("courses", "Courses"),
         m("subjects", "Subjects"),
@@ -87,8 +87,8 @@ export function navFor(role: Role): NavItem[] {
       return [
         dash,
         m("schools", "School Profile"),
-        m("accounts", "Accounts & Access"),
-        m("users", "People & Accounts"),
+        m("accounts", "Student & Teacher Approvals"),
+        m("users", "All Accounts Directory"),
         m("academic-years", "Academic Years"),
         m("courses", "Courses"),
         m("subjects", "Subjects"),
@@ -119,17 +119,16 @@ export function navFor(role: Role): NavItem[] {
         passwordReset,
       ];
     case "teacher":
-      return [dash, m("teaching-assignments", "My Classes & Subjects"), m("classrooms", "My Classrooms"), m("students", "My Students"), attendance, idCards, weekly, homework, libraryLoans, notices, communication, leaves, m("exams", "My Exams"), m("schedules", "Exam Schedule"), marksEntry, m("results", "Marks Entry"), reportCards, profile, passwordReset];
+      return [dash, m("teaching-assignments", "My Classes & Subjects"), m("classrooms", "My Classrooms"), m("students", "My Students"), attendance, idCards, weekly, homework, libraryLoans, notices, communication, leaves, m("exams", "My Exams"), m("schedules", "Exam Schedule"), marksEntry, m("results", "Review Marks"), reportCards, profile, passwordReset];
     case "exam_controller":
-      return [dash, m("exams", "Exams"), m("schedules", "Exam Schedule"), cards, m("results", "Results"), marksEntry, reportCards, m("students", "Students"), idCards, notices, weekly, leaves, profile, passwordReset];
+      return [dash, m("exams", "Exams"), m("schedules", "Exam Schedule"), cards, m("results", "Review Marks"), marksEntry, reportCards, m("students", "Students"), idCards, notices, weekly, leaves, profile, passwordReset];
     case "stre_admin":
-      return [dash, { href: "/stre-admin/registrations", label: "STRE Registrations" }, { href: "/stre-admin/results", label: "Results & Merit" }, { href: "/stre-admin/support", label: "STRE Support" }, m("stre-notices", "STRE Notices"), m("stre-exams", "Exams & Fees"), m("stre-exam-slots", "Exam Slots"), { href: "/stre-admin/questions", label: "Online Exam Question Bank" }, m("stre-subjects", "STRE Subjects"), profile, passwordReset];
+      return [dash, { href: "/stre-admin/registrations", label: "STRE Registrations" }, { href: "/stre-admin/results", label: "Results & Merit" }, { href: "/stre-admin/feedback", label: "Exam Feedback" }, { href: "/stre-admin/support", label: "STRE Support" }, m("stre-notices", "STRE Notices"), m("stre-exams", "Exams & Fees"), m("stre-exam-slots", "Exam Slots"), { href: "/stre-admin/questions", label: "Online Exam Question Bank" }, m("stre-subjects", "STRE Subjects"), profile, passwordReset];
     case "student":
-      return [dash, m("students", "Student record"), myIdCard, myAttendance, myTimetable, homework, libraryLoans, notices, myFees, { href: "/manage/leave-requests", label: "Leave Applications" }, m("teacher-feedback", "Rate Teachers"), m("exams", "Exams"), m("schedules", "Exam Schedule"), cards, m("results", "My Results"), myReportCard, profile, passwordReset];
+      return [dash, m("students", "My Student Details"), myIdCard, myAttendance, myTimetable, homework, libraryLoans, notices, myFees, { href: "/manage/leave-requests", label: "Leave Applications" }, m("teacher-feedback", "Rate Teachers"), m("exams", "Exams"), m("schedules", "Exam Schedule"), cards, m("results", "My Results"), myReportCard, profile, passwordReset];
     case "parent":
       // Communication Hub is available to parents as a read-only inbox.
       return [parentDash, parentIdCards, parentAdmitCards, communication, { href: "/appointments", label: "Parent-Teacher meetings" }, profile, passwordReset];
-      return [parentDash, parentIdCards, parentAdmitCards, { href: "/appointments", label: "Parent–Teacher meetings" }, profile, passwordReset];
   }
 }
 
@@ -157,7 +156,7 @@ export function navGroupsFor(role: Role): { dashboard: NavItem; groups: NavGroup
     return {
       dashboard,
       groups: [
-        group("School & People", "users", ["Schools", "School Profile", "Accounts & Access", "People & Accounts", "Teachers", "Students", "Student Documents", "Accounts Staff", "Parent Access", "Import Students", "ID Cards", "Attendance", "Exam Controllers"]),
+        group("School & People", "users", ["Schools", "School Profile", "Student & Teacher Approvals", "All Accounts Directory", "Teachers", "Students", "Student Documents", "Fee Accountant Logins", "Parent Access", "Import Students", "ID Cards", "Attendance", "Exam Controllers"]),
         group("Academics", "book", ["Academic Years", "Courses", "Subjects", "Classrooms", "Teacher Assignments", "Promote Students"]),
         group("Examinations", "exam", ["Exams", "Exam Schedule", "Admit Cards", "Results", "Bulk Marks Entry", "Report Cards"]),
         group("Campus", "calendar", ["Notice Board", "Weekly Timetable", "Timetable Setup", "Homework", "Communication Hub", "Leave Requests", "Library Catalogue", "Library Issue / Return"]),
@@ -172,20 +171,20 @@ export function navGroupsFor(role: Role): { dashboard: NavItem; groups: NavGroup
     return { dashboard, groups: [
       group("Teaching", "teacher", ["My Classes & Subjects", "My Classrooms", "My Students", "Attendance", "ID Cards"]),
       group("Campus", "calendar", ["Weekly Timetable", "Homework", "Notice Board", "Communication Hub", "Leave Requests", "Library Issue / Return"]),
-      group("Examinations", "exam", ["My Exams", "Exam Schedule", "Bulk Marks Entry", "Marks Entry", "Report Cards"]),
+      group("Examinations", "exam", ["My Exams", "Exam Schedule", "Bulk Marks Entry", "Review Marks", "Report Cards"]),
       group("My Account", "settings", ["My Profile", "Password Reset"]),
     ] };
   }
   if (role === "accountant") return { dashboard, groups: [group("Fees", "wallet", ["Fees Overview", "Fee Invoices", "Fee Payments"]), group("My Account", "settings", ["My Profile", "Password Reset"])] };
   if (role === "stre_admin") {
     return { dashboard, groups: [
-      group("Talent Exam (STRE)", "award", ["STRE Registrations", "Results & Merit", "STRE Support", "STRE Notices", "Exams & Fees", "Exam Slots", "STRE Subjects"]),
+      group("Talent Exam (STRE)", "award", ["STRE Registrations", "Results & Merit", "Exam Feedback", "STRE Support", "STRE Notices", "Exams & Fees", "Exam Slots", "Online Exam Question Bank", "STRE Subjects"]),
       group("My Account", "settings", ["My Profile", "Password Reset"]),
     ] };
   }
   if (role === "exam_controller") {
     return { dashboard, groups: [
-      group("Examination Desk", "exam", ["Exams", "Exam Schedule", "Admit Cards", "Results", "Bulk Marks Entry", "Report Cards"]),
+      group("Examination Desk", "exam", ["Exams", "Exam Schedule", "Admit Cards", "Review Marks", "Bulk Marks Entry", "Report Cards"]),
       group("Students", "student", ["Students", "ID Cards"]),
       group("Campus", "calendar", ["Notice Board", "Weekly Timetable", "Leave Requests"]),
       group("My Account", "settings", ["My Profile", "Password Reset"]),
@@ -193,7 +192,7 @@ export function navGroupsFor(role: Role): { dashboard: NavItem; groups: NavGroup
   }
   if (role === "parent") return { dashboard: parentDash, groups: [group("Family", "users", ["Family Overview", "Children’s ID Cards", "Children’s Admit Cards"]), group("My Account", "settings", ["My Profile", "Password Reset"])] };
   return { dashboard, groups: [
-    group("My Learning", "book", ["Student record", "My ID Card", "My Attendance", "My Timetable", "Homework", "Library Issue / Return", "Notice Board", "Leave Applications", "Rate Teachers"]),
+    group("My Learning", "book", ["My Student Details", "My ID Card", "My Attendance", "My Timetable", "Homework", "Library Issue / Return", "Notice Board", "Leave Applications", "Rate Teachers"]),
     group("Fees", "wallet", ["My Fees"]),
     group("Examinations", "exam", ["Exams", "Exam Schedule", "Admit Cards", "My Results", "My Report Card"]),
     group("My Account", "settings", ["My Profile", "Password Reset"]),
@@ -212,12 +211,12 @@ export function dashCardsFor(role: Role): DashCard[] {
     case "accountant":
       return [c("Fee invoices", "/fee-invoices/", "/manage/fee-invoices"), c("Fee payments", "/fee-payments/", "/manage/fee-payments")];
     case "super_admin":
-      return [c("Schools", "/schools/", "/manage/schools"), c("People & Accounts", "/auth/users/", "/manage/users")];
+      return [c("Schools", "/schools/", "/manage/schools"), c("All Accounts Directory", "/auth/users/", "/manage/users")];
     case "school_admin":
       return [
         c("Teachers", "/teachers/", "/manage/teachers"),
         c("Students", "/students/", "/manage/students"),
-        c("People & Accounts", "/auth/users/", "/manage/users"),
+        c("All Accounts Directory", "/auth/users/", "/manage/users"),
         c("Classes", "/academics/courses/", "/manage/courses"),
         c("Exams", "/exams/exams/", "/manage/exams"),
         c("ID Cards issued", "/id-cards/", "/id-cards"),

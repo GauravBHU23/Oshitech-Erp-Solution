@@ -39,17 +39,17 @@ function CollectionExport() {
     }
   }
 
-  return <form onSubmit={(event) => void download(event)} className="rounded-2xl border border-slate-200 bg-white p-4">
+  return <form onSubmit={(event) => void download(event)} className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
     <div className="flex flex-wrap items-end gap-3">
-      <label className="text-xs font-medium text-slate-700">From
-        <input className="input mt-1" type="date" required value={start} max={end} onChange={(event) => setStart(event.target.value)} />
+      <label className="text-xs font-medium text-slate-600">From
+        <input className="input mt-1.5" type="date" required value={start} max={end} onChange={(event) => setStart(event.target.value)} />
       </label>
-      <label className="text-xs font-medium text-slate-700">To
-        <input className="input mt-1" type="date" required value={end} min={start} onChange={(event) => setEnd(event.target.value)} />
+      <label className="text-xs font-medium text-slate-600">To
+        <input className="input mt-1.5" type="date" required value={end} min={start} onChange={(event) => setEnd(event.target.value)} />
       </label>
       <button type="submit" className="btn-ghost" disabled={busy}>{busy ? "Downloading…" : "Download collection CSV"}</button>
     </div>
-    {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+    {error && <p role="alert" className="mt-2 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
   </form>;
 }
 
@@ -96,9 +96,9 @@ export default function FeesPage() {
         {isStudent ? <Stat label="Overdue invoices" value={String(summary?.overdue ?? 0)} /> : <Stat label="Net collected this month" value={rupees(collection?.this_month)} />}
       </section>
       {!isStudent && <CollectionExport />}
-      {!isStudent && <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4">
-        <label className="text-xs font-medium text-slate-700">Class
-          <select className="input mt-1" value={classLevel} onChange={(event) => setClassLevel(event.target.value)}>
+      {!isStudent && <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+        <label className="text-xs font-medium text-slate-600">Class
+          <select className="input mt-1.5" value={classLevel} onChange={(event) => setClassLevel(event.target.value)}>
             <option value="">All classes</option>
             {Array.from({ length: 12 }, (_, index) => index + 1).map((level) => <option key={level} value={level}>Class {level}</option>)}
           </select>
@@ -107,7 +107,10 @@ export default function FeesPage() {
       </div>}
 
       <section className="rounded-2xl border border-slate-200/80 bg-white shadow-sm">
-        <h2 className="border-b border-slate-100 px-5 py-4 text-sm font-semibold text-slate-900">{isStudent ? "My invoices" : "Overdue invoices"}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
+          <h2 className="text-sm font-semibold text-slate-900">{isStudent ? "My invoices" : "Overdue invoices (preview)"}</h2>
+          {!isStudent && <Link href="/manage/fee-invoices" className="text-xs font-semibold text-indigo-600 hover:text-indigo-700">View all invoices →</Link>}
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[560px] text-left text-sm">
             <thead className="bg-slate-50/80 text-[10px] uppercase tracking-[0.12em] text-slate-500"><tr>{["Invoice", ...(isStudent ? [] : ["Student"]), "Fee", "Total", "Balance", "Due", "Status"].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr></thead>

@@ -6,6 +6,13 @@ import { ApiError, fetchAllFeeInvoices, fetchAllFeePayments, recordFeePayment } 
 import { EmptyText, ScreenShell, shellStyles, useScreenData } from "../student/ScreenShell";
 
 const MODES = ["cash", "upi", "card", "cheque", "bank_transfer"];
+const MODE_LABELS: Record<string, string> = {
+  cash: "Cash",
+  upi: "UPI",
+  card: "Card",
+  cheque: "Cheque",
+  bank_transfer: "Bank transfer",
+};
 
 async function load() {
   const [payments, ...groups] = await Promise.all([
@@ -77,7 +84,7 @@ export default function AccountantPaymentsScreen() {
           <TextInput style={styles.input} placeholder="Amount" placeholderTextColor={colors.textMuted} value={amount} onChangeText={setAmount} keyboardType="numeric" />
           <View style={styles.chipRow}>
             {MODES.map((m) => (
-              <Chip key={m} label={m} selected={mode === m} onPress={() => setMode(m)} />
+              <Chip key={m} label={MODE_LABELS[m] ?? m} selected={mode === m} onPress={() => setMode(m)} />
             ))}
           </View>
           <TextInput style={styles.input} placeholder="Reference (optional)" placeholderTextColor={colors.textMuted} value={reference} onChangeText={setReference} />
@@ -98,7 +105,7 @@ export default function AccountantPaymentsScreen() {
                 <Text style={shellStyles.listRowSecondary}>₹{p.amount}</Text>
               </View>
               <Text style={shellStyles.listRowSecondary}>
-                {p.receipt_no} · {p.mode} · {p.paid_on}
+                {p.receipt_no} · {MODE_LABELS[p.mode] ?? p.mode} · {p.paid_on}
               </Text>
             </View>
           ))}

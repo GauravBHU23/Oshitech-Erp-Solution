@@ -25,19 +25,30 @@ async def candidates(db: AsyncSession, exam: StreExam) -> list[StreRegistration]
 
 
 async def recompute_ranks(db: AsyncSession, exam: StreExam) -> None:
-    """Competition ranking: 95, 90, 90, 85 -> 1, 2, 2, 4. Absent / bina marks = rank nahi."""
+    """Competition ranking: 95, 90, 90, 85 -> 1, 2, 2, 4. Absent / bina marks = rank nahi.
+    Percentile = jitne % candidates is candidate ke marks ke barabar ya usse kam score kiye
+    (ties ko aadha-aadha baant kar) — standard competitive-exam definition (JEE/CAT style)."""
     results = (await db.execute(select(StreResult).where(StreResult.exam_id == exam.id))).scalars().all()
     scored = sorted((r for r in results if not r.is_absent and r.marks is not None), key=lambda r: r.marks, reverse=True)
+    total = len(scored)
     ranks: dict = {}
+    percentiles: dict = {}
     prev, rank = None, 0
     for position, r in enumerate(scored, start=1):
         if r.marks != prev:
             rank, prev = position, r.marks
         ranks[r.id] = rank
+    for r in scored:
+        below = sum(1 for other in scored if other.marks < r.marks)
+        equal = sum(1 for other in scored if other.marks == r.marks)
+        percentiles[r.id] = round((below + Decimal(equal) / 2) / total * 100, 2) if total else None
     for r in results:
-        new = ranks.get(r.id)
-        if r.rank != new:
-            r.rank = new
+        new_rank = ranks.get(r.id)
+        new_percentile = percentiles.get(r.id)
+        if r.rank != new_rank:
+            r.rank = new_rank
+        if r.percentile != new_percentile:
+            r.percentile = new_percentile
     await db.flush()
 
 
@@ -109,7 +120,8 @@ def result_payload(result: StreResult, reg: StreRegistration, exam: StreExam, ca
         "roll_no": reg.roll_no, "registration_no": reg.registration_no, "full_name": reg.full_name,
         "exam_title": exam.title, "exam_date": exam.exam_date, "total_marks": exam.total_marks,
         "marks": None if result.marks is None else float(result.marks), "is_absent": result.is_absent,
-        "rank": result.rank, "percentage": result.percentage(exam), "award": result.award(exam),
+        "rank": result.rank, "percentile": None if result.percentile is None else float(result.percentile),
+        "percentage": result.percentage(exam), "award": result.award(exam),
         "candidates": candidate_count,
     }
     if full:

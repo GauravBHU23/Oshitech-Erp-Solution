@@ -8,6 +8,7 @@ import Icon from "@/components/Icon";
 import Modal from "@/components/Modal";
 import Spinner from "@/components/Spinner";
 import StreEmailCenter from "@/components/StreEmailCenter";
+import StreSnapshotGallery from "@/components/StreSnapshotGallery";
 import StreEditRegistration from "@/components/StreEditRegistration";
 
 const STATUSES = [
@@ -253,6 +254,8 @@ export default function StreRegistrationsPage() {
               <Detail label="Subject" value={selected.subject} />
               <Detail label="Email" value={selected.email} />
               <Detail label="Mobile" value={selected.mobile} />
+              <Detail label="Date of birth" value={selected.date_of_birth ? formatDate(String(selected.date_of_birth)) : ""} />
+              <Detail label="Candidate portal login" value={selected.login_enabled ? "Enabled" : "Disabled"} />
               <Detail label="Aadhaar" value={selected.aadhaar_number} />
               <Detail label="Roll no." value={selected.roll_no} />
               <Detail label="Subject interest" value={selected.subject_interest} />
@@ -263,6 +266,7 @@ export default function StreRegistrationsPage() {
               <Detail label="Paid on" value={selected.paid_at ? formatDate(selected.paid_at) : ""} />
               <Detail label="Registered on" value={formatDate(selected.created_at)} />
             </dl>
+            <StreSnapshotGallery key={selected.id} registration={String(selected.id)} />
             <div className="flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-3">
               <button className="resource-action-btn resource-action-btn--danger" disabled={!!busy} onClick={() => {
                 const paidWarning = selected.status === "paid" || selected.status === "admit_card_issued" ? "\n\n⚠️ This candidate has PAID the fee. Deleting removes the registration permanently (refund, if any, must be handled separately)." : "";

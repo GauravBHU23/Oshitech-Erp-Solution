@@ -9,21 +9,22 @@ import Spinner from "@/components/Spinner";
 import { STRE_CASTE_CATEGORIES, STRE_GENDERS, STRE_STATES, STRE_CLASS_LEVELS, streSchoolFieldLabel } from "@/lib/stre";
 
 const LABELS: Record<string, string> = {
-  first_name: "First Name", last_name: "Last Name", email: "Email", mobile: "Mobile", father_name: "Father's Name", gender: "Gender", caste_category: "Caste Category", state_code: "State", school_name: "School / College Name", class_level: "Qualification", address: "Address",
+  first_name: "First Name", last_name: "Last Name", email: "Email", mobile: "Mobile", date_of_birth: "Date Of Birth", father_name: "Father's Name", gender: "Gender", caste_category: "Caste Category", state_code: "State", school_name: "School / College Name", class_level: "Qualification", address: "Address",
   subject: "Subject", subject_interest: "Subject Interest", interests: "Hobbies & Interests", aim_of_life: "Aim Of Life",
-  aadhaar_number: "Aadhaar Number", photo: "Photo", signature: "Signature", admin_note: "Admin Note",
+  aadhaar_number: "Aadhaar Number", photo: "Photo", signature: "Signature", admin_note: "Admin Note", login_enabled: "Candidate Portal Login",
 };
 
 /** STRE admin: candidate ki galti theek karne ka form. */
 export default function StreEditRegistration({ reg, onSaved, onCancel }: { reg: Row; onSaved: (r: Row) => void; onCancel: () => void }) {
   const [v, setV] = useState<Record<string, string>>({
-    first_name: reg.first_name ?? "", last_name: reg.last_name ?? "", email: reg.email ?? "", mobile: reg.mobile ?? "",
+    first_name: reg.first_name ?? "", last_name: reg.last_name ?? "", email: reg.email ?? "", mobile: reg.mobile ?? "", date_of_birth: reg.date_of_birth ?? "",
     father_name: reg.father_name ?? "", gender: reg.gender ?? "", caste_category: reg.caste_category ?? "", state_code: reg.state_code ?? "", school_name: reg.school_name ?? "", class_level: reg.class_level ?? "", address: reg.address ?? "", subject: reg.subject ?? "", subject_interest: reg.subject_interest ?? "",
     interests: (reg.interests ?? []).join(", "), aim_of_life: reg.aim_of_life ?? "", aadhaar_number: "", admin_note: reg.admin_note ?? "",
   });
   const [photo, setPhoto] = useState<File | null>(null);
   const [signature, setSignature] = useState<File | null>(null);
   const [resend, setResend] = useState(reg.status === "admit_card_issued");
+  const [loginEnabled, setLoginEnabled] = useState(Boolean(reg.login_enabled));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
@@ -42,12 +43,16 @@ export default function StreEditRegistration({ reg, onSaved, onCancel }: { reg: 
     if (!v.interests.split(",").some((i) => i.trim())) e.interests = "Enter at least one interest.";
     if (v.aim_of_life.trim().length < 5) e.aim_of_life = "Write a few words.";
     if (v.aadhaar_number && !/^\d{12}$/.test(v.aadhaar_number)) e.aadhaar_number = "Aadhaar number must have exactly 12 digits.";
+    if (v.date_of_birth && new Date(v.date_of_birth) >= new Date()) e.date_of_birth = "Date of birth must be in the past.";
+    if (loginEnabled && !v.date_of_birth) e.date_of_birth = "Set the date of birth before enabling portal login (it is used as the password).";
     if (Object.keys(e).length) { setErrors(e); toast.error("Please correct the fields marked in red."); return; }
 
     const form = new FormData();
     for (const k of ["first_name", "last_name", "email", "mobile", "father_name", "gender", "caste_category", "state_code", "class_level", "school_name", "address", "subject", "subject_interest", "aim_of_life", "admin_note"]) form.append(k, v[k].trim());
     v.interests.split(",").map((i) => i.trim()).filter(Boolean).forEach((i) => form.append("interests", i));
     if (v.aadhaar_number) form.append("aadhaar_number", v.aadhaar_number);
+    if (v.date_of_birth) form.append("date_of_birth", v.date_of_birth);
+    form.append("login_enabled", loginEnabled ? "true" : "false");
     if (photo) form.append("photo", photo);
     if (signature) form.append("signature", signature);
     if (resend) form.append("resend_admit_card", "true");
@@ -85,6 +90,11 @@ export default function StreEditRegistration({ reg, onSaved, onCancel }: { reg: 
           <span className="mb-1 block font-medium text-slate-600">Mobile<span className="text-red-500"> *</span></span>
           <input className="input" type="tel" inputMode="tel" maxLength={14} value={v.mobile} onChange={(e) => set("mobile", cleanPhone(e.target.value))} />
           {errors.mobile && <span role="alert" className="field-error mt-1 block text-xs font-medium">{errors.mobile}</span>}
+        </label>
+        <label className={`block text-sm ${errors.date_of_birth ? "has-error" : ""}`}>
+          <span className="mb-1 block font-medium text-slate-600">Date of birth</span>
+          <input className="input" type="date" value={v.date_of_birth} onChange={(e) => set("date_of_birth", e.target.value)} />
+          {errors.date_of_birth && <span role="alert" className="field-error mt-1 block text-xs font-medium">{errors.date_of_birth}</span>}
         </label>
         {input("father_name", { maxLength: 150 })}
         <label className="block text-sm">
@@ -152,6 +162,10 @@ export default function StreEditRegistration({ reg, onSaved, onCancel }: { reg: 
       {reg.status === "admit_card_issued" && (
         <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={resend} onChange={(e) => setResend(e.target.checked)} />Email the updated admit card to the candidate</label>
       )}
+      <label className="flex items-center gap-2 text-sm text-slate-700">
+        <input type="checkbox" checked={loginEnabled} onChange={(e) => { setLoginEnabled(e.target.checked); setErrors((x) => ({ ...x, date_of_birth: "" })); }} />
+        Allow candidate portal login (registration no. + date of birth as password)
+      </label>
       <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
         <button type="button" className="btn-ghost" onClick={onCancel}>Cancel</button>
         <button className="btn-primary" disabled={busy}>{busy ? <><Spinner className="mr-2" />Saving…</> : "Save changes"}</button>

@@ -21,7 +21,7 @@ from apps.core.roles import Role
 from apps.core.tests import PW, User, make_school
 
 from . import security
-from .models import StreCaptcha, StreEmailLog, StreExam, StreExamSlot, StreRegistration, StreSubject
+from .models import StreCaptcha, StreEmailLog, StreExam, StreExamSlot, StreQuestion, StreQuestionOption, StreRegistration, StreSubject
 from .security import TURNSTILE_TEST_TOKEN, make_email_token
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
@@ -45,6 +45,7 @@ class StreBase(APITestCase):
     def form(self, **overrides):
         data = {
             "first_name": "Riya", "last_name": "Verma", "email": "riya@example.com", "mobile": "9876543210",
+            "date_of_birth": "2010-08-15",
             "father_name": "Mohan Verma", "gender": "female", "caste_category": "obc", "state_code": "9",
             "class_level": "8", "school_name": "Kendriya Vidyalaya BHU", "address": "12 Lanka Road, Varanasi 221005",
             "subject": "Mathematics", "subject_interest": "Algebra",
@@ -233,6 +234,45 @@ class StreFlowTests(StreBase):
         self.assertEqual(after["Content-Type"], "application/pdf")
         self.assertIn("attachment;", after["Content-Disposition"])
         self.assertTrue(after.content.startswith(b"%PDF-"))
+
+    def test_question_paper_pdf_only_for_paid_offline_candidates(self):
+        q = StreQuestion.objects.create(exam=self.exam, text="2 + 2 = ?", order=1)
+        StreQuestionOption.objects.create(question=q, text="3", order=1)
+        StreQuestionOption.objects.create(question=q, text="4", is_correct=True, order=2)
+
+        registration = self.register(exam_mode="offline").data
+        token = registration["access_token"]
+
+        # Not paid yet: no PDF
+        before = self.client.post("/api/v1/stre/question-paper/download/", {"token": token})
+        self.assertEqual(before.status_code, 400)
+
+        reg = StreRegistration.objects.get()
+        self.client.force_authenticate(self.stre_admin)
+        self.client.post(f"/api/v1/stre/admin/registrations/{reg.id}/mark-paid/", {})
+        self.client.force_authenticate(None)
+
+        after = self.client.post("/api/v1/stre/question-paper/download/", {"token": token})
+        self.assertEqual(after.status_code, 200)
+        self.assertEqual(after["Content-Type"], "application/pdf")
+        self.assertIn("attachment;", after["Content-Disposition"])
+        self.assertTrue(after.content.startswith(b"%PDF-"))
+        # The correct-answer flag must never leak into the PDF bytes.
+        self.assertNotIn(b"is_correct", after.content)
+
+    def test_question_paper_pdf_rejected_for_online_candidates(self):
+        q = StreQuestion.objects.create(exam=self.exam, text="2 + 2 = ?", order=1)
+        StreQuestionOption.objects.create(question=q, text="4", is_correct=True, order=1)
+        StreQuestionOption.objects.create(question=q, text="5", order=2)
+
+        registration = self.register(exam_mode="online").data
+        reg = StreRegistration.objects.get()
+        self.client.force_authenticate(self.stre_admin)
+        self.client.post(f"/api/v1/stre/admin/registrations/{reg.id}/mark-paid/", {})
+        self.client.force_authenticate(None)
+
+        response = self.client.post("/api/v1/stre/question-paper/download/", {"token": registration["access_token"]})
+        self.assertEqual(response.status_code, 400)
 
     def test_cannot_issue_admit_card_unpaid(self):
         self.register()
@@ -919,6 +959,13 @@ class StreUnpaidHiddenTests(StreBase):
         self.assertEqual(self.client.get("/api/v1/stre/admin/dashboard/").data["registrations"], 0)
 
 class StreClassLevelTests(StreBase):
+    def test_registration_starts_at_class_three(self):
+        for level in ("1", "2"):
+            self.assertIn("class_level", self.register(class_level=level).data)
+        response = self.register(class_level="3")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(StreRegistration.objects.get().class_level, "3")
+
     def test_class_required_and_shown(self):
         self.assertIn("class_level", self.register(class_level="").data)
         self.assertIn("class_level", self.register(class_level="13").data)
@@ -949,6 +996,406 @@ class StreStuckPaidTests(StreBase):
         self.assertTrue(reg.roll_no)
         self.assertFalse(any("admit card" in m.subject.lower() for m in mail.outbox))
 
+
+class StreExamEngineTests(StreBase):
+    """Online exam-taking: auto-grading, negative marking, floor-at-zero."""
+
+    def setUp(self):
+        super().setUp()
+        today = timezone.localdate()
+        self.exam.exam_date = today
+        self.exam.online_window_start = datetime.time(0, 0)
+        self.exam.online_window_end = datetime.time(23, 59)
+        self.exam.online_duration_minutes = 90
+        self.exam.save()
+        self.q1 = StreQuestion.objects.create(exam=self.exam, text="2 + 2 = ?", marks=Decimal("2"), order=1)
+        self.q1_correct = StreQuestionOption.objects.create(question=self.q1, text="4", is_correct=True, order=1)
+        self.q1_wrong = StreQuestionOption.objects.create(question=self.q1, text="5", order=2)
+        self.q2 = StreQuestion.objects.create(exam=self.exam, text="3 + 3 = ?", marks=Decimal("3"), order=2)
+        self.q2_correct = StreQuestionOption.objects.create(question=self.q2, text="6", is_correct=True, order=1)
+        self.q2_wrong = StreQuestionOption.objects.create(question=self.q2, text="7", order=2)
+
+    def _paid_online_token(self, checked=True):
+        token = self.register(exam_mode="online").data["access_token"]
+        reg = StreRegistration.objects.get()
+        self.client.force_authenticate(self.stre_admin)
+        self.client.post(f"/api/v1/stre/admin/registrations/{reg.id}/mark-paid/", {})
+        self.client.force_authenticate(None)
+        if checked:
+            self.assertEqual(self.client.post("/api/v1/stre/exam/system-check/", {"token": token}).status_code, 200)
+        return token
+
+    def test_system_check_required_and_expires(self):
+        from .models import StreExamSession
+
+        token = self._paid_online_token(checked=False)
+        endpoint = "/api/v1/stre/exam/"
+        self.assertEqual(self.client.post(endpoint + "start/", {"token": token}).status_code, 400)
+        self.assertEqual(self.client.post(endpoint + "system-check/", {"token": "wrong"}).status_code, 404)
+        check = self.client.post(endpoint + "system-check/", {"token": token})
+        self.assertEqual(check.data["status"], "not_started")
+        self.assertEqual(check.data["questions"], [])
+        session = StreExamSession.objects.get()
+        self.assertIsNotNone(session.system_check_passed_at)
+        self.assertIsNone(session.started_at)
+        self.assertEqual(self.client.post(endpoint + "submit/", {"token": token}).status_code, 400)
+        session.system_check_passed_at = timezone.now() - datetime.timedelta(minutes=11)
+        session.save()
+        self.assertEqual(self.client.post(endpoint + "start/", {"token": token}).status_code, 400)
+        self.client.post(endpoint + "system-check/", {"token": token})
+        self.assertEqual(self.client.post(endpoint + "start/", {"token": token}).data["status"], "in_progress")
+
+    def test_proctor_upload_and_private_review(self):
+        from PIL import Image
+        from .models import StreExamSession, StreProctorSnapshot
+
+        token = self._paid_online_token()
+        reg = StreRegistration.objects.get()
+        endpoint = "/api/v1/stre/exam/"
+        gallery = f"/api/v1/stre/admin/registrations/{reg.pk}/snapshots/"
+        buff = io.BytesIO()
+        Image.new("RGB", (24, 18), "blue").save(buff, "JPEG")
+        jpeg = buff.getvalue()
+
+        def upload(key=token, data=jpeg, content_type="image/jpeg"):
+            return self.client.post(endpoint + "snapshot/", {
+                "token": key, "image": SimpleUploadedFile("capture.jpg", data, content_type=content_type),
+            }, format="multipart")
+
+        self.assertEqual(upload().status_code, 404)
+        self.client.post(endpoint + "start/", {"token": token})
+        self.assertEqual(upload("wrong").status_code, 404)
+        self.assertEqual(upload(data=PNG).status_code, 400)
+        self.assertEqual(upload(data=jpeg[:25]).status_code, 400)
+        self.assertEqual(upload(content_type="text/plain").status_code, 400)
+        self.assertEqual(upload(data=jpeg + bytes(1024 * 1024)).status_code, 400)
+        self.assertEqual(upload().data, {"detail": "ok"})
+        self.assertEqual(upload().status_code, 429)
+        snap = StreProctorSnapshot.objects.get()
+        self.assertIn("/proctor-snapshot/", snap.image.name)
+        self.assertNotIn("snapshots", self.client.post(endpoint + "state/", {"token": token}).data)
+        self.assertIn(self.client.get(gallery).status_code, (401, 403))
+        self.assertIn(self.client.get(f"{gallery}{snap.pk}/").status_code, (401, 403))
+        session = StreExamSession.objects.get()
+        session.ends_at = timezone.now() - datetime.timedelta(seconds=1)
+        session.save()
+        self.assertEqual(upload().status_code, 404)
+        self.client.post(endpoint + "submit/", {"token": token})
+        self.assertEqual(upload().status_code, 404)
+        self.client.force_authenticate(self.stre_admin)
+        listing = self.client.get(gallery)
+        self.assertEqual(len(listing.data), 1)
+        response = self.client.get(listing.data[0]["url"])
+        self.assertEqual(response["Content-Type"], "image/jpeg")
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(b"".join(response.streaming_content), jpeg)
+        self.assertEqual(self.client.get(f"{gallery}{reg.pk}/").status_code, 404)
+
+    def test_no_negative_marking_wrong_answer_scores_zero(self):
+        token = self._paid_online_token()
+        self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q1.id), "selected_option_id": str(self.q1_correct.id)})
+        self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q2.id), "selected_option_id": str(self.q2_wrong.id)})
+        result = self.client.post("/api/v1/stre/exam/submit/", {"token": token}).data
+        self.assertEqual(result["score"], "2.00")  # q1 correct (+2), q2 wrong (0, no negative marking set)
+
+    def test_negative_marking_deducts_for_wrong_answer(self):
+        self.exam.negative_marking = Decimal("0.5")
+        self.exam.save()
+        token = self._paid_online_token()
+        self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q1.id), "selected_option_id": str(self.q1_correct.id)})
+        self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q2.id), "selected_option_id": str(self.q2_wrong.id)})
+        result = self.client.post("/api/v1/stre/exam/submit/", {"token": token}).data
+        self.assertEqual(result["score"], "1.50")  # q1 correct (+2), q2 wrong (-0.5)
+
+    def test_unanswered_question_gets_no_penalty(self):
+        self.exam.negative_marking = Decimal("0.5")
+        self.exam.save()
+        token = self._paid_online_token()
+        self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q1.id), "selected_option_id": str(self.q1_correct.id)})
+        # q2 left unanswered
+        result = self.client.post("/api/v1/stre/exam/submit/", {"token": token}).data
+        self.assertEqual(result["score"], "2.00")  # only q1's +2, no penalty for leaving q2 blank
+
+    def test_negative_marking_floors_total_at_zero(self):
+        self.exam.negative_marking = Decimal("5")
+        self.exam.save()
+        token = self._paid_online_token()
+        self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q1.id), "selected_option_id": str(self.q1_wrong.id)})
+        self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q2.id), "selected_option_id": str(self.q2_wrong.id)})
+        result = self.client.post("/api/v1/stre/exam/submit/", {"token": token}).data
+        self.assertEqual(result["score"], "0.00")  # -10 raw, floored at 0
+
+    def test_submit_syncs_score_into_stre_result(self):
+        self.exam.negative_marking = Decimal("0.5")
+        self.exam.save()
+        token = self._paid_online_token()
+        self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q1.id), "selected_option_id": str(self.q1_correct.id)})
+        self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q2.id), "selected_option_id": str(self.q2_wrong.id)})
+        self.client.post("/api/v1/stre/exam/submit/", {"token": token})
+        from .models import StreResult
+        result = StreResult.objects.get()
+        self.assertEqual(result.marks, Decimal("1.50"))
+        self.assertFalse(result.is_absent)
+
+    def test_exam_state_exposes_negative_marking_rule(self):
+        self.exam.negative_marking = Decimal("0.25")
+        self.exam.save()
+        token = self._paid_online_token()
+        state = self.client.post("/api/v1/stre/exam/start/", {"token": token}).data
+        self.assertEqual(state["negative_marking"], "0.25")
+
+    def test_submit_sends_feedback_request_email(self):
+        token = self._paid_online_token()
+        self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        mail.outbox.clear()
+        self.client.post("/api/v1/stre/exam/submit/", {"token": token})
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("exam experience", mail.outbox[0].subject.lower())
+
+    def test_auto_submit_sweep_also_sends_feedback_request_email(self):
+        from . import exam_engine
+        token = self._paid_online_token()
+        self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        reg = StreRegistration.objects.get()
+        reg.exam_session.ends_at = timezone.now() - datetime.timedelta(minutes=1)
+        reg.exam_session.save(update_fields=["ends_at"])
+        mail.outbox.clear()
+        exam_engine.auto_submit_expired()
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("exam experience", mail.outbox[0].subject.lower())
+
+    def test_once_submitted_exam_cannot_be_retaken(self):
+        """Ek baar exam submit ho jaye to dobara start/answer/submit kuch bhi score/answers badal na sake."""
+        token = self._paid_online_token()
+        self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q1.id), "selected_option_id": str(self.q1_correct.id)})
+        first_submit = self.client.post("/api/v1/stre/exam/submit/", {"token": token}).data
+        self.assertEqual(first_submit["status"], "submitted")
+        self.assertEqual(first_submit["score"], "2.00")
+
+        # Calling start/submit again must not reset the session or change the score.
+        restart = self.client.post("/api/v1/stre/exam/start/", {"token": token}).data
+        self.assertEqual(restart["status"], "submitted")
+        self.assertEqual(restart["score"], "2.00")
+
+        resubmit = self.client.post("/api/v1/stre/exam/submit/", {"token": token}).data
+        self.assertEqual(resubmit["status"], "submitted")
+        self.assertEqual(resubmit["score"], "2.00")
+
+        # Trying to change an answer after submission is rejected outright.
+        tamper = self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q2.id), "selected_option_id": str(self.q2_correct.id)})
+        self.assertEqual(tamper.status_code, 400)
+
+        from .models import StreExamSession
+        self.assertEqual(StreExamSession.objects.count(), 1)  # no second attempt/session was ever created
+
+
+class StreFeedbackTests(StreBase):
+    def setUp(self):
+        super().setUp()
+        today = timezone.localdate()
+        self.exam.exam_date = today
+        self.exam.online_window_start = datetime.time(0, 0)
+        self.exam.online_window_end = datetime.time(23, 59)
+        self.exam.save()
+        self.q = StreQuestion.objects.create(exam=self.exam, text="2 + 2 = ?", order=1)
+        StreQuestionOption.objects.create(question=self.q, text="4", is_correct=True, order=1)
+        StreQuestionOption.objects.create(question=self.q, text="5", order=2)
+
+    def _submitted_token(self):
+        token = self.register(exam_mode="online").data["access_token"]
+        reg = StreRegistration.objects.get()
+        self.client.force_authenticate(self.stre_admin)
+        self.client.post(f"/api/v1/stre/admin/registrations/{reg.id}/mark-paid/", {})
+        self.client.force_authenticate(None)
+        self.client.post("/api/v1/stre/exam/system-check/", {"token": token})
+        self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        self.client.post("/api/v1/stre/exam/submit/", {"token": token})
+        return token
+
+    def test_feedback_rejected_before_exam_submitted(self):
+        token = self.register(exam_mode="online").data["access_token"]
+        response = self.client.post("/api/v1/stre/exam/feedback/", {"token": token, "rating": 5, "design_rating": 4, "comments": "Good"})
+        self.assertEqual(response.status_code, 400)
+
+    def test_feedback_accepted_after_submit(self):
+        token = self._submitted_token()
+        response = self.client.post("/api/v1/stre/exam/feedback/", {"token": token, "rating": 5, "design_rating": 4, "comments": "Smooth experience"})
+        self.assertEqual(response.status_code, 201)
+        from .models import StreFeedback
+        feedback = StreFeedback.objects.get()
+        self.assertEqual((feedback.rating, feedback.design_rating, feedback.comments), (5, 4, "Smooth experience"))
+
+    def test_feedback_cannot_be_submitted_twice(self):
+        token = self._submitted_token()
+        self.client.post("/api/v1/stre/exam/feedback/", {"token": token, "rating": 5, "design_rating": 4})
+        second = self.client.post("/api/v1/stre/exam/feedback/", {"token": token, "rating": 1, "design_rating": 1})
+        self.assertEqual(second.status_code, 400)
+        from .models import StreFeedback
+        self.assertEqual(StreFeedback.objects.count(), 1)
+
+    def test_feedback_rating_must_be_one_to_five(self):
+        token = self._submitted_token()
+        response = self.client.post("/api/v1/stre/exam/feedback/", {"token": token, "rating": 6, "design_rating": 4})
+        self.assertEqual(response.status_code, 400)
+
+    def test_already_submitted_flag_via_get(self):
+        token = self._submitted_token()
+        before = self.client.get(f"/api/v1/stre/exam/feedback/?token={token}").data
+        self.assertFalse(before["already_submitted"])
+        self.client.post("/api/v1/stre/exam/feedback/", {"token": token, "rating": 5, "design_rating": 5})
+        after = self.client.get(f"/api/v1/stre/exam/feedback/?token={token}").data
+        self.assertTrue(after["already_submitted"])
+
+    def test_admin_can_list_feedback_but_not_candidates(self):
+        token = self._submitted_token()
+        self.client.post("/api/v1/stre/exam/feedback/", {"token": token, "rating": 5, "design_rating": 4, "comments": "Great"})
+
+        anon = self.client.get("/api/v1/stre/admin/feedback/")
+        self.assertEqual(anon.status_code, 401)
+
+        self.client.force_authenticate(self.stre_admin)
+        rows = self.client.get("/api/v1/stre/admin/feedback/").data["results"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["rating"], rows[0]["design_rating"], rows[0]["comments"]), (5, 4, "Great"))
+        self.assertEqual(rows[0]["registration_no"], StreRegistration.objects.get().registration_no)
+
+        # Read-only: no write methods allowed.
+        self.assertEqual(self.client.post("/api/v1/stre/admin/feedback/", {"rating": 1, "design_rating": 1}).status_code, 405)
+        self.assertEqual(self.client.delete(f"/api/v1/stre/admin/feedback/{rows[0]['id']}/").status_code, 405)
+
+
+class StreCandidateLoginTests(StreBase):
+    def _candidate(self, login_enabled=True, dob="2010-08-15"):
+        self.register(date_of_birth=dob)
+        reg = StreRegistration.objects.get()
+        reg.date_of_birth = datetime.date.fromisoformat(dob)
+        reg.login_enabled = login_enabled
+        reg.save(update_fields=["date_of_birth", "login_enabled"])
+        return reg
+
+    def _login(self, registration_no, password):
+        return self.client.post("/api/v1/stre/candidate/login/", {"registration_no": registration_no, "password": password, **self.captcha()})
+
+    def test_login_succeeds_with_correct_registration_no_and_dob(self):
+        reg = self._candidate()
+        response = self._login(reg.registration_no, "15082010")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("stre_candidate", response.cookies)
+
+        me = self.client.get("/api/v1/stre/candidate/me/").data
+        self.assertEqual((me["registration_no"], me["full_name"]), (reg.registration_no, reg.full_name))
+
+    def test_login_rejected_with_wrong_password(self):
+        reg = self._candidate()
+        response = self._login(reg.registration_no, "01011999")
+        self.assertEqual(response.status_code, 401)
+        self.assertNotIn("stre_candidate", response.cookies)
+
+    def test_login_rejected_when_login_disabled(self):
+        reg = self._candidate(login_enabled=False)
+        response = self._login(reg.registration_no, "15082010")
+        self.assertEqual(response.status_code, 403)
+
+    def test_login_rejected_for_unknown_registration_no(self):
+        response = self._login("STRE26999999", "15082010")
+        self.assertEqual(response.status_code, 401)
+
+    def test_me_rejected_without_login(self):
+        response = self.client.get("/api/v1/stre/candidate/me/")
+        self.assertEqual(response.status_code, 401)
+
+    def test_logout_clears_session(self):
+        reg = self._candidate()
+        self._login(reg.registration_no, "15082010")
+        self.assertEqual(self.client.get("/api/v1/stre/candidate/me/").status_code, 200)
+        self.client.post("/api/v1/stre/candidate/logout/")
+        self.assertEqual(self.client.get("/api/v1/stre/candidate/me/").status_code, 401)
+
+    def test_admin_cannot_enable_login_without_date_of_birth(self):
+        self.register(date_of_birth="2010-08-15")
+        reg = StreRegistration.objects.get()
+        reg.date_of_birth = None
+        reg.save(update_fields=["date_of_birth"])
+        self.client.force_authenticate(self.stre_admin)
+        response = self.client.patch(f"/api/v1/stre/admin/registrations/{reg.id}/", {"login_enabled": True}, format="json")
+        self.assertEqual(response.status_code, 400)
+
+    def test_disabling_login_immediately_revokes_an_existing_session(self):
+        reg = self._candidate()
+        self._login(reg.registration_no, "15082010")
+        self.assertEqual(self.client.get("/api/v1/stre/candidate/me/").status_code, 200)
+        reg.login_enabled = False
+        reg.save(update_fields=["login_enabled"])
+        self.assertEqual(self.client.get("/api/v1/stre/candidate/me/").status_code, 401)
+
+
+class StreQuestionImportTests(StreBase):
+    def setUp(self):
+        super().setUp()
+        self.client.force_authenticate(self.stre_admin)
+
+    def _xlsx(self, rows):
+        from openpyxl import Workbook
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["Question", "Option A", "Option B", "Option C", "Option D", "Correct Option", "Marks"])
+        for row in rows:
+            ws.append(row)
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        return SimpleUploadedFile("questions.xlsx", buf.read(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+    def test_import_template_downloads_xlsx(self):
+        response = self.client.get(f"/api/v1/stre/admin/questions/import-template/?exam={self.exam.id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.assertIn("attachment;", response["Content-Disposition"])
+
+    def test_dry_run_reports_errors_without_saving(self):
+        file = self._xlsx([
+            ["What is the capital of India?", "Mumbai", "New Delhi", "Kolkata", "Chennai", "B", 1],
+            ["Broken row", "Only A", "", "", "", "A", 1],  # missing options B-D
+        ])
+        response = self.client.post("/api/v1/stre/admin/questions/import/", {"exam": str(self.exam.id), "file": file, "dry_run": "true"}, format="multipart")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["total"], 2)
+        self.assertEqual(response.data["invalid"], 1)
+        self.assertTrue(response.data["errors"])
+        self.assertEqual(StreQuestion.objects.count(), 0)  # dry run never saves
+
+    def test_commit_imports_questions_and_options(self):
+        file = self._xlsx([
+            ["What is the capital of India?", "Mumbai", "New Delhi", "Kolkata", "Chennai", "B", 1],
+            ["2 + 2 = ?", "3", "4", "5", "6", "B", 2],
+        ])
+        response = self.client.post("/api/v1/stre/admin/questions/import/", {"exam": str(self.exam.id), "file": file, "dry_run": "false"}, format="multipart")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["imported"], 2)
+        self.assertEqual(StreQuestion.objects.count(), 2)
+        self.assertEqual(StreQuestionOption.objects.count(), 8)
+        q2 = StreQuestion.objects.get(text="2 + 2 = ?")
+        self.assertEqual(q2.marks, Decimal("2"))
+        self.assertTrue(q2.options.get(text="4").is_correct)
+        self.assertFalse(q2.options.get(text="3").is_correct)
+
+    def test_commit_blocked_when_any_row_invalid(self):
+        file = self._xlsx([
+            ["Good question", "A", "B", "C", "D", "A", 1],
+            ["Bad row", "A", "B", "C", "D", "Z", 1],  # invalid correct option
+        ])
+        response = self.client.post("/api/v1/stre/admin/questions/import/", {"exam": str(self.exam.id), "file": file, "dry_run": "false"}, format="multipart")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["errors"])
+        self.assertEqual(StreQuestion.objects.count(), 0)  # all-or-nothing: nothing saved
+
+
 class StreResultTests(StreBase):
     def setUp(self):
         super().setUp()
@@ -975,6 +1422,11 @@ class StreResultTests(StreBase):
         listing = {x["roll_no"]: x for x in self.client.get(f"/api/v1/stre/admin/results/?exam={self.exam.id}").data["rows"]}
         self.assertEqual([listing[x]["rank"] for x in r], [2, 1, 2, None])  # tie -> same rank
         self.assertTrue(listing[r[3]]["is_absent"])
+        # percentile: 3 scored (95.5, 90, 90 tied). r1=95.5 -> (2 below + 1 equal/2)/3*100; tied r0/r2 -> (0 + 2/2)/3*100
+        self.assertEqual(listing[r[1]]["percentile"], 83.33)
+        self.assertEqual(listing[r[0]]["percentile"], 33.33)
+        self.assertEqual(listing[r[2]]["percentile"], 33.33)
+        self.assertIsNone(listing[r[3]]["percentile"])
         # publish se pehle candidate ko result nahi
         self.client.force_authenticate(None)
         self.assertEqual(self.client.post("/api/v1/stre/result/", {"token": self.regs[1].access_token}).status_code, 400)
@@ -988,7 +1440,7 @@ class StreResultTests(StreBase):
         self.assertEqual(sum("result" in m.subject.lower() for m in mail.outbox), 4)
         self.client.force_authenticate(None)
         top = self.client.post("/api/v1/stre/result/", {"roll_no": r[1], "mobile": self.regs[1].mobile, **self.captcha()}).data
-        self.assertEqual((top["rank"], top["marks"], top["award"], top["percentage"]), (1, 95.5, "Certificate of Merit", 95.5))
+        self.assertEqual((top["rank"], top["marks"], top["award"], top["percentage"], top["percentile"]), (1, 95.5, "Certificate of Merit", 95.5, 83.33))
         self.assertEqual(self.client.post("/api/v1/stre/result/", {"roll_no": r[1], "mobile": "9000000000", **self.captcha()}).status_code, 400)
         verify = self.client.get(f"/api/v1/stre/certificate/verify/{top['certificate_code']}/")
         self.assertEqual((verify.data["valid"], verify.data["full_name"]), (True, self.regs[1].full_name))

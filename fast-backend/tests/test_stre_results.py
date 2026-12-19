@@ -128,6 +128,80 @@ class ResultModelMethodTests(unittest.TestCase):
         self.assertEqual(result.award(self._exam(merit_count=10)), "Certificate of Participation")
 
 
+class QuestionImportTests(unittest.TestCase):
+    """Pure-logic parse/validate functions in app/stre/question_import.py —
+    mirrors backend/apps/stre/question_import.py's validation rules bit-for-bit."""
+
+    def _xlsx(self, rows):
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["Question", "Option A", "Option B", "Option C", "Option D", "Correct Option", "Marks"])
+        for row in rows:
+            ws.append(row)
+        import io
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    def test_valid_rows_parse_and_validate(self):
+        from app.stre.question_import import parse_rows, validate_rows
+
+        raw = self._xlsx([["2 + 2 = ?", "3", "4", "5", "6", "B", 2]])
+        rows, header_error = parse_rows("questions.xlsx", raw)
+        self.assertIsNone(header_error)
+        valid, errors = validate_rows(rows)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(valid), 1)
+        self.assertEqual(valid[0]["marks"], Decimal("2"))
+        self.assertEqual(valid[0]["correct"], "B")
+
+    def test_blank_marks_default_to_one(self):
+        from app.stre.question_import import parse_rows, validate_rows
+
+        raw = self._xlsx([["Q?", "A", "B", "C", "D", "A", ""]])
+        rows, _ = parse_rows("questions.xlsx", raw)
+        valid, errors = validate_rows(rows)
+        self.assertEqual(errors, [])
+        self.assertEqual(valid[0]["marks"], Decimal("1"))
+
+    def test_missing_option_is_rejected(self):
+        from app.stre.question_import import parse_rows, validate_rows
+
+        raw = self._xlsx([["Q?", "A", "", "C", "D", "A", 1]])
+        rows, _ = parse_rows("questions.xlsx", raw)
+        valid, errors = validate_rows(rows)
+        self.assertEqual(valid, [])
+        self.assertTrue(any("options" in e for e in errors))
+
+    def test_invalid_correct_option_letter_is_rejected(self):
+        from app.stre.question_import import parse_rows, validate_rows
+
+        raw = self._xlsx([["Q?", "A", "B", "C", "D", "Z", 1]])
+        rows, _ = parse_rows("questions.xlsx", raw)
+        valid, errors = validate_rows(rows)
+        self.assertEqual(valid, [])
+        self.assertTrue(any("Correct Option" in e for e in errors))
+
+    def test_missing_header_reports_error(self):
+        from app.stre.question_import import parse_rows
+
+        import io
+
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["Name", "Marks"])
+        buf = io.BytesIO()
+        wb.save(buf)
+        rows, header_error = parse_rows("bad.xlsx", buf.getvalue())
+        self.assertEqual(rows, [])
+        self.assertIsNotNone(header_error)
+
+
 class RouteRegistrationTests(unittest.TestCase):
     def test_expected_paths_are_registered(self):
         from app.stre.results_router import router

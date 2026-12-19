@@ -19,7 +19,7 @@ export default function LegalPage({ kicker, title, updated, intro, sections }: {
       </section>
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:px-8 lg:grid-cols-[220px_1fr]">
         <nav aria-label="On this page" className="hidden lg:block">
-          <div className="sticky top-24 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+          <div className="public-info-card [--card-start:169] sticky top-24 rounded-2xl border border-slate-200 bg-slate-50 p-4">
             <p className="text-[10px] font-bold uppercase tracking-[.16em] text-slate-500">On this page</p>
             <ol className="mt-3 space-y-2 text-sm">
               {sections.map((s, i) => <li key={s.id}><a href={`#${s.id}`} className="text-slate-600 hover:text-indigo-700">{i + 1}. {s.title}</a></li>)}

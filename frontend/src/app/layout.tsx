@@ -27,7 +27,19 @@ export const viewport: Viewport = {
 };
 
 // Apply preferences before first paint to avoid a flash when reopening the app.
-const THEME_SCRIPT = `document.documentElement.dataset.theme="light";try{var l=localStorage.getItem("oshitech:language");if(l==="hi")document.documentElement.lang="hi";}catch(e){}`;
+const THEME_SCRIPT = `(function(){
+  var root=document.documentElement;
+  root.dataset.theme="light";
+  try {
+    if(localStorage.getItem("oshitech:theme")==="dark") root.dataset.theme="dark";
+    if(localStorage.getItem("oshitech:language")==="hi") root.lang="hi";
+  } catch(e) {}
+  window.addEventListener("storage",function(event){
+    if(event.key!=="oshitech:theme") return;
+    root.dataset.theme=event.newValue==="dark"?"dark":"light";
+    window.dispatchEvent(new Event("oshitech:theme-change"));
+  });
+})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

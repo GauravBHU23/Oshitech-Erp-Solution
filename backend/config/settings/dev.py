@@ -21,6 +21,7 @@ AUTH_COOKIE_SECURE = False
 # development deliberately disables Secure, so use ordinary names in dev only.
 AUTH_COOKIE_ACCESS = "oshitech_access"
 AUTH_COOKIE_REFRESH = "oshitech_refresh"
+STRE_CANDIDATE_COOKIE = "stre_candidate"
 # SMTP credentials missing hon to dev me email terminal par print karo;
 # production always requires authenticated SMTP.
 _configured_email_backend = env("EMAIL_BACKEND")  # noqa: F405

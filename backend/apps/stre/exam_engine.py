@@ -43,6 +43,17 @@ def ensure_eligible(reg):
         raise ValidationError({"detail": f"The online exam window is {exam.online_window_start.strftime('%I:%M %p')} – {exam.online_window_end.strftime('%I:%M %p')}."})
 
 
+@transaction.atomic
+def record_system_check(reg):
+    ensure_eligible(reg)
+    session, _ = StreExamSession.objects.select_for_update().get_or_create(registration=reg)
+    if session.status != StreExamSession.Status.NOT_STARTED:
+        raise ValidationError({"detail": "This exam has already started."})
+    session.system_check_passed_at = timezone.now()
+    session.save(update_fields=["system_check_passed_at", "updated_at"])
+    return session
+
+
 def start_session(reg):
     """Idempotent: returns the existing session if already started, else creates + starts one."""
     ensure_eligible(reg)
@@ -50,6 +61,9 @@ def start_session(reg):
         session, created = StreExamSession.objects.select_for_update().get_or_create(registration=reg)
         if session.status != StreExamSession.Status.NOT_STARTED:
             return session
+        checked = session.system_check_passed_at
+        if checked is None or not timedelta(0) <= timezone.now() - checked <= timedelta(minutes=10):
+            raise ValidationError({"detail": "Please complete the system check first."})
         questions = list(reg.exam.questions.filter(is_active=True).prefetch_related("options"))
         if not questions:
             raise ValidationError({"detail": "This exam has no questions yet. Contact the exam admin."})
@@ -101,8 +115,9 @@ def session_state(session):
         "started_at": session.started_at,
         "ends_at": session.ends_at,
         "remaining_seconds": remaining,
-        "questions": _question_payload(session),
+        "questions": _question_payload(session) if session.started_at else [],
         "score": session.score,
+        "negative_marking": session.registration.exam.negative_marking,
     }
 
 
@@ -128,14 +143,22 @@ def grade_and_submit(session, auto=False):
     """Grades every answered MCQ, stores the score, syncs it into StreResult, and
     marks the session submitted/auto_submitted. Idempotent — calling twice on an
     already-submitted session is a no-op and just returns it unchanged."""
+    if session.status == StreExamSession.Status.NOT_STARTED:
+        raise ValidationError({"detail": "Exam has not been started yet."})
     if session.status in (StreExamSession.Status.SUBMITTED, StreExamSession.Status.AUTO_SUBMITTED):
         return session
     with transaction.atomic():
         answers = session.answers.select_related("selected_option", "question").all()
+        exam = session.registration.exam
         score = Decimal("0")
         for answer in answers:
-            if answer.selected_option_id and answer.selected_option.is_correct:
+            if not answer.selected_option_id:
+                continue  # unanswered: no credit, no penalty
+            if answer.selected_option.is_correct:
                 score += answer.question.marks
+            else:
+                score -= exam.negative_marking
+        score = max(score, Decimal("0"))  # never a negative total
         session.score = score
         session.submitted_at = timezone.now()
         session.status = StreExamSession.Status.AUTO_SUBMITTED if auto else StreExamSession.Status.SUBMITTED
@@ -144,6 +167,9 @@ def grade_and_submit(session, auto=False):
             registration=session.registration, exam=session.registration.exam,
             defaults={"marks": score, "is_absent": False},
         )
+    from . import emails  # lazy: avoids import cycle, matches emails.py's own lazy StreResult import
+
+    emails.send_feedback_request(session.registration)
     return session
 
 

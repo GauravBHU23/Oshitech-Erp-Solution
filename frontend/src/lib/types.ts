@@ -29,5 +29,5 @@ export const ROLE_LABEL: Record<Role, string> = {
   student: "Student",
   parent: "Parent",
   exam_controller: "Exam Controller",
-  stre_admin: "Exam Portal Admin",
+  stre_admin: "STRE Exam Admin",
 };

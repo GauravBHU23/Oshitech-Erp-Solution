@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { getStrePublicInfo, type StrePublicInfo } from "@/lib/strePublic";
-import { formatDate, STRE_CASTE_CATEGORIES, STRE_EXAM_MODES, STRE_GENDERS, STRE_STATES, STRE_CLASS_LEVELS, STRE_COLLEGE_LEVELS, streCasteCategoryLabel, streClassLabel, streGenderLabel, streSchoolFieldLabel, streStateLabel, type StrePublicReg } from "@/lib/stre";
+import { formatDate, STRE_CASTE_CATEGORIES, STRE_EXAM_MODES, STRE_GENDERS, STRE_STATES, STRE_REGISTRATION_LEVELS, STRE_COLLEGE_LEVELS, streCasteCategoryLabel, streClassLabel, streGenderLabel, streSchoolFieldLabel, streStateLabel, type StrePublicReg } from "@/lib/stre";
 import { toast } from "@/lib/toast";
 import { imageErrorMessage, shrinkPhoto, shrinkSignature } from "@/lib/image";
 import { PHONE_HINT, cleanPhone, fieldErrors, isValidPhone, nameError } from "@/lib/validation";
@@ -22,7 +22,7 @@ const CAPITALIZED_FIELDS = new Set([
   "subject", "subject_interest", "aim_of_life",
 ]);
 const LABELS: Record<string, string> = {
-  first_name: "First Name", last_name: "Last Name", email: "Email", mobile: "Mobile Number", father_name: "Father's Name", gender: "Gender", caste_category: "Caste Category", state_code: "State", school_name: "School / College Name", class_level: "Qualification", address: "Address",
+  first_name: "First Name", last_name: "Last Name", email: "Email", mobile: "Mobile Number", date_of_birth: "Date of Birth", father_name: "Father's Name", gender: "Gender", caste_category: "Caste Category", state_code: "State", school_name: "School / College Name", class_level: "Qualification", address: "Address",
   subject: "Subject", subject_interest: "Subject Interest", interests: "Hobbies & Interests", aim_of_life: "Aim Of Life", slot: "Exam Slot", exam_mode: "Exam Mode",
   aadhaar_number: "Aadhaar Number", photo: "Photo", signature: "Signature",
 };
@@ -239,7 +239,7 @@ export default function StreRegisterPage() {
   const validate = () => {
     const e: Record<string, string> = {};
     for (const k of ["first_name", "last_name", "father_name"]) { const m = nameError(v[k] ?? ""); if (m) e[k] = m; }
-    if (!v.class_level) e.class_level = "Select your class or qualification.";
+    if (!STRE_REGISTRATION_LEVELS.some(({ value }) => value === v.class_level)) e.class_level = "Select your class or qualification. STRE registration starts at Class 3."
     if (!v.gender) e.gender = "Select your gender.";
     if (!v.caste_category) e.caste_category = "Select your caste category.";
     if (!v.state_code) e.state_code = "Select your state or union territory.";
@@ -249,6 +249,8 @@ export default function StreRegisterPage() {
     else if (!emailToken) e.email = "Please verify your email with the OTP (tap “Verify email”).";
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) e.email = "Enter a valid email address, e.g. name@example.com.";
     if (!v.mobile) e.mobile = "This field is required."; else if (!isValidPhone(v.mobile)) e.mobile = PHONE_HINT;
+    if (!v.date_of_birth) e.date_of_birth = "This field is required.";
+    else if (new Date(v.date_of_birth) >= new Date()) e.date_of_birth = "Date of birth must be in the past.";
     if (info?.slots.length && !v.slot) e.slot = "Select an exam slot.";
     if (subject.trim().length < 2) e.subject = "Type your subject, e.g. Mathematics.";
     if (!interests.length) e.interests = "Choose at least one interest or add your own skill.";
@@ -272,7 +274,7 @@ export default function StreRegisterPage() {
     }
     setBusy(true);
     const form = new FormData();
-    for (const k of ["first_name", "last_name", "email", "mobile", "father_name", "gender", "caste_category", "state_code", "class_level", "school_name", "address", "subject_interest", "aim_of_life", "aadhaar_number"]) form.append(k, (v[k] ?? "").trim());
+    for (const k of ["first_name", "last_name", "email", "mobile", "date_of_birth", "father_name", "gender", "caste_category", "state_code", "class_level", "school_name", "address", "subject_interest", "aim_of_life", "aadhaar_number"]) form.append(k, (v[k] ?? "").trim());
     form.append("subject", subject.trim());
     if (v.slot) form.append("slot", v.slot);
     form.append("exam_mode", info?.exam?.online_window_start ? (v.exam_mode || "offline") : "offline");
@@ -329,18 +331,19 @@ export default function StreRegisterPage() {
           )}
           <div className="space-y-4 p-5 sm:p-8">
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-slate-200 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Registration number</p><p className="mt-1 select-all font-mono text-lg font-bold text-slate-900">{done.registration_no}</p></div>
-              <div className="rounded-xl border border-slate-200 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Status</p><p className="mt-1 text-sm font-semibold text-slate-900">{done.status_label}</p></div>
-              {done.slot_label && <div className="rounded-xl border border-slate-200 p-3 sm:col-span-2"><p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Exam slot</p><p className="mt-1 text-sm font-semibold text-slate-900">{done.slot_label}{done.slot_time ? ` — ${done.slot_time}` : ""}</p></div>}
+              <div className="public-info-card [--card-start:177] rounded-xl border border-slate-200 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Registration number</p><p className="mt-1 select-all font-mono text-lg font-bold text-slate-900">{done.registration_no}</p></div>
+              <div className="public-info-card [--card-start:177] rounded-xl border border-slate-200 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Status</p><p className="mt-1 text-sm font-semibold text-slate-900">{done.status_label}</p></div>
+              {done.slot_label && <div className="public-info-card [--card-start:177] rounded-xl border border-slate-200 p-3 sm:col-span-2"><p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Exam slot</p><p className="mt-1 text-sm font-semibold text-slate-900">{done.slot_label}{done.slot_time ? ` — ${done.slot_time}` : ""}</p></div>}
             </div>
             {info && <StrePayment reg={done} payment={info.payment} onUpdate={setDone} autoStart />}
             {done.status === "paid" && done.exam_mode === "online" && <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">Payment received — your registration is confirmed{done.roll_no ? ` (Roll no. ${done.roll_no})` : ""}. On exam day, open your status page and use the "Start exam" link during the exam window.</p>}
             {done.status === "paid" && done.exam_mode !== "online" && <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">Payment received — your registration is confirmed{done.roll_no ? ` (Roll no. ${done.roll_no})` : ""}. The admit card will be available after the exam cell issues it.</p>}
             {done.status === "admit_card_issued" && <div className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800"><b className="block">Your admit card is ready — Roll no. {done.roll_no}</b><span className="block">The exam cell has issued it.</span><Link href={`/stre/admit-card#token=${encodeURIComponent(done.access_token)}`} className="btn-primary mt-3 flex w-full sm:inline-flex sm:w-auto">Download admit card</Link></div>}
             <p className="text-xs leading-5 text-slate-500">Keep your registration number safe. You can check your status, pay the fee later and download your admit card any time using your registration number and mobile number.</p>
-            <div className="flex flex-wrap gap-3">
-              <Link href={`/stre/status#token=${encodeURIComponent(done.access_token)}`} className="btn-primary">Open my status page</Link>
-              {info?.exam && <button type="button" className="btn-ghost" onClick={() => void printStreOfflineForm(info.exam, v, interests, done, { photo, signature })}><Icon name="printer" size={16} className="mr-2" />Download / Print PDF</button>}
+            <p className="rounded-xl bg-indigo-50 p-3 text-xs leading-5 text-indigo-800">Once the exam cell enables candidate portal login for you, you can also sign in at the candidate portal using your <b>registration number</b> as username and your <b>date of birth (DDMMYYYY)</b> as password.</p>
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+              <Link href={`/stre/status#token=${encodeURIComponent(done.access_token)}`} className="btn-primary w-full !py-3 sm:w-auto">Open my status page</Link>
+              {info?.exam && <button type="button" className="btn-ghost w-full !py-3 sm:w-auto" onClick={() => void printStreOfflineForm(info.exam, v, interests, done, { photo, signature })}><Icon name="printer" size={16} className="mr-2" />Download / Print PDF</button>}
             </div>
           </div>
           {info?.exam && <StreOfflineForm exam={info.exam} result={done} values={v} interests={interests} />}
@@ -350,25 +353,28 @@ export default function StreRegisterPage() {
   }
 
   return (
-    <StreShell notices={false}>
-      <section className="stre-registration-page font-sans overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-xl shadow-slate-200/70">
-        <header className="bg-gradient-to-r from-[#3b1d6e] to-[#4f46e5] px-5 py-6 font-sans text-white sm:px-8 sm:py-8">
-          <div className="stre-registration-header-controls flex items-stretch gap-2 sm:items-center sm:justify-between">
-            <span className="inline-flex min-w-0 items-center justify-center gap-1 rounded-md border border-white/20 bg-white/10 px-2 py-1 text-center text-[9px] font-semibold uppercase leading-tight tracking-[.08em] sm:gap-2 sm:px-3 sm:text-[10px] sm:tracking-[.16em]"><Icon name="award" size={13} className="shrink-0" />Exam registration only</span>
-            {info?.exam && (
-              <button type="button" className="no-print inline-flex min-w-0 items-center justify-center gap-1 rounded-md border border-white/25 bg-white/10 px-2 py-2 text-center font-sans text-xs font-medium leading-tight tracking-normal text-white transition hover:bg-white/20 sm:gap-0 sm:px-3 sm:text-sm" onClick={() => void printStreOfflineForm(info.exam, v, interests, undefined, { photo, signature })}><Icon name="download" size={15} className="shrink-0 sm:mr-1.5" />Download offline form</button>
-            )}
-          </div>
-          <h1 className="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl">STRE Student Talent Recognition Exam</h1>
-          <p className="mt-2 text-sm leading-6 text-indigo-100">This registration is only for the talent exam. It does not create a school portal account.</p>
+    <StreShell notices={false} wide>
+      <section className="relative isolate mb-5 overflow-hidden rounded-[28px] bg-[#0e172a] px-5 py-9 text-white sm:px-8 sm:py-11">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-indigo-500/30 blur-3xl" />
+        <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 left-1/3 h-60 w-60 rounded-full bg-fuchsia-400/15 blur-3xl" />
+        <div className="relative flex flex-wrap items-start justify-between gap-3">
+          <span className="inline-flex min-w-0 items-center justify-center gap-1 rounded-md border border-white/20 bg-white/10 px-2 py-1 text-center text-[9px] font-semibold uppercase leading-tight tracking-[.08em] text-indigo-200 sm:gap-2 sm:px-3 sm:text-[10px] sm:tracking-[.16em]"><Icon name="award" size={13} className="shrink-0" />Exam registration only</span>
           {info?.exam && (
-            <div className="mt-4 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-              {[["Exam date (tentative)", formatDate(info.exam.exam_date)], ["Registration closes", formatDate(info.exam.last_date)], ["Fee", Number(info.exam.fee) > 0 ? `₹${Number(info.exam.fee).toLocaleString("en-IN")}` : "Free"], ["Time", info.exam.exam_time || "To be announced"]].map(([k, val]) => (
-                <div key={k} className="rounded-xl border border-white/15 bg-white/10 px-3 py-2"><span className="block text-[10px] uppercase tracking-wider text-indigo-200">{k}</span><b className="mt-0.5 block">{val}</b></div>
-              ))}
-            </div>
+            <button type="button" className="no-print inline-flex min-w-0 items-center justify-center gap-1 rounded-md border border-white/25 bg-white/10 px-2 py-2 text-center font-sans text-xs font-medium leading-tight tracking-normal text-white transition hover:bg-white/20 sm:gap-0 sm:px-3 sm:text-sm" onClick={() => void printStreOfflineForm(info.exam, v, interests, undefined, { photo, signature })}><Icon name="download" size={15} className="shrink-0 sm:mr-1.5" />Download offline form</button>
           )}
-        </header>
+        </div>
+        <h1 className="relative mt-3 max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl">STRE Student Talent Recognition Exam</h1>
+        <p className="relative mt-3 max-w-xl text-sm leading-6 text-slate-300 sm:text-base">This registration is only for the talent exam. It does not create a school portal account.</p>
+        {info?.exam && (
+          <div className="relative mt-5 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+            {[["Exam date (tentative)", formatDate(info.exam.exam_date)], ["Registration closes", formatDate(info.exam.last_date)], ["Fee", Number(info.exam.fee) > 0 ? `₹${Number(info.exam.fee).toLocaleString("en-IN")}` : "Free"], ["Time", info.exam.exam_time || "To be announced"]].map(([k, val]) => (
+              <div key={k} className="rounded-xl border border-white/15 bg-white/10 px-3 py-2"><span className="block text-[10px] uppercase tracking-wider text-indigo-200">{k}</span><b className="mt-0.5 block">{val}</b></div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="stre-registration-page font-sans overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-xl shadow-slate-200/70">
 
         {loadError && <div className="m-5 rounded-xl bg-red-50 p-3 text-sm text-red-700"><p role="alert">{loadError}</p><button type="button" className="btn-ghost mt-2" onClick={() => void loadExam()}>Retry loading exam details</button></div>}
         {!info && !loadError && <p className="p-6 text-sm text-slate-500"><Spinner className="mr-2" />Loading…</p>}
@@ -388,6 +394,11 @@ export default function StreRegisterPage() {
                   <input id="stre-mobile" name="mobile" className="input mt-1.5" type="tel" inputMode="tel" maxLength={14} placeholder="9876543210" value={v.mobile ?? ""} aria-invalid={errors.mobile ? true : undefined} onChange={(e) => set("mobile", cleanPhone(e.target.value))} />
                   {!errors.mobile && <span className="mt-1 block text-[11px] font-normal text-slate-500">10-Digit Mobile Number</span>}
                   <Err msg={errors.mobile} />
+                </label>
+                <label className={`block text-xs font-semibold text-slate-800 ${errors.date_of_birth ? "has-error" : ""}`}>Date of Birth<Req />
+                  <input id="stre-date_of_birth" name="date_of_birth" className="input mt-1.5" type="date" max={new Date().toISOString().slice(0, 10)} value={v.date_of_birth ?? ""} aria-invalid={errors.date_of_birth ? true : undefined} onChange={(e) => set("date_of_birth", e.target.value)} />
+                  {!errors.date_of_birth && <span className="mt-1 block text-[11px] font-normal text-slate-500">Used as your candidate portal login password</span>}
+                  <Err msg={errors.date_of_birth} />
                 </label>
                 {field("father_name", "Father's Name", { maxLength: 150 })}
                 <label className={`block text-xs font-semibold text-slate-800 ${errors.gender ? "has-error" : ""}`}>Gender<Req />
@@ -414,7 +425,7 @@ export default function StreRegisterPage() {
                 <label className={`block text-xs font-semibold text-slate-800 ${errors.class_level ? "has-error" : ""}`}>Qualification<span className="text-red-500" aria-hidden="true"> *</span>
                   <select id="stre-class_level" name="class_level" className="input mt-1.5" value={v.class_level ?? ""} aria-invalid={errors.class_level ? true : undefined} onChange={(e) => set("class_level", e.target.value)}>
                     <option value="">Select Qualification</option>
-                    {STRE_CLASS_LEVELS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                    {STRE_REGISTRATION_LEVELS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                   </select>
                   {errors.class_level && <span role="alert" className="field-error mt-1 block text-[11px] font-medium">{errors.class_level}</span>}
                 </label>

@@ -193,7 +193,7 @@ export default function IDCardsPage() {
               </select>
             )}
             <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setPage(1); setQuery(search); }}>
-              <input className="input min-w-0 sm:!w-48" type="search" aria-label="Search ID cards" placeholder="Name, admission no…" value={search} onChange={(e) => setSearch(e.target.value)} />
+              <input className="input min-w-0 sm:!w-48" type="search" aria-label="Search ID cards" placeholder="Name, student no…" value={search} onChange={(e) => setSearch(e.target.value)} />
               <button className="btn-ghost">Search</button>
             </form>
           </>

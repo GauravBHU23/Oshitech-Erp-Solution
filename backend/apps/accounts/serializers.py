@@ -8,6 +8,9 @@ from apps.schools.models import School
 from apps.teachers.models import Teacher
 from apps.core.roles import Role
 from .models import RegistrationRequest
+from .certificates import certificate_path
+from django.db import transaction
+from apps.core.validators import validate_pdf_file
 from .pii import encrypt_aadhaar, decrypt_aadhaar
 from apps.core.validators import normalize_mobile, validate_birth_date, validate_person_name
 from apps.core.demographics import CASTE_CATEGORY_CHOICES, STATE_CHOICES
@@ -228,7 +231,18 @@ class RegistrationRequestCreateSerializer(serializers.Serializer):
     academic_year_id = serializers.UUIDField(required=False)
     qualification = serializers.CharField(max_length=200, required=False, allow_blank=True)
     experience = serializers.ChoiceField(choices=Teacher.Experience.choices, required=False, allow_blank=True, default="")
+    teaching_subjects = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    teaching_medium = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    permanent_address = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    previous_school = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    qualification_certificate = serializers.FileField(required=False, write_only=True)
     course_ids = serializers.ListField(child=serializers.UUIDField(), required=False, allow_empty=True)
+
+    def validate_qualification_certificate(self, value):
+        if value.size > 3 * 1024 * 1024:
+            raise serializers.ValidationError("Choose a PDF up to 3 MB.")
+        validate_pdf_file(value)
+        return value
 
     def validate_profile_photo(self, value):
         return validate_profile_photo_file(value)
@@ -297,24 +311,38 @@ class RegistrationRequestCreateSerializer(serializers.Serializer):
             if attrs.get("aadhaar_number"):
                 details["aadhaar_encrypted"] = encrypt_aadhaar(attrs["aadhaar_number"])
         else:
-            missing = [name for name in ("phone", "qualification", "experience", "gender", "caste_category", "state_code") if not attrs.get(name)]
+            subjects = [s.strip() for s in attrs.get("teaching_subjects", "").split(",") if s.strip()]
+            attrs["teaching_subjects"] = ", ".join(subjects)
+            missing = [name for name in ("date_of_birth", "teaching_subjects", "permanent_address", "teaching_medium", "phone", "qualification", "experience", "gender", "caste_category", "state_code") if not attrs.get(name)]
             if missing:
                 raise serializers.ValidationError({name: "This field is required." for name in missing})
             courses = Course.objects.filter(pk__in=attrs.get("course_ids", []), school=school, is_active=True)
             if not attrs.get("course_ids") or courses.count() != len(set(attrs["course_ids"])):
                 raise serializers.ValidationError({"course_ids": "Select at least one active course from this school."})
             details = {"qualification": attrs["qualification"].strip(), "experience": attrs["experience"], "gender": attrs["gender"], "caste_category": attrs["caste_category"], "state_code": attrs["state_code"], "course_ids": [str(course.pk) for course in courses], "course_names": [course.name for course in courses]}
+            details.update(date_of_birth=attrs["date_of_birth"].isoformat(), teaching_subjects=attrs["teaching_subjects"])
+            details.update(
+                teaching_medium=attrs["teaching_medium"], permanent_address=attrs["permanent_address"],
+                previous_school=attrs.get("previous_school", ""),
+                has_qualification_certificate=bool(attrs.get("qualification_certificate")),
+            )
         attrs["school"] = school
         attrs["details"] = details
         return attrs
 
+    @transaction.atomic
     def create(self, validated_data):
-        return RegistrationRequest.objects.create(
+        application = RegistrationRequest.objects.create(
             school=validated_data["school"], role=validated_data["role"], email=validated_data["email"],
             first_name=validated_data["first_name"], last_name=validated_data.get("last_name", ""),
             phone=validated_data.get("phone", ""), password_hash=make_password(validated_data["password"]),
             details=validated_data["details"], profile_photo=validated_data.get("profile_photo"),
         )
+        if application.details.get("has_qualification_certificate"):
+            path = certificate_path(application.pk)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(validated_data["qualification_certificate"].read())
+        return application
 
 
 class RegistrationRequestReadSerializer(serializers.ModelSerializer):

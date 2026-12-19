@@ -17,6 +17,7 @@ from .models import (
     StreExamAnswer,
     StreExamSession,
     StreExamSlot,
+    StreFeedback,
     StreNotice,
     StreQuestion,
     StreQuestionOption,
@@ -181,12 +182,19 @@ class StreRegistrationCreateSerializer(serializers.Serializer):
     last_name = serializers.CharField(max_length=100)
     email = serializers.EmailField()
     mobile = serializers.CharField(max_length=16)
+    date_of_birth = serializers.DateField(error_messages={"invalid": "Enter date of birth as YYYY-MM-DD."})
     father_name = serializers.CharField(max_length=150)
     gender = serializers.ChoiceField(choices=GENDER_CHOICES)
     caste_category = serializers.ChoiceField(choices=CASTE_CATEGORY_CHOICES)
     state_code = serializers.ChoiceField(choices=STATE_CHOICES)
     school_name = serializers.CharField(max_length=200)
-    class_level = serializers.ChoiceField(choices=CLASS_LEVEL_CHOICES, error_messages={"invalid_choice": "Select your class or qualification.", "required": "Select your class or qualification."})
+    class_level = serializers.ChoiceField(
+        choices=[(value, label) for value, label in CLASS_LEVEL_CHOICES if value not in {"1", "2"}],
+        error_messages={
+            "invalid_choice": "STRE registration starts at Class 3. Select a valid class or qualification.",
+            "required": "Select your class or qualification.",
+        },
+    )
     address = serializers.CharField(max_length=500)
     subject = serializers.CharField(max_length=100)
     subject_interest = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
@@ -207,6 +215,16 @@ class StreRegistrationCreateSerializer(serializers.Serializer):
 
     def validate_father_name(self, value):
         return validate_person_name(value)
+
+    def validate_date_of_birth(self, value):
+        from django.utils import timezone
+
+        today = timezone.localdate()
+        if value >= today:
+            raise serializers.ValidationError("Date of birth must be in the past.")
+        if today.year - value.year > 100:
+            raise serializers.ValidationError("Enter a valid date of birth.")
+        return value
 
     def validate_school_name(self, value):
         value = " ".join(value.split())
@@ -376,6 +394,8 @@ class StreAdminRegistrationUpdateSerializer(serializers.Serializer):
     photo = serializers.FileField(required=False)
     signature = serializers.FileField(required=False)
     admin_note = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    date_of_birth = serializers.DateField(required=False, allow_null=True)
+    login_enabled = serializers.BooleanField(required=False)
 
     validate_first_name = StreRegistrationCreateSerializer.validate_first_name
     validate_last_name = StreRegistrationCreateSerializer.validate_last_name
@@ -389,6 +409,7 @@ class StreAdminRegistrationUpdateSerializer(serializers.Serializer):
     validate_aim_of_life = StreRegistrationCreateSerializer.validate_aim_of_life
     validate_photo = StreRegistrationCreateSerializer.validate_photo
     validate_signature = StreRegistrationCreateSerializer.validate_signature
+    validate_date_of_birth = StreRegistrationCreateSerializer.validate_date_of_birth
 
     def validate(self, attrs):
         _capitalize_registration_text(attrs)
@@ -398,6 +419,8 @@ class StreAdminRegistrationUpdateSerializer(serializers.Serializer):
             raise serializers.ValidationError({"email": "Another candidate is already registered with this email for this exam."})
         if "mobile" in attrs and others.filter(mobile=attrs["mobile"]).exists():
             raise serializers.ValidationError({"mobile": "Another candidate is already registered with this mobile number for this exam."})
+        if attrs.get("login_enabled") and attrs.get("date_of_birth", reg.date_of_birth) is None:
+            raise serializers.ValidationError({"login_enabled": "Set the candidate's date of birth before enabling portal login (it is used as the password)."})
         return attrs
 
     def update(self, reg, validated):
@@ -465,6 +488,25 @@ class StreSupportCreateSerializer(serializers.Serializer):
         return StreSupportTicket.objects.create(registration=reg, **validated)
 
 
+class StreFeedbackSerializer(serializers.Serializer):
+    rating = serializers.IntegerField(min_value=1, max_value=5)
+    design_rating = serializers.IntegerField(min_value=1, max_value=5)
+    comments = serializers.CharField(max_length=2000, required=False, allow_blank=True, default="")
+
+
+class StreFeedbackAdminSerializer(serializers.ModelSerializer):
+    registration_no = serializers.CharField(source="registration.registration_no", read_only=True)
+    roll_no = serializers.CharField(source="registration.roll_no", read_only=True)
+    candidate = serializers.CharField(source="registration.full_name", read_only=True)
+    exam = serializers.CharField(source="registration.exam.title", read_only=True)
+    exam_id = serializers.UUIDField(source="registration.exam_id", read_only=True)
+
+    class Meta:
+        model = StreFeedback
+        fields = ["id", "registration", "registration_no", "roll_no", "candidate", "exam", "exam_id", "rating", "design_rating", "comments", "submitted_at"]
+        read_only_fields = fields
+
+
 class StreSupportTicketSerializer(serializers.ModelSerializer):
     category_label = serializers.CharField(source="get_category_display", read_only=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
@@ -517,6 +559,28 @@ class StreExamQuestionOutSerializer(serializers.Serializer):
     selected_option_id = serializers.UUIDField(allow_null=True)
 
 
+class StreSnapshotUploadSerializer(serializers.Serializer):
+    image = serializers.FileField()
+
+    def validate_image(self, value):
+        from PIL import Image
+
+        if value.content_type != "image/jpeg":
+            raise serializers.ValidationError("Upload a JPEG snapshot.")
+        _image(value, "Snapshot", 1)
+        try:
+            value.seek(0)
+            with Image.open(value) as photo:
+                if photo.format != "JPEG" or max(photo.size) > 1920:
+                    raise serializers.ValidationError("Upload a JPEG up to 1920 pixels per side.")
+                photo.load()
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise serializers.ValidationError("Invalid JPEG snapshot.") from exc
+        value.seek(0)
+        value.name = "snapshot.jpg"
+        return value
+
+
 class StreExamStateSerializer(serializers.Serializer):
     status = serializers.CharField()
     started_at = serializers.DateTimeField(allow_null=True)
@@ -524,3 +588,4 @@ class StreExamStateSerializer(serializers.Serializer):
     remaining_seconds = serializers.IntegerField(allow_null=True)
     questions = StreExamQuestionOutSerializer(many=True)
     score = serializers.DecimalField(max_digits=6, decimal_places=2, allow_null=True)
+    negative_marking = serializers.DecimalField(max_digits=4, decimal_places=2)

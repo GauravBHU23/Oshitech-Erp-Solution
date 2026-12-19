@@ -60,9 +60,9 @@ export default function StreResultPage() {
   };
 
   return (
-    <StreShell notices={false}>
+    <StreShell notices={false} wide={!result}>
       {!result && resultsOn === false ? (
-        <section className="mx-auto max-w-lg rounded-[28px] border border-slate-200 bg-white p-7 text-center shadow-xl">
+        <section className="mx-auto max-w-lg overflow-hidden rounded-[28px] border border-slate-200 bg-white p-6 text-center shadow-xl shadow-slate-200/70 sm:p-8">
           <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-violet-50 text-violet-700"><Icon name="clock" size={26} /></span>
           <h1 className="mt-4 text-xl font-semibold text-slate-900">Result not declared yet</h1>
           <p className="mt-2 text-sm text-slate-500">The result will appear here as soon as the exam cell announces it. You will also get an email.</p>
@@ -75,29 +75,46 @@ export default function StreResultPage() {
           <button type="button" className="btn-ghost w-full !py-3 sm:w-auto" onClick={() => { setResult(null); window.history.replaceState(null, "", "/stre/result"); }}><Icon name="arrow" size={15} className="mr-2 rotate-180" />Check another result</button>
         </div>
       ) : (
-        <section className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-xl shadow-slate-200/70">
-          <div className="stre-hero bg-gradient-to-r from-violet-800 to-indigo-600 px-5 py-6 text-white sm:px-8">
-            <p className="text-[11px] font-bold uppercase tracking-[.18em] text-violet-200">STRE</p>
-            <h1 className="mt-2 text-2xl font-semibold">Check your result</h1>
-            <p className="mt-1 text-sm text-violet-100">Enter the roll number from your admit card and your mobile number.</p>
+        <>
+          <section className="relative isolate mb-5 overflow-hidden rounded-[28px] bg-[#0e172a] px-5 py-9 text-white sm:px-8 sm:py-11">
+            <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-violet-500/30 blur-3xl" />
+            <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 left-1/3 h-60 w-60 rounded-full bg-indigo-400/15 blur-3xl" />
+            <p className="relative text-[11px] font-bold uppercase tracking-[.2em] text-violet-200">Student Talent Recognition Exam</p>
+            <h1 className="relative mt-3 max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl">Check your result</h1>
+            <p className="relative mt-3 max-w-xl text-sm leading-6 text-slate-300 sm:text-base">Enter the roll number printed on your admit card and the mobile number used while registering.</p>
+          </section>
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] lg:items-start">
+            <aside aria-labelledby="stre-result-intro-title" className="rounded-[28px] border border-indigo-100 bg-white p-6 shadow-lg shadow-indigo-950/[0.04] sm:p-8">
+              <h2 id="stre-result-intro-title" className="text-xs font-semibold uppercase tracking-[.16em] text-indigo-600">On this page</h2>
+              <ul className="mt-4 space-y-2.5 text-sm text-slate-700">
+                <li className="flex items-start gap-2"><Icon name="award" size={16} className="mt-0.5 shrink-0 text-indigo-600" />Your marks &amp; rank</li>
+                <li className="flex items-start gap-2"><Icon name="chart" size={16} className="mt-0.5 shrink-0 text-indigo-600" />Percentile, where published</li>
+                <li className="flex items-start gap-2"><Icon name="idcard" size={16} className="mt-0.5 shrink-0 text-indigo-600" />Certificate download, if eligible</li>
+              </ul>
+            </aside>
+            <section className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-xl shadow-slate-200/70">
+              <div className="space-y-5 p-5 sm:p-8">
+                <h2 className="text-lg font-semibold text-slate-900">Result lookup</h2>
+                <form onSubmit={lookup} noValidate className="space-y-5">
+                  <div className="grid gap-4 rounded-2xl border border-slate-200 bg-slate-50/60 p-4 sm:grid-cols-2 sm:p-5">
+                    <label className={`block text-xs font-semibold text-slate-800 ${errors.roll_no ? "has-error" : ""}`}>Roll number<span className="text-red-500"> *</span>
+                      <input className="input mt-1.5 bg-white font-mono" inputMode="numeric" maxLength={12} placeholder="e.g. 26000007" value={roll} onChange={(e) => { setRoll(e.target.value.replace(/\D/g, "")); setErrors((x) => ({ ...x, roll_no: "" })); }} />
+                      {errors.roll_no && <span role="alert" className="field-error mt-1 block text-[11px] font-medium">{errors.roll_no}</span>}
+                    </label>
+                    <label className={`block text-xs font-semibold text-slate-800 ${errors.mobile ? "has-error" : ""}`}>Mobile number<span className="text-red-500"> *</span>
+                      <input className="input mt-1.5 bg-white" type="tel" inputMode="tel" maxLength={14} placeholder="9876543210" value={mobile} onChange={(e) => { setMobile(e.target.value); setErrors((x) => ({ ...x, mobile: "" })); }} />
+                      {errors.mobile && <span role="alert" className="field-error mt-1 block text-[11px] font-medium">{errors.mobile}</span>}
+                    </label>
+                    <div className="sm:col-span-2"><StreCaptcha value={captcha} onChange={(c) => { setCaptcha(c); setErrors((x) => ({ ...x, captcha: "" })); }} reloadKey={captchaKey} error={errors.captcha} /></div>
+                    <div className="sm:col-span-2"><TurnstileWidget token={turnstileToken} onChange={(t) => { setTurnstileToken(t); setErrors((x) => ({ ...x, captcha: "" })); }} reloadKey={captchaKey} /></div>
+                  </div>
+                  {notice && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{notice}</p>}
+                  <button className="btn-primary w-full !py-3 text-sm sm:w-auto sm:px-10" disabled={busy}>{busy ? <><Spinner className="mr-2" />Checking…</> : "View result"}</button>
+                </form>
+              </div>
+            </section>
           </div>
-          <form onSubmit={lookup} noValidate className="space-y-4 p-5 sm:p-8">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className={`block text-xs font-semibold text-slate-800 ${errors.roll_no ? "has-error" : ""}`}>Roll number<span className="text-red-500"> *</span>
-                <input className="input mt-1.5 font-mono" inputMode="numeric" maxLength={12} placeholder="e.g. 26000007" value={roll} onChange={(e) => { setRoll(e.target.value.replace(/\D/g, "")); setErrors((x) => ({ ...x, roll_no: "" })); }} />
-                {errors.roll_no && <span role="alert" className="field-error mt-1 block text-[11px] font-medium">{errors.roll_no}</span>}
-              </label>
-              <label className={`block text-xs font-semibold text-slate-800 ${errors.mobile ? "has-error" : ""}`}>Mobile number<span className="text-red-500"> *</span>
-                <input className="input mt-1.5" type="tel" inputMode="tel" maxLength={14} placeholder="9876543210" value={mobile} onChange={(e) => { setMobile(e.target.value); setErrors((x) => ({ ...x, mobile: "" })); }} />
-                {errors.mobile && <span role="alert" className="field-error mt-1 block text-[11px] font-medium">{errors.mobile}</span>}
-              </label>
-            </div>
-            <StreCaptcha value={captcha} onChange={(c) => { setCaptcha(c); setErrors((x) => ({ ...x, captcha: "" })); }} reloadKey={captchaKey} error={errors.captcha} />
-            <TurnstileWidget token={turnstileToken} onChange={(t) => { setTurnstileToken(t); setErrors((x) => ({ ...x, captcha: "" })); }} reloadKey={captchaKey} />
-            {notice && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{notice}</p>}
-            <button className="btn-primary w-full !py-3 sm:w-auto" disabled={busy}>{busy ? <><Spinner className="mr-2" />Checking…</> : "View result"}</button>
-          </form>
-        </section>
+        </>
       )}
     </StreShell>
   );

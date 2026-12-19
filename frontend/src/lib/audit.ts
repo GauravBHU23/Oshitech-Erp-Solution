@@ -76,7 +76,7 @@ const FIELD_LABELS: Record<string, string> = {
   subject: "Subject", academic_year: "Academic year", classroom: "Classroom", date: "Date", start_date: "Start date",
   end_date: "End date", marks_obtained: "Marks", is_absent: "Absent", remarks: "Remarks", father_name: "Father's name",
   mother_name: "Mother's name", guardian_phone: "Parent phone", class_level: "Class", roll_no: "Roll no.",
-  admission_no: "Admission no.", address: "Address", amount: "Amount", due_date: "Due date", title: "Title",
+  admission_no: "Student no.", address: "Address", amount: "Amount", due_date: "Due date", title: "Title",
   blood_group: "Blood group", date_of_birth: "Date of birth", gender: "Gender", section: "Section", capacity: "Capacity",
   class_teacher: "Class teacher", is_current: "Current year", max_marks: "Max marks", pass_marks: "Pass marks",
 };

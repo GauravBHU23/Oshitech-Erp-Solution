@@ -105,7 +105,7 @@ export default function ParentDashboard() {
 
   return <div className="mx-auto max-w-7xl space-y-7">
     <header className="rounded-3xl bg-gradient-to-r from-indigo-950 via-indigo-900 to-violet-800 p-6 text-white shadow-lg sm:p-8">
-      <div className="flex items-center gap-3"><span className="grid h-12 w-12 place-items-center rounded-2xl bg-white/10"><Icon name="users" size={23} /></span><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo-200">Parent Login Portal</p><h1 className="mt-1 text-2xl font-semibold">Family Overview</h1></div></div>
+      <div className="flex items-center gap-3"><span className="grid h-12 w-12 place-items-center rounded-2xl bg-white/10"><Icon name="users" size={23} /></span><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo-200">Family</p><h1 className="mt-1 text-2xl font-semibold">Family Overview</h1></div></div>
       <p className="mt-4 max-w-3xl text-sm leading-6 text-indigo-100">View school, profile, attendance, timetable, homework, fees, exam information, published results and notices for children linked to your account.</p>
     </header>
     {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
@@ -115,7 +115,7 @@ export default function ParentDashboard() {
         : <div className="space-y-7">{children.map((child) => <article key={child.id} className="space-y-5 rounded-3xl border border-slate-200 bg-slate-50/60 p-4 sm:p-6">
           <header className="flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
             {child.profile.photo_url ? <img src={child.profile.photo_url} alt={`${child.name} profile`} className="h-16 w-16 rounded-2xl border border-slate-200 object-cover" /> : <span className="grid h-16 w-16 place-items-center rounded-2xl bg-indigo-50 text-indigo-600"><Icon name="student" size={26} /></span>}
-            <div className="min-w-0 flex-1"><p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">{child.school_name}</p><h2 className="mt-1 text-xl font-semibold text-slate-900">{child.name}</h2><p className="mt-1 text-sm text-slate-500">{child.classroom || (child.class_level ? `Class ${child.class_level}` : "Class not assigned")}{child.roll_no ? ` · Roll no. ${child.roll_no}` : ""}{child.admission_no ? ` · Admission no. ${child.admission_no}` : ""}</p></div>
+            <div className="min-w-0 flex-1"><p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">{child.school_name}</p><h2 className="mt-1 text-xl font-semibold text-slate-900">{child.name}</h2><p className="mt-1 text-sm text-slate-500">{child.classroom || (child.class_level ? `Class ${child.class_level}` : "Class not assigned")}{child.roll_no ? ` · Roll no. ${child.roll_no}` : ""}{child.admission_no ? ` · Student no. ${child.admission_no}` : ""}</p></div>
             <span className="rounded-full bg-indigo-100 px-3 py-1.5 text-xs font-semibold text-indigo-700">Linked student</span>
           </header>
 

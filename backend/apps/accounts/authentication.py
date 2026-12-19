@@ -10,6 +10,15 @@ SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 
 
 def enforce_csrf(request):
+    # A native app never sends a browser Referer, and Django's CSRF middleware
+    # rejects any HTTPS request outright when both Origin and Referer are
+    # missing — so give it the Origin it would already accept (its own host,
+    # which CsrfViewMiddleware._origin_verified trusts with no extra config).
+    # The actual anti-forgery check — that the request also carries the right
+    # csrftoken cookie + X-CSRFToken pair — still runs unchanged below; this
+    # only supplies the header a browser would have sent for free.
+    if request.META.get("HTTP_X_CLIENT") == "mobile" and "HTTP_ORIGIN" not in request.META:
+        request.META["HTTP_ORIGIN"] = request.build_absolute_uri("/").rstrip("/")
     check = CSRFCheck(lambda r: None)
     check.process_request(request)
     reason = check.process_view(request, None, (), {})

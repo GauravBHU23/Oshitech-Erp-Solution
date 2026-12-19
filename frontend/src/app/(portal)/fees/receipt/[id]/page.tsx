@@ -59,7 +59,7 @@ export default function ReceiptPage() {
       <article className="admit-paper print-card mx-auto w-full max-w-[190mm] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-900/10 print:!min-h-0">
         <header className="admit-card-header border-b-4 border-emerald-500 bg-slate-900 px-6 py-5 text-white">
           <div className="flex items-center gap-4">
-            <div className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-emerald-600 text-lg font-extrabold">{String(school?.name || "S").slice(0, 1)}</div>
+            <div className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-emerald-700 text-lg font-extrabold text-white">{String(school?.name || "S").slice(0, 1)}</div>
             <div className="min-w-0 flex-1">
               <h1 className="admit-card-school-name text-base font-extrabold uppercase sm:text-lg">{school?.name}</h1>
               <p className="admit-card-school-details mt-1 text-[10px] text-white/75">{[school?.address, school?.city, school?.state, school?.pincode].filter(Boolean).join(", ")}{school?.phone ? ` · ${school.phone}` : ""}</p>
@@ -74,7 +74,7 @@ export default function ReceiptPage() {
             ))}
           </div>
           <div className="grid grid-cols-2 gap-4">
-            <div><div className="text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">Received from</div><div className="mt-1 font-semibold text-slate-900">{payment.student_name}</div><div className="text-xs text-slate-600">Admission no. {payment.admission_no}{invoice?.class_level ? ` · Class ${invoice.class_level}` : ""}</div></div>
+            <div><div className="text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">Received from</div><div className="mt-1 font-semibold text-slate-900">{payment.student_name}</div><div className="text-xs text-slate-600">Student no. {payment.admission_no}{invoice?.class_level ? ` · Class ${invoice.class_level}` : ""}</div></div>
             <div><div className="text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">Reference</div><div className="mt-1 font-semibold text-slate-900">{payment.reference || "—"}</div></div>
           </div>
           <table className="w-full border-collapse text-left text-xs">

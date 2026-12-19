@@ -9,7 +9,7 @@ class Role(models.TextChoices):
     STUDENT = "student", "Student"
     PARENT = "parent", "Parent"
     EXAM_CONTROLLER = "exam_controller", "Exam Controller"
-    STRE_ADMIN = "stre_admin", "Exam Portal Admin"  # STRE (talent exam) portal; school data se alag
+    STRE_ADMIN = "stre_admin", "STRE Exam Admin"  # STRE (talent exam) portal; school data se alag
 
 
 ALL_SCHOOL_ROLES = [Role.SCHOOL_ADMIN, Role.TEACHER, Role.STUDENT, Role.EXAM_CONTROLLER]

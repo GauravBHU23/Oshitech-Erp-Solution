@@ -5,6 +5,13 @@ import { fetchAllFeeInvoices } from "../../api/client";
 import { EmptyText, Pill, ScreenShell, shellStyles, useScreenData } from "../student/ScreenShell";
 
 const FILTERS = ["all", "unpaid", "partial", "paid", "overdue"];
+const FILTER_LABELS: Record<string, string> = {
+  all: "All",
+  unpaid: "Unpaid",
+  partial: "Partially paid",
+  paid: "Paid",
+  overdue: "Overdue",
+};
 
 function statusTone(status: string): "good" | "bad" | "neutral" {
   if (status === "paid") return "good";
@@ -32,18 +39,20 @@ export default function AccountantInvoicesScreen() {
     <ScreenShell title="Fee Invoices" state={state} refreshing={refreshing} onRefresh={onRefresh}>
       <View style={styles.chipRow}>
         {FILTERS.map((f) => (
-          <Chip key={f} label={f} selected={filter === f} onPress={() => setFilter(f)} />
+          <Chip key={f} label={FILTER_LABELS[f] ?? f} selected={filter === f} onPress={() => setFilter(f)} />
         ))}
       </View>
 
       <View style={shellStyles.card}>
-        {state.status === "ready" && state.data.length === 0 && <EmptyText>No invoices match this filter.</EmptyText>}
+        {state.status === "ready" && state.data.length === 0 && (
+          <EmptyText>{filter === "all" ? "No invoices yet." : `No ${(FILTER_LABELS[filter] ?? filter).toLowerCase()} invoices.`}</EmptyText>
+        )}
         {state.status === "ready" &&
           state.data.map((inv) => (
             <View key={inv.id} style={shellStyles.listRowStacked}>
               <View style={shellStyles.listRowHeader}>
                 <Text style={shellStyles.listRowPrimary}>{inv.student_name}</Text>
-                <Pill label={inv.status} tone={statusTone(inv.status)} />
+                <Pill label={FILTER_LABELS[inv.status] ?? inv.status} tone={statusTone(inv.status)} />
               </View>
               <Text style={shellStyles.listRowSecondary}>
                 {inv.title} · {inv.invoice_no} · Due {inv.due_date}

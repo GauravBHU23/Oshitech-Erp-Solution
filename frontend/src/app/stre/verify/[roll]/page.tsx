@@ -18,7 +18,14 @@ export default function StreVerifyPage() {
 
   return (
     <StreShell support={false} notices={false}>
-      <section className="mx-auto max-w-md rounded-[28px] border border-slate-200 bg-white p-7 text-center shadow-xl">
+      <section className="relative isolate mb-5 overflow-hidden rounded-[28px] bg-[#0e172a] px-5 py-9 text-white sm:px-8 sm:py-11">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-indigo-500/30 blur-3xl" />
+        <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 left-1/3 h-60 w-60 rounded-full bg-fuchsia-400/15 blur-3xl" />
+        <p className="relative text-[11px] font-bold uppercase tracking-[.2em] text-indigo-200">Student Talent Recognition Exam</p>
+        <h1 className="relative mt-3 max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl">Verify an admit card</h1>
+        <p className="relative mt-3 max-w-xl text-sm leading-6 text-slate-300 sm:text-base">Scanned from an admit card — this confirms whether it was genuinely issued by the exam cell.</p>
+      </section>
+      <section className="mx-auto max-w-md overflow-hidden rounded-[28px] border border-slate-200 bg-white p-6 text-center shadow-xl shadow-slate-200/70 sm:p-8">
         {!result ? <p className="text-sm text-slate-500">Verifying…</p> : result.valid ? (
           <>
             <div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-emerald-50 text-emerald-700"><Icon name="shield" size={30} /></div>

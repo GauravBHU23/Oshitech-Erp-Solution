@@ -427,12 +427,28 @@ def build_result(reg, exam, result=None, **_):
     return f"🏆 {exam.title} result — Roll no. {reg.roll_no}", text, html
 
 
+def build_feedback_request(reg, exam, **_):
+    link = f"{_site()}/stre/feedback#token={reg.access_token}"
+    rows = [("Roll no.", reg.roll_no), ("Exam", exam.title)]
+    html = render(
+        preheader=f"How was your {exam.title} exam experience?",
+        badge="We'd love your feedback", badge_color="#0891b2",
+        title="Thanks for taking the exam!", greeting=f"Dear {reg.full_name},",
+        intro="You've successfully completed the online exam. It'll take less than a minute — please tell us how the exam experience and portal design felt.",
+        rows=rows,
+        cta=("Give feedback", link),
+    )
+    text = [f"Dear {reg.full_name},", f"Thanks for completing {exam.title}.", "Please share your feedback:", link]
+    return f"How was your {exam.title} exam experience?", text, html
+
+
 BUILDERS = {
     "registration": build_registration,
     "payment": build_payment,
     "admit_card": build_admit_card,
     "result": build_result,
     "announcement": build_announcement,
+    "feedback_request": build_feedback_request,
 }
 
 
@@ -467,6 +483,10 @@ async def deliver(
 
 async def send_registration_received(db: AsyncSession, reg, exam) -> bool:
     return await deliver(db, reg, exam, "registration")
+
+
+async def send_feedback_request(db: AsyncSession, reg, exam) -> bool:
+    return await deliver(db, reg, exam, "feedback_request")
 
 
 async def send_payment_confirmed(db: AsyncSession, reg, exam) -> bool:

@@ -24,14 +24,16 @@ from apps.core.audit import get_client_ip, log_action
 from apps.core.roles import Role
 from apps.core.throttles import AtomicScopedRateThrottle
 
-from . import emails, payments, security
-from .pdf import create_admit_card_pdf, create_registration_pdf
+from . import emails, payments, question_import, security
+from .pdf import create_admit_card_pdf, create_question_paper_pdf, create_registration_pdf
 from .models import (
     StreEmailLog,
     StreExam,
     StreExamAnswer,
     StreExamSession,
+    StreProctorSnapshot,
     StreExamSlot,
+    StreFeedback,
     StreNotice,
     StreQuestion,
     StreQuestionOption,
@@ -41,9 +43,12 @@ from .models import (
     class_level_label,
 )
 from .serializers import (
+    StreSnapshotUploadSerializer,
     INTEREST_OPTIONS,
     StreEmailLogSerializer,
     StreExamStateSerializer,
+    StreFeedbackAdminSerializer,
+    StreFeedbackSerializer,
     StreNoticeSerializer,
     StreQuestionSerializer,
     StreSupportCreateSerializer,
@@ -536,6 +541,38 @@ class AdmitCardDownloadView(APIView):
         return response
 
 
+class QuestionPaperDownloadView(APIView):
+    """Study-copy PDF of the exam's question bank for offline candidates — same
+    questions (text + options, never is_correct) the online exam serves."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [StreThrottle]
+
+    PAID_STATUSES = (StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED)
+
+    def post(self, request):
+        token = str(request.data.get("token", ""))
+        reg = _by_token(token)
+        if reg.exam_mode != "offline":
+            raise ValidationError({"detail": "The question paper download is only for offline candidates."})
+        if reg.status not in self.PAID_STATUSES:
+            raise ValidationError({"detail": "Your payment has not been confirmed yet. Please complete payment first."})
+        exam = reg.exam
+        questions = list(
+            StreQuestion.objects.filter(exam=exam, is_active=True)
+            .prefetch_related("options")
+            .order_by("order", "created_at")
+        )
+        if not questions:
+            raise ValidationError({"detail": "The question paper has not been published yet."})
+        response = HttpResponse(create_question_paper_pdf(exam, questions), content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="STRE-Question-Paper-{exam.code}.pdf"'
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
+
 class RegistrationDownloadView(APIView):
     """Registration confirmation PDF — available as soon as payment succeeds, from the
     status-check page. Independent of the admit card (issued later, separately)."""
@@ -632,6 +669,88 @@ class StreQuestionAdminViewSet(viewsets.ModelViewSet):
     pagination_class = StrePagination
     filterset_fields = ["exam", "is_active"]
 
+    @action(detail=False, methods=["get"], url_path="import-template")
+    def import_template(self, request):
+        response = HttpResponse(
+            question_import.template_file(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = 'attachment; filename="STRE-Question-Template.xlsx"'
+        return response
+
+    @action(detail=False, methods=["post"], url_path="import")
+    def import_questions(self, request):
+        exam_id = request.data.get("exam")
+        exam = get_object_or_404(StreExam, pk=exam_id)
+        upload = request.FILES.get("file")
+        if upload is None:
+            raise ValidationError({"file": "Choose the question file."})
+        dry_run = str(request.data.get("dry_run", "true")).lower() != "false"
+        rows, header_error = question_import.parse_rows(upload)
+        if header_error:
+            raise ValidationError({"file": header_error})
+        valid, errors = question_import.validate_rows(rows)
+        if dry_run or errors:
+            return Response({
+                "total": len(rows), "valid": len(valid), "invalid": len(errors),
+                "errors": errors[:300],
+                "preview": [{"question": r["question"], "options": r["options"], "correct": r["correct"], "marks": str(r["marks"])} for r in valid[:15]],
+            })
+        imported = question_import.import_rows(exam, valid)
+        log_action(request, "stre_questions_imported", request.user, {"exam": exam.code, "rows": imported, "file": upload.name})
+        return Response({"imported": imported, "detail": f"{imported} question(s) imported."})
+
+
+class ExamSystemCheckView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [StreThrottle]
+
+    def post(self, request):
+        reg = _by_token(request.data.get("token", ""))
+        session = exam_engine.record_system_check(reg)
+        return Response(StreExamStateSerializer(exam_engine.session_state(session)).data)
+
+
+class SnapshotThrottle(StreThrottle):
+    # Keep image traffic out of the shared budget used by answers and submission.
+    # Allow a school network of up to 50 candidates. Each session is also paced below.
+    def get_cache_key(self, request, view):
+        return super().get_cache_key(request, view) + "_snapshot"
+
+    def get_rate(self):
+        return "7500/hour"
+
+
+class ExamSnapshotUploadView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [SnapshotThrottle]
+    parser_classes = [parsers.MultiPartParser]
+
+    def post(self, request):
+        reg = _by_token(request.data.get("token", ""))
+        if not reg.is_paid or reg.exam_mode != "online":
+            raise Http404
+        upload = StreSnapshotUploadSerializer(data=request.data)
+        upload.is_valid(raise_exception=True)
+        snapshot = None
+        try:
+            with transaction.atomic():
+                session = get_object_or_404(
+                    StreExamSession.objects.select_for_update(), registration=reg,
+                    status=StreExamSession.Status.IN_PROGRESS, ends_at__gt=timezone.now(),
+                )
+                if session.snapshots.filter(captured_at__gt=timezone.now() - datetime.timedelta(seconds=20)).exists():
+                    return Response({"detail": "Snapshot already received."}, status=429)
+                snapshot = StreProctorSnapshot(session=session, image=upload.validated_data["image"])
+                snapshot.save()
+        except Exception:
+            if snapshot and snapshot.image and snapshot.image._committed:
+                snapshot.image.delete(save=False)
+            raise
+        return Response({"detail": "ok"})
+
 
 class ExamSessionStartView(APIView):
     """Candidate apna access_token se online exam start (ya resume) karta hai."""
@@ -693,6 +812,31 @@ class ExamSubmitView(APIView):
             raise ValidationError({"detail": "Exam has not been started yet."})
         session = exam_engine.grade_and_submit(session, auto=False)
         return Response(StreExamStateSerializer(exam_engine.session_state(session)).data)
+
+
+class ExamFeedbackView(APIView):
+    """Candidate apna exam-experience feedback de — ek baar hi, submit/auto-submit ke baad email ke link se."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [StreThrottle]
+
+    def get(self, request):
+        reg = _by_token(request.query_params.get("token", ""))
+        existing = StreFeedback.objects.filter(registration=reg).first()
+        return Response({"already_submitted": existing is not None})
+
+    def post(self, request):
+        reg = _by_token(request.data.get("token", ""))
+        session = getattr(reg, "exam_session", None)
+        if session is None or session.status not in (StreExamSession.Status.SUBMITTED, StreExamSession.Status.AUTO_SUBMITTED):
+            raise ValidationError({"detail": "Feedback can only be given after the exam is submitted."})
+        if StreFeedback.objects.filter(registration=reg).exists():
+            raise ValidationError({"detail": "You have already submitted feedback."})
+        serializer = StreFeedbackSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        StreFeedback.objects.create(registration=reg, **serializer.validated_data)
+        return Response({"detail": "Thank you for your feedback!"}, status=201)
 
 
 def assign_roll_no(reg):
@@ -772,6 +916,7 @@ class StreRegistrationAdminViewSet(viewsets.ReadOnlyModelViewSet):
         info = {"registration_no": reg.registration_no, "email": reg.email, "status": reg.status, "roll_no": reg.roll_no}
         log_action(request, "stre_registration_deleted", reg, info)
         files = [f for f in (reg.photo, reg.signature) if f]
+        files.extend(row.image for row in StreProctorSnapshot.objects.filter(session__registration=reg))
         reg.delete()
         for f in files:
             try:
@@ -889,6 +1034,32 @@ class StreRegistrationAdminViewSet(viewsets.ReadOnlyModelViewSet):
         regs = StreRegistration.objects.filter(exam=exam, status=StreRegistration.Status.ADMIT_CARD_ISSUED, admit_card_sent_at__isnull=True)
         sent = sum(1 for reg in regs if _send_admit(reg))
         return Response({"emailed": sent, "detail": f"{sent} admit cards emailed."})
+
+    @action(detail=True, methods=["get"])
+    def snapshots(self, request, pk=None):
+        reg = self.get_object()
+        rows = StreProctorSnapshot.objects.filter(session__registration=reg).order_by("captured_at")
+        return Response([{
+            "id": row.pk, "captured_at": row.captured_at,
+            "url": f"/api/v1/stre/admin/registrations/{reg.pk}/snapshots/{row.pk}/",
+        } for row in rows], headers={"Cache-Control": "private, no-store"})
+
+    @action(detail=True, methods=["get"], url_path=r"snapshots/(?P<snapshot_id>[0-9a-fA-F-]{36})")
+    def snapshot_file(self, request, pk=None, snapshot_id=None):
+        from uuid import UUID
+
+        reg = self.get_object()
+        try:
+            snapshot_id = UUID(snapshot_id)
+        except ValueError as exc:
+            raise Http404 from exc
+        row = get_object_or_404(StreProctorSnapshot, session__registration=reg, pk=snapshot_id)
+        try:
+            response = _file_response(row.image)
+        except FileNotFoundError as exc:
+            raise Http404 from exc
+        response["Cache-Control"] = "private, no-store"
+        return response
 
     @action(detail=True, methods=["get"], url_path=r"file/(?P<kind>photo|signature)")
     def file(self, request, pk=None, kind=None):
@@ -1137,6 +1308,17 @@ class StreEmailLogViewSet(viewsets.ReadOnlyModelViewSet):
         run_email_job(ids)
         return Response({"queued": len(ids), "detail": f"Resending {len(ids)} failed emails."})
 
+
+class StreFeedbackAdminViewSet(viewsets.ReadOnlyModelViewSet):
+    """Candidates ka exam-feedback — admin sirf dekh sakta hai, edit/delete nahi."""
+
+    queryset = StreFeedback.objects.select_related("registration", "registration__exam")
+    serializer_class = StreFeedbackAdminSerializer
+    permission_classes = [IsAuthenticated, IsStreAdmin]
+    pagination_class = StrePagination
+    filterset_fields = ["registration__exam", "rating", "design_rating"]
+    search_fields = ["registration__registration_no", "registration__roll_no", "registration__first_name", "registration__last_name"]
+    ordering = ["-submitted_at"]
 
 
 # ---------------------------------------------------------------- support + notices

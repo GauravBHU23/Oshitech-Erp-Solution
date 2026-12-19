@@ -10,34 +10,16 @@ import { HomeStackParamList } from "../navigation/types";
 
 type Nav = NativeStackNavigationProp<HomeStackParamList>;
 
-/** Stands in for the role-based dashboards (Student/Parent, Teacher, Admin)
- * that come after the auth foundation — confirms login/session/logout work
- * end-to-end before any role screen is built. Stats/notices below are sample
- * data, not fetched from the backend; no dashboard API exists yet. */
-
-const SAMPLE_STATS: { label: string; value: string; icon: keyof typeof Ionicons.glyphMap }[] = [
-  { label: "Attendance", value: "96%", icon: "checkmark-done-circle" },
-  { label: "Pending fees", value: "₹0", icon: "cash" },
-  { label: "Notices", value: "3", icon: "megaphone" },
-  { label: "Upcoming exams", value: "1", icon: "document-text" },
-];
-
-const SAMPLE_ACTIONS: { label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
-  { label: "Timetable", icon: "calendar" },
-  { label: "Attendance", icon: "checkmark-done-circle" },
-  { label: "Fee payments", icon: "cash" },
-  { label: "Notices", icon: "megaphone" },
-  { label: "Results", icon: "trophy" },
-  { label: "Profile", icon: "person" },
-];
+/** Fallback shown only if a logged-in user's role isn't one of the roles
+ * RootNavigator's HomeNavigator switches on (see that file) — e.g. a new
+ * role added on the backend before mobile is updated to handle it. Shows
+ * no fake data; a real user should never see stats/actions that aren't real. */
 
 export default function HomePlaceholderScreen() {
   const { user, logout } = useAuth();
   const navigation = useNavigation<Nav>();
   const { width } = useWindowDimensions();
   const contentMaxWidth = Math.min(width, 640);
-  const statColumns = contentMaxWidth >= 480 ? 4 : 2;
-  const actionColumns = contentMaxWidth >= 480 ? 3 : 2;
   const initials = user ? `${user.first_name?.[0] ?? ""}${user.last_name?.[0] ?? ""}`.toUpperCase() : "";
 
   return (
@@ -67,44 +49,9 @@ export default function HomePlaceholderScreen() {
         </LinearGradient>
 
         <View style={[styles.content, { maxWidth: contentMaxWidth, width: "100%" }]}>
-          <Text style={styles.sectionLabel}>Overview (sample data)</Text>
-          <View style={styles.statGrid}>
-            {SAMPLE_STATS.map((stat) => (
-              <View
-                key={stat.label}
-                style={[styles.statCard, { width: `${100 / statColumns}%` }]}
-              >
-                <View style={styles.statCardInner}>
-                  <View style={styles.statIconWrap}>
-                    <Ionicons name={stat.icon} size={16} color={colors.primary} />
-                  </View>
-                  <Text style={styles.statValue}>{stat.value}</Text>
-                  <Text style={styles.statLabel}>{stat.label}</Text>
-                </View>
-              </View>
-            ))}
-          </View>
-
-          <Text style={styles.sectionLabel}>Quick actions</Text>
-          <View style={styles.actionGrid}>
-            {SAMPLE_ACTIONS.map((action) => {
-              const isProfile = action.label === "Profile";
-              return (
-                <View key={action.label} style={[styles.actionCard, { width: `${100 / actionColumns}%` }]}>
-                  <Pressable
-                    style={styles.actionCardInner}
-                    disabled={!isProfile}
-                    onPress={isProfile ? () => navigation.navigate("Profile") : undefined}
-                  >
-                    <View style={styles.actionIconWrap}>
-                      <Ionicons name={action.icon} size={18} color={colors.primary} />
-                    </View>
-                    <Text style={styles.actionText}>{action.label}</Text>
-                    {!isProfile ? <Text style={styles.actionComingSoon}>Coming soon</Text> : null}
-                  </Pressable>
-                </View>
-              );
-            })}
+          <View style={styles.card}>
+            <Text style={styles.value}>Your account type isn't set up on the mobile app yet.</Text>
+            <Text style={[styles.label, { marginTop: 8 }]}>Please use the web portal for now, or contact support if this looks wrong.</Text>
           </View>
 
           {user && (

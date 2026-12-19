@@ -67,6 +67,7 @@ from app.db.base import async_session_maker, engine
 from app.exams.router import router as exams_router
 from app.schools.router import router as schools_router
 from app.stre.admin_router import router as stre_admin_router
+from app.stre.candidate_auth import router as stre_candidate_router
 from app.stre.exam_router import router as stre_exam_router
 from app.stre.public_router import router as stre_public_router
 from app.stre.results_router import router as stre_results_router
@@ -201,6 +202,7 @@ app.include_router(stre_admin_router, prefix="/api/v1/stre")
 app.include_router(stre_results_router, prefix="/api/v1/stre")
 app.include_router(stre_public_router, prefix="/api/v1/stre")
 app.include_router(stre_exam_router, prefix="/api/v1/stre")
+app.include_router(stre_candidate_router, prefix="/api/v1/stre")
 
 app.include_router(subscriptions_router, prefix="/api/v1")
 

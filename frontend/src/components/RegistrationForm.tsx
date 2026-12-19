@@ -1,7 +1,6 @@
 "use client";
 import { imageErrorMessage, shrinkPhoto } from "@/lib/image";
 import Link from "next/link";
-import ThemeToggle from "@/components/ThemeToggle";
 import { useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { toast } from "@/lib/toast";
@@ -23,7 +22,8 @@ const LABELS: Record<string, string> = {
   school_code: "School code", first_name: "First name", last_name: "Last name", email: "Email address", password: "Password",
   class_level: "Class", date_of_birth: "Date of birth", gender: "Gender", caste_category: "Caste category", state_code: "State", father_name: "Father's name", mother_name: "Mother's name",
   guardian_phone: "Parent phone", phone: "Phone", aadhaar_number: "Aadhaar number", address: "Full address",
-  qualification: "Qualification", experience: "Teaching experience", course_ids: "Courses", course_id: "Course", academic_year_id: "Academic year", profile_photo: "Profile photo",
+  permanent_address: "Permanent address", teaching_medium: "Teaching medium", previous_school: "Previous school", qualification_certificate: "Qualification certificate",
+  teaching_subjects: "Teaching subjects", qualification: "Qualification", experience: "Teaching experience", course_ids: "Courses", course_id: "Course", academic_year_id: "Academic year", profile_photo: "Profile photo",
 };
 
 function Req() {
@@ -46,6 +46,7 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
   const [busy, setBusy] = useState(false);
   const [selectedCourses, setSelectedCourses] = useState<string[]>([]);
   const [profilePhoto, setProfilePhoto] = useState<File | null>(null);
+  const [certificate, setCertificate] = useState<File | null>(null);
   const [values, setValues] = useState<Record<string, string>>({ role: portal, gender: "" });
   const [dobText, setDobText] = useState("");
   const [registrationSlip, setRegistrationSlip] = useState<RegistrationApprovalSlipData | null>(null);
@@ -81,15 +82,21 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
       if (!el.name || el.disabled || el.checkValidity()) return;
       next[el.name] = el.validity.valueMissing ? "This field is required." : el.validity.typeMismatch && el.type === "email" ? "Enter a valid email address, e.g. name@example.com." : el.title || el.validationMessage;
     });
+    const dob = dobError(dobText);
+    if (dob) next.date_of_birth = dob;
     if (isStudent) {
-      const dob = dobError(dobText);
-      if (dob) next.date_of_birth = dob;
       if (values.guardian_phone && !isValidPhone(values.guardian_phone)) next.guardian_phone = PHONE_HINT;
       if (values.phone && !isValidPhone(values.phone)) next.phone = PHONE_HINT;
       if (values.aadhaar_number && values.aadhaar_number.length !== 12) next.aadhaar_number = "Aadhaar number must have 12 digits.";
       for (const key of ["father_name", "mother_name"]) { const msg = nameError(values[key] ?? ""); if (msg) next[key] = msg; }
     } else {
       if (!values.phone || !isValidPhone(values.phone)) next.phone = PHONE_HINT;
+      if (!values.permanent_address?.trim()) next.permanent_address = "Enter your permanent address.";
+      if (!values.teaching_medium?.trim()) next.teaching_medium = "Enter the language you teach in.";
+      if (certificate && (!/\.pdf$/i.test(certificate.name) || !certificate.size || certificate.size > 3 * 1024 * 1024)) {
+        next.qualification_certificate = "Choose a PDF up to 3 MB.";
+      }
+      if (!values.teaching_subjects?.split(",").some((s) => s.trim())) next.teaching_subjects = "Enter at least one subject you teach.";
       if (selectedCourses.length === 0) next.course_ids = "Select at least one course you can teach.";
     }
     // Naam ki jaanch (sab portals): first name zaroori; student ke liye last name bhi zaroori
@@ -123,13 +130,14 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
     if (!isStudent) payload.course_ids = selectedCourses;
     try {
       let requestBody: Record<string, unknown> | FormData = payload;
-      if (profilePhoto) {
+      if (profilePhoto || !isStudent) {
         const form = new FormData();
         Object.entries(payload).forEach(([key, value]) => {
           if (Array.isArray(value)) value.forEach((item, index) => form.append(`${key}[${index}]`, String(item)));
           else if (value != null) form.append(key, String(value));
         });
-        form.append("profile_photo", profilePhoto);
+        if (profilePhoto) form.append("profile_photo", profilePhoto);
+        if (!isStudent && certificate) form.append("qualification_certificate", certificate);
         requestBody = form;
       }
       const response = await api<{ id: string; detail: string }>("/auth/register/", { method: "POST", body: requestBody, silent: true });
@@ -169,6 +177,12 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
             ...baseSlip,
             role: "teacher",
             phone: values.phone ?? "",
+            dateOfBirth: values.date_of_birth,
+            teachingSubjects: values.teaching_subjects,
+            permanentAddress: values.permanent_address.trim(),
+            teachingMedium: values.teaching_medium.trim(),
+            previousSchool: values.previous_school?.trim() || "",
+            certificateUploaded: !!certificate,
             qualification: values.qualification ?? "",
             experience: ({ "0": "Fresher", "1_5": "1 to 5 years", more_5: "More than 5 years" } as Record<string, string>)[values.experience] ?? "",
             gender: values.gender ?? "",
@@ -226,15 +240,26 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
       onChange: (event: React.ChangeEvent<HTMLInputElement>) => set(name, cleanPhone(event.target.value)),
     }, "10-digit mobile number");
 
-  return <main className="registration-page registration-slip-page min-h-screen bg-[#f6f7fb] px-3 pb-24 pt-3 sm:px-6 sm:py-12"><div className="mx-auto max-w-3xl">
-    <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6"><Link href="/" className="btn-ghost !py-2.5"><Icon name="home" size={16} /> <span className="ml-2">Home</span></Link><span className="flex items-center gap-2"><ThemeToggle /><Link href="/login" className="btn-primary !py-2.5"><Icon name="users" size={15} /><span className="mx-2">Switch portal</span><Icon name="arrow" size={14} /></Link></span></div>
-    <section className="registration-slip-card overflow-hidden rounded-[28px] border border-white bg-white shadow-xl shadow-slate-200/70">
-      <header className="no-print bg-gradient-to-r from-[#172238] to-[#26386e] px-5 py-6 text-white sm:px-9 sm:py-8">
-        <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200/20 bg-white/[0.07] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[.16em] text-indigo-100"><Icon name={isStudent ? "student" : "teacher"} size={14} />{isStudent ? "Student admission" : "Teacher application"}</div>
-        <h1 className="mt-3 text-2xl font-semibold tracking-tight sm:text-4xl">{isStudent ? "Apply for admission" : "Teacher application"}</h1>
-        <p className="mt-2 max-w-xl text-sm leading-6 text-slate-300">{isStudent ? "Enter your admission details, parents' details, course and academic year." : "Share your contact, qualification and the courses you can teach."}</p>
-      </header>
-      {notice ? <><div className="no-print p-5 sm:p-9"><div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-5"><span className="grid h-11 w-11 place-items-center rounded-xl bg-white text-emerald-700"><Icon name="check" /></span><h2 className="mt-4 text-lg font-semibold text-emerald-950">Request sent for review</h2><p className="mt-2 text-sm leading-6 text-emerald-900">{notice}</p><p className="mt-2 text-xs leading-5 text-emerald-800">Your school administrator will review your request. Approved profiles need a class or teaching assignment before sign-in is enabled.</p>{registrationSlip && <div className="mt-5 flex flex-wrap items-center gap-3"><button type="button" className="btn-primary" onClick={printRegistrationSlip}>Download / Print A4 PDF</button><span className="text-xs text-emerald-800">Choose “Save as PDF” in the print dialog, or print a paper copy for school approval.</span></div>}<Link href={`/login/${portal}`} className="btn-primary mt-5">Go to {portal} sign in</Link></div></div>{registrationSlip && <RegistrationApprovalSlip data={registrationSlip} />}</> : <form onSubmit={submit} noValidate className="space-y-6 p-5 sm:p-9">
+  return <main className="registration-page registration-slip-page min-h-screen bg-[#f6f7fb] px-3 pb-24 pt-3 sm:px-6 sm:py-12"><div className="mx-auto max-w-5xl">
+    <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2">
+      <Link href="/" className="btn-ghost !py-2.5"><Icon name="arrow" size={15} className="rotate-180" /><span className="ml-2">Back</span></Link>
+      <Link href="/login" className="btn-primary !py-2.5"><Icon name="users" size={15} /><span className="mx-2">Switch portal</span><Icon name="arrow" size={14} /></Link>
+    </div>
+    <section className="relative isolate mb-5 overflow-hidden rounded-[28px] bg-[#0e172a] px-5 py-9 text-white sm:px-8 sm:py-11">
+      <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-indigo-500/30 blur-3xl" />
+      <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 left-1/3 h-60 w-60 rounded-full bg-fuchsia-400/15 blur-3xl" />
+      <div className="relative inline-flex items-center gap-2 rounded-full border border-indigo-200/20 bg-white/[0.07] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[.16em] text-indigo-100"><Icon name={isStudent ? "student" : "teacher"} size={14} />{isStudent ? "Student registration" : "Teacher application"}</div>
+      <h1 className="relative mt-3 max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl">{isStudent ? "Register as a student" : "Teacher application"}</h1>
+      <p className="relative mt-3 max-w-xl text-sm leading-6 text-slate-300 sm:text-base">{isStudent ? "Enter your personal details, parents' details, course and academic year." : "Enter your qualifications, experience and the subjects and courses you can teach."}</p>
+      <div className="relative mt-5 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+        <div className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5"><p className="text-indigo-200">Step 1</p><p className="mt-0.5 font-semibold">School code</p></div>
+        <div className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5"><p className="text-indigo-200">Step 2</p><p className="mt-0.5 font-semibold">Profile photo</p></div>
+        <div className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5"><p className="text-indigo-200">Step 3</p><p className="mt-0.5 font-semibold">{isStudent ? "Parent details" : "Qualification"}</p></div>
+        <div className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5"><p className="text-indigo-200">After you apply</p><p className="mt-0.5 font-semibold">School approval</p></div>
+      </div>
+    </section>
+    <section className="registration-slip-card overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-xl shadow-slate-200/70">
+      {notice ? <><div className="no-print p-5 sm:p-8"><div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-5"><span className="grid h-11 w-11 place-items-center rounded-xl bg-white text-emerald-700"><Icon name="check" /></span><h2 className="mt-4 text-lg font-semibold text-emerald-950">Request sent for review</h2><p className="mt-2 text-sm leading-6 text-emerald-900">{notice}</p><p className="mt-2 text-xs leading-5 text-emerald-800">Your school administrator will review your request. Approved profiles need a class or teaching assignment before sign-in is enabled.</p>{registrationSlip && <div className="mt-5 flex flex-wrap items-center gap-3"><button type="button" className="btn-primary" onClick={printRegistrationSlip}>Download / Print A4 PDF</button><span className="text-xs text-emerald-800">Choose “Save as PDF” in the print dialog, or print a paper copy for school approval.</span></div>}<Link href={`/login/${portal}`} className="btn-primary mt-5">Go to {portal} sign in</Link></div></div>{registrationSlip && <RegistrationApprovalSlip data={registrationSlip} />}</> : <form onSubmit={submit} noValidate className="space-y-6 p-5 sm:p-8">
         <p className="mandatory-note flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs leading-5 text-slate-600"><span className="text-base font-bold leading-4 text-red-500">*</span><span>Fields marked with a red star <b>(*)</b> are mandatory. Others are optional.</span></p>
 
         <section>
@@ -262,7 +287,7 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
         </section>
 
         <section className={`${options ? "" : "pointer-events-none opacity-45"}`} aria-disabled={!options}>
-          <div className="mb-3 flex items-center gap-2"><span className="grid h-7 w-7 place-items-center rounded-lg bg-indigo-50 text-xs font-semibold text-indigo-700">02</span><h2 className="text-sm font-semibold text-slate-900">{isStudent ? "Admission details" : "Your profile"}</h2></div>
+          <div className="mb-3 flex items-center gap-2"><span className="grid h-7 w-7 place-items-center rounded-lg bg-indigo-50 text-xs font-semibold text-indigo-700">02</span><h2 className="text-sm font-semibold text-slate-900">{isStudent ? "Student details" : "Your profile"}</h2></div>
           <div className="grid gap-3 sm:grid-cols-2">
             {input("first_name", "First name", "text", true, "", { autoComplete: "given-name", maxLength: 150 })}
             {input("last_name", isStudent ? "Last name / surname" : "Last name", "text", isStudent, "", { autoComplete: "family-name", maxLength: 150 }, isStudent ? "Letters only, e.g. Sharma" : "")}
@@ -278,13 +303,13 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
             />
             {input("password", "Create password", "password", true, "", { autoComplete: "new-password" }, "At least 10 characters; avoid common passwords.")}
             <label className={wrap("profile_photo", "sm:col-span-2")}>Profile photo<input className="input mt-1.5 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-indigo-700" type="file" accept="image/*" onChange={(event) => { const file = event.target.files?.[0] ?? null; setErrors((e) => ({ ...e, profile_photo: "" })); if (!file) { setProfilePhoto(null); return; } shrinkPhoto(file).then(setProfilePhoto).catch((err) => { setProfilePhoto(null); event.target.value = ""; setErrors((e) => ({ ...e, profile_photo: imageErrorMessage(err) })); }); }} {...control("profile_photo")} /><span className="mt-1 block text-[11px] font-normal text-slate-500">Any photo size — it is resized automatically. {profilePhoto ? `Selected: ${profilePhoto.name}` : ""}</span><FieldError id="reg-profile_photo-error" message={errors.profile_photo} /></label>
+            <label className={wrap("date_of_birth")}>Date of birth<Req />
+              <DateInput id="reg-date_of_birth" required value={values.date_of_birth ?? ""} invalid={!!errors.date_of_birth} describedBy="reg-date_of_birth-hint" onChange={(iso, typed) => { setDobText(typed); set("date_of_birth", iso); }} />
+              {!errors.date_of_birth && <span id="reg-date_of_birth-hint" className="mt-1 block text-[11px] font-normal text-slate-500">Format: DD/MM/YYYY — e.g. {isStudent ? "15/08/2012" : "15/08/1995"}</span>}
+              <FieldError id="reg-date_of_birth-error" message={errors.date_of_birth} />
+            </label>
             {isStudent ? <>
               <label className={wrap("class_level")}>Class<Req /><select className="input mt-1.5" required value={values.class_level ?? ""} onChange={(event) => set("class_level", event.target.value)} {...control("class_level")}><option value="">Select class</option>{Array.from({ length: 12 }, (_, index) => String(index + 1)).map((grade) => <option key={grade} value={grade}>Class {grade}</option>)}</select><FieldError id="reg-class_level-error" message={errors.class_level} /></label>
-              <label className={wrap("date_of_birth")}>Date of birth<Req />
-                <DateInput id="reg-date_of_birth" required value={values.date_of_birth ?? ""} invalid={!!errors.date_of_birth} describedBy="reg-date_of_birth-hint" onChange={(iso, typed) => { setDobText(typed); set("date_of_birth", iso); }} />
-                {!errors.date_of_birth && <span id="reg-date_of_birth-hint" className="mt-1 block text-[11px] font-normal text-slate-500">Format: DD/MM/YYYY — e.g. 15/08/2012</span>}
-                <FieldError id="reg-date_of_birth-error" message={errors.date_of_birth} />
-              </label>
               <label className={wrap("gender")}>Gender<Req /><select className="input mt-1.5" required value={values.gender} onChange={(event) => set("gender", event.target.value)} {...control("gender")}><option value="">Select gender</option><option value="F">Female</option><option value="M">Male</option><option value="O">Other</option></select><FieldError id="reg-gender-error" message={errors.gender} /></label>
               <label className={wrap("caste_category")}>Caste category<Req /><select className="input mt-1.5" required value={values.caste_category ?? ""} onChange={(event) => set("caste_category", event.target.value)} {...control("caste_category")}><option value="">Select category</option>{STRE_CASTE_CATEGORIES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><FieldError id="reg-caste_category-error" message={errors.caste_category} /></label>
               <label className={wrap("state_code")}>State<Req /><select className="input mt-1.5" required value={values.state_code ?? ""} onChange={(event) => set("state_code", event.target.value)} {...control("state_code")}><option value="">Select state</option>{STRE_STATES.map((state) => <option key={state.code} value={state.code}>{state.name}</option>)}</select><FieldError id="reg-state_code-error" message={errors.state_code} /></label>
@@ -300,7 +325,22 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
               <label className={wrap("state_code")}>State<Req /><select className="input mt-1.5" required value={values.state_code ?? ""} onChange={(event) => set("state_code", event.target.value)} {...control("state_code")}><option value="">Select state</option>{STRE_STATES.map((state) => <option key={state.code} value={state.code}>{state.name}</option>)}</select><FieldError id="reg-state_code-error" message={errors.state_code} /></label>
               {phoneInput("phone", "Phone number", true)}
               {input("qualification", "Highest qualification", "text", true, "", { maxLength: 200, placeholder: "e.g. M.Sc., B.Ed." })}
-              <label className={wrap("experience", "sm:col-span-2")}>Teaching experience<Req /><select className="input mt-1.5" required value={values.experience ?? ""} onChange={(event) => set("experience", event.target.value)} {...control("experience")}><option value="">Select experience</option><option value="0">Fresher</option><option value="1_5">1 to 5 years</option><option value="more_5">More than 5 years</option></select><FieldError id="reg-experience-error" message={errors.experience} /></label>
+              <label className={wrap("experience")}>Teaching experience<Req /><select className="input mt-1.5" required value={values.experience ?? ""} onChange={(event) => set("experience", event.target.value)} {...control("experience")}><option value="">Select experience</option><option value="0">Fresher</option><option value="1_5">1 to 5 years</option><option value="more_5">More than 5 years</option></select><FieldError id="reg-experience-error" message={errors.experience} /></label>
+              {input("teaching_subjects", "Teaching subjects", "text", true, "sm:col-span-2", { maxLength: 200, placeholder: "e.g. Mathematics, Physics" }, "Separate multiple subjects with commas.")}
+              {input("teaching_medium", "Teaching medium", "text", true, "", { maxLength: 100, placeholder: "e.g. Hindi, English" })}
+              {input("previous_school", "Previous school (optional)", "text", false, "", { maxLength: 200, placeholder: "Most recent school" })}
+              <label className={wrap("permanent_address", "sm:col-span-2")}>Permanent address<Req />
+                <textarea className="input mt-1.5" rows={3} required maxLength={500} autoComplete="street-address" placeholder="House number, locality, city, state and PIN code" value={values.permanent_address ?? ""} onChange={(event) => set("permanent_address", event.target.value)} {...control("permanent_address")} />
+                <FieldError id="reg-permanent_address-error" message={errors.permanent_address} />
+              </label>
+              <label className={wrap("qualification_certificate", "sm:col-span-2")}>Qualification certificate (optional)
+                <input {...control("qualification_certificate")} className="input mt-1.5 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-indigo-700" type="file" accept=".pdf,application/pdf" onChange={(event) => {
+                  setCertificate(event.target.files?.[0] ?? null);
+                  setErrors((e) => ({ ...e, qualification_certificate: "" }));
+                }} />
+                <span className="mt-1 block text-[11px] font-normal text-slate-500">Upload one PDF up to 3 MB for admin review.</span>
+                <FieldError id="reg-qualification_certificate-error" message={errors.qualification_certificate} />
+              </label>
               <div className={`sm:col-span-2 ${errors.course_ids ? "has-error" : ""}`} data-require-one><p className="mb-2 text-xs font-semibold text-slate-800">Courses you can teach<Req /></p><div className="grid gap-2 sm:grid-cols-2">{(options?.courses ?? []).map((course) => <label key={course.id} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-xs text-slate-700"><input type="checkbox" checked={selectedCourses.includes(course.id)} onChange={(event) => { setErrors((e) => ({ ...e, course_ids: "" })); setSelectedCourses((current) => event.target.checked ? [...current, course.id] : current.filter((id) => id !== course.id)); }} />{course.name} <span className="text-slate-400">{course.code}</span></label>)}</div><FieldError id="reg-course_ids-error" message={errors.course_ids} /></div>
             </>}
           </div>
@@ -311,7 +351,7 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
         <StreCaptcha value={captcha} onChange={(c) => { setCaptcha(c); setErrors((x) => ({ ...x, captcha: "" })); }} reloadKey={turnstileKey} error={errors.captcha} />
         <TurnstileWidget token={turnstileToken} onChange={(t) => { setTurnstileToken(t); setErrors((x) => ({ ...x, captcha: "" })); }} reloadKey={turnstileKey} />
         {error && <div role="alert" className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
-        <div className="flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between"><p className="max-w-md text-[11px] leading-5 text-slate-400">{isStudent ? "Your admission application is reviewed by the school." : "Your application is reviewed by the school."} Your account stays inactive until the school places and activates your profile.</p><button className="btn-primary w-full shrink-0 !py-3 sm:w-auto" data-skip-validation-guard disabled={busy || !options || (!isStudent && options.courses.length === 0)}>{busy ? <><Spinner className="mr-2" />Submitting…</> : !isStudent && options?.courses.length === 0 ? "No active courses available" : !options ? "Find your school first" : isStudent ? "Submit admission application" : "Submit application"}</button></div>
+        <div className="flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between"><p className="max-w-md text-[11px] leading-5 text-slate-400">{isStudent ? "Your student application is reviewed by the school." : "Your application is reviewed by the school."} Your account stays inactive until the school places and activates your profile.</p><button className="btn-primary w-full shrink-0 !py-3 sm:w-auto" data-skip-validation-guard disabled={busy || !options || (!isStudent && options.courses.length === 0)}>{busy ? <><Spinner className="mr-2" />Submitting…</> : !isStudent && options?.courses.length === 0 ? "No active courses available" : !options ? "Find your school first" : isStudent ? "Submit student application" : "Submit application"}</button></div>
       </form>}
     </section>
     <div className="no-print mt-5 flex flex-col items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row"><p className="text-xs text-slate-500">{isStudent ? "Already admitted? Sign in to your portal." : "Already applied? Sign in to your portal."}</p><Link href={`/login/${portal}`} className="btn-primary !py-2.5"><Icon name="key" size={15} /><span className="mx-2">{portal === "student" ? "Student login" : "Teacher Admin login"}</span><Icon name="arrow" size={14} /></Link></div>

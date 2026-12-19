@@ -46,7 +46,7 @@ const roleIcon: Record<Role, string> = {
   parent: "users",
   exam_controller: "ticket",
 };
-const DETAIL_LABELS: Record<string, string> = { admission_no: "Admission number", roll_no: "Roll number", class_level: "Class level", classroom: "Classroom", date_of_birth: "Date of birth", gender: "Gender", father_name: "Father's name", mother_name: "Mother's name", guardian_phone: "Parent phone", address: "Address", employee_id: "Employee ID", qualification: "Qualification", experience: "Teaching experience", joining_date: "Joining date", public_profile: "Public teacher profile", profile_active: "School profile active" };
+const DETAIL_LABELS: Record<string, string> = { admission_no: "Student number", roll_no: "Roll number", class_level: "Class level", classroom: "Classroom", date_of_birth: "Date of birth", gender: "Gender", father_name: "Father's name", mother_name: "Mother's name", guardian_phone: "Parent phone", address: "Address", employee_id: "Employee ID", qualification: "Qualification", experience: "Teaching experience", joining_date: "Joining date", public_profile: "Public teacher profile", profile_active: "School profile active" };
 
 export default function PeopleAccountsPage({ initialRole = "" }: { initialRole?: string }) {
   const { user: currentUser } = useAuth();
@@ -95,7 +95,8 @@ export default function PeopleAccountsPage({ initialRole = "" }: { initialRole?:
     teachers: data?.role_counts.teacher ?? 0,
     students: data?.role_counts.student ?? 0,
     controllers: data?.role_counts.exam_controller ?? 0,
-    admins: (data?.role_counts.school_admin ?? 0) + (data?.role_counts.super_admin ?? 0),
+    superAdmins: data?.role_counts.super_admin ?? 0,
+    schoolAdmins: data?.role_counts.school_admin ?? 0,
     parents: data?.role_counts.parent ?? 0,
     streAdmins: data?.role_counts.stre_admin ?? 0,
   }), [data]);
@@ -168,12 +169,12 @@ export default function PeopleAccountsPage({ initialRole = "" }: { initialRole?:
 
   return <div className="mx-auto max-w-7xl space-y-5">
     <header className="flex flex-wrap items-end justify-between gap-4">
-      <div><p className="text-xs font-semibold uppercase tracking-[.16em] text-indigo-600">Workspace directory</p><h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">{initialRole === "exam_controller" ? "Exam Controllers" : "People & Accounts"}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">{initialRole === "exam_controller" ? "View and manage exam controller accounts and portal access." : "School users, portal roles, account access and last sign-in activity. Passwords are never shown here."}</p></div>
+      <div><p className="text-xs font-semibold uppercase tracking-[.16em] text-indigo-600">Workspace directory</p><h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">{initialRole === "exam_controller" ? "Exam Controllers" : "All Accounts Directory"}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">{initialRole === "exam_controller" ? "View and manage exam controller accounts and portal access." : "School users, portal roles, account access and last sign-in activity. Passwords are never shown here."}</p></div>
       <div className="portal-admin-card rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-right shadow-sm"><div className="text-xs text-slate-500">{initialRole === "exam_controller" ? "Exam controllers" : "Total accounts"}</div><div className="text-lg font-semibold text-slate-900">{data?.count ?? "—"}</div></div>
     </header>
 
-    {!initialRole && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Accounts by role">
-      {[["Teachers", counts.teachers, "teacher"], ["Students", counts.students, "student"], ["Exam controllers", counts.controllers, "ticket"], ["Administrators", counts.admins, "school"], ["Parents", counts.parents, "users"], ["Exam Portal Admins", counts.streAdmins, "award"]].map(([label, value, icon]) => <div key={String(label)} className="portal-admin-card flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm"><span className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-50 text-indigo-700"><Icon name={String(icon)} size={18} /></span><div><div className="text-xs text-slate-500">{label}</div><div className="text-xl font-semibold text-slate-900">{loading ? "—" : value}</div></div></div>)}
+    {!initialRole && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Accounts by role">
+      {[["Teachers", counts.teachers, "teacher"], ["Students", counts.students, "student"], ["Exam controllers", counts.controllers, "ticket"], ["Super Admins", counts.superAdmins, "key"], ["School Admins", counts.schoolAdmins, "school"], ["Parents", counts.parents, "users"], ["Exam Portal Admins", counts.streAdmins, "award"]].map(([label, value, icon]) => <div key={String(label)} className="portal-admin-card flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm"><span className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-50 text-indigo-700"><Icon name={String(icon)} size={18} /></span><div><div className="text-xs text-slate-500">{label}</div><div className="text-xl font-semibold text-slate-900">{loading ? "—" : value}</div></div></div>)}
     </section>}
 
     <section className="portal-admin-card flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:flex-row">
@@ -194,7 +195,7 @@ export default function PeopleAccountsPage({ initialRole = "" }: { initialRole?:
         <dl className="mt-3 grid gap-x-4 gap-y-2 border-t border-slate-100 pt-3 text-xs sm:grid-cols-2">
           <div><dt className="text-[11px] text-slate-400">School</dt><dd className="mt-0.5 font-medium leading-5 text-slate-700">{account.school_name || "—"}</dd></div>
           <div><dt className="text-[11px] text-slate-400">Phone</dt><dd className="mt-0.5 font-medium leading-5 text-slate-700">{account.phone || "—"}</dd></div>
-          {(account.role === "student" || account.role === "teacher") && <div><dt className="text-[11px] text-slate-400">{account.role === "student" ? "Admission number" : "Employee ID"}</dt><dd className="mt-0.5 font-medium leading-5 text-slate-700">{account.profile_reference || "Profile not linked"}</dd></div>}
+          {(account.role === "student" || account.role === "teacher") && <div><dt className="text-[11px] text-slate-400">{account.role === "student" ? "Student number" : "Employee ID"}</dt><dd className="mt-0.5 font-medium leading-5 text-slate-700">{account.profile_reference || "Profile not linked"}</dd></div>}
           {account.role === "student" && <div><dt className="text-[11px] text-slate-400">Classroom</dt><dd className="mt-0.5 font-medium leading-5 text-slate-700">{account.classroom_name || "Not assigned"}</dd></div>}
           <div><dt className="text-[11px] text-slate-400">Portal login</dt><dd className="mt-0.5"><span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${account.is_active ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{account.is_active ? "Enabled" : "Disabled"}</span></dd></div>
           {(account.role === "student" || account.role === "teacher") && <div><dt className="text-[11px] text-slate-400">School profile</dt><dd className="mt-0.5"><span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${account.profile_active ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{account.profile_active ? "Active" : "Inactive"}</span></dd></div>}

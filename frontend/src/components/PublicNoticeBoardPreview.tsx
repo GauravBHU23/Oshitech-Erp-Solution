@@ -28,11 +28,11 @@ export default function PublicNoticeBoardPreview() {
           </div>
           <Link href="/notices" className="inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-700 hover:text-indigo-800">View all notices<Icon name="arrow" size={15} /></Link>
         </div>
-        <div className="mt-6 divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white shadow-sm">
-          {!data && <p className="p-5 text-sm text-slate-400">Loading notices…</p>}
-          {data && notices.length === 0 && <p className="p-6 text-center text-sm text-slate-500">No public notices right now. Schools post holidays, events and circulars here.</p>}
+        <div className="mt-6 grid gap-3">
+          {!data && <p className="public-info-card [--card-start:18] rounded-2xl p-5 text-sm text-slate-600">Loading notices…</p>}
+          {data && notices.length === 0 && <p className="public-info-card [--card-start:18] rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-600">No public notices right now. Schools post holidays, events and circulars here.</p>}
           {notices.map((n) => (
-            <Link key={n.id} href="/notices" className="group flex items-center gap-3 p-4 transition hover:bg-slate-50 sm:p-5">
+            <Link key={n.id} href="/notices" className="public-info-card [--card-start:18] group flex items-center gap-3 rounded-2xl border border-slate-200 p-4 shadow-sm transition hover:border-indigo-300 hover:shadow-md sm:p-5">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-indigo-50 text-indigo-700"><Icon name={n.category === "holiday" ? "calendar" : "megaphone"} size={17} /></span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -40,7 +40,7 @@ export default function PublicNoticeBoardPreview() {
                   <b className="text-sm font-semibold text-slate-900">{n.is_pinned ? "📌 " : ""}{n.title}</b>
                   <span className={`status-pill ${TONE[n.category] ?? "status-pill--slate"}`}>{n.category === "stre" ? "STRE" : n.category.replace(/^./, (c) => c.toUpperCase())}</span>
                 </div>
-                <p className="mt-1 text-xs text-slate-400">{n.school} · Posted {shortDate(n.publish_on)}</p>
+                <p className="mt-1 text-xs text-slate-600">{n.school} · Posted {shortDate(n.publish_on)}</p>
               </div>
               <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-indigo-600 opacity-0 transition group-hover:opacity-100">Click here<Icon name="arrow" size={13} /></span>
             </Link>

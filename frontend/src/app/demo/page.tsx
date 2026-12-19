@@ -23,7 +23,7 @@ export default function DemoPage() {
     <section className="px-4 py-10 sm:px-8 sm:py-14">
       <div id="book-demo" className="scroll-mt-24 mx-auto max-w-3xl rounded-[26px] border border-indigo-100 bg-gradient-to-br from-indigo-50 via-white to-cyan-50 p-5 sm:p-8">
         <div className="mb-5 max-w-lg"><p className="text-[11px] font-bold uppercase tracking-[.2em] text-indigo-600">Arrange a walkthrough</p><h2 className="mt-2 text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">Book a school demo</h2><p className="mt-2 text-sm leading-6 text-slate-600">Share your school details and a preferred time. Our team will contact you to arrange a walkthrough.</p></div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"><BookDemoForm /></div>
+        <div className="public-info-card [--card-start:172] rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"><BookDemoForm /></div>
       </div>
     </section>
     <MarketingFooter />

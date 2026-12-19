@@ -2,6 +2,7 @@
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import type { Paginated, Row } from "@/lib/types";
 
 async function fetchAll(path: string): Promise<Row[]> {
@@ -36,6 +37,8 @@ function Detail({ label, value }: { label: string; value: unknown }) {
 }
 
 export default function AdmitCardsPage() {
+  const { user } = useAuth();
+  const canGenerate = user?.role === "super_admin" || user?.role === "school_admin" || user?.role === "exam_controller";
   const [exams, setExams] = useState<Row[]>([]);
   const [examId, setExamId] = useState("");
   const [cards, setCards] = useState<Row[] | null>(null);
@@ -111,7 +114,11 @@ export default function AdmitCardsPage() {
       {error && <div className="no-print rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
       {cards?.length === 0 && (
         <p className="no-print rounded-xl border border-dashed border-slate-300 bg-white px-5 py-8 text-center text-sm text-slate-500">
-          No admit cards found. Generate them from the Exams page first.
+          {canGenerate
+            ? "No admit cards found. Generate them from the Exams page first."
+            : user?.role === "parent"
+              ? "Your child's admit card has not been issued yet. Check back closer to the exam date, or contact the school."
+              : "Your admit card has not been issued yet. Check back closer to the exam date, or contact your school."}
         </p>
       )}
       <div className="print-area grid grid-cols-1 justify-items-center gap-6 print:block">
@@ -163,7 +170,7 @@ export default function AdmitCardsPage() {
                   <Detail label="Candidate name" value={c.student_name} />
                   <Detail label="Father's name" value={c.father_name} />
                   <Detail label="Mother's name" value={c.mother_name} />
-                  <Detail label="Admission number" value={c.admission_no} />
+                  <Detail label="Student number" value={c.admission_no} />
                   <Detail label="Roll number" value={c.roll_no} />
                   <Detail label="Class" value={c.class_level ? `Class ${c.class_level}` : "—"} />
                   <Detail label="Date of birth" value={formatDate(c.date_of_birth)} />

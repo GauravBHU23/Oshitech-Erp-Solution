@@ -71,7 +71,8 @@ async def result_list(exam: str, current: AuthenticatedUser = Depends(get_curren
             registration=reg.id, roll_no=reg.roll_no, full_name=reg.full_name, class_level=reg.class_level,
             school_name=reg.school_name, subject=reg.subject,
             marks=None if not r or r.marks is None else float(r.marks), is_absent=bool(r and r.is_absent),
-            rank=r.rank if r else None, award=r.award(exam_row) if r else "",
+            rank=r.rank if r else None, percentile=None if not r or r.percentile is None else float(r.percentile),
+            award=r.award(exam_row) if r else "",
         ))
     entered = sum(1 for x in rows if x.marks is not None or x.is_absent)
     return StreResultListOut(

@@ -224,6 +224,7 @@ class StreRegistrationCreate(BaseModel):
     last_name: str = Field(max_length=100)
     email: EmailStr
     mobile: str = Field(max_length=16)
+    date_of_birth: date_type
     father_name: str = Field(max_length=150)
     gender: str
     caste_category: str
@@ -239,6 +240,16 @@ class StreRegistrationCreate(BaseModel):
     slot: uuid.UUID | None = None
     email_token: str = ""
     exam_mode: str = "offline"
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def _validate_date_of_birth(cls, value: date_type) -> date_type:
+        today = datetime.now().date()
+        if value >= today:
+            raise ValueError("Date of birth must be in the past.")
+        if today.year - value.year > 100:
+            raise ValueError("Enter a valid date of birth.")
+        return value
 
     @field_validator("exam_mode")
     @classmethod
@@ -305,6 +316,8 @@ class StreRegistrationCreate(BaseModel):
     @field_validator("class_level")
     @classmethod
     def _validate_class_level(cls, value: str) -> str:
+        if value in {"1", "2"}:
+            raise ValueError("STRE registration starts at Class 3.")
         if value not in CLASS_LEVEL_LABELS:
             raise ValueError("Select your class or qualification.")
         return value
@@ -413,6 +426,8 @@ class StreAdminRegistrationOut(BaseModel):
     full_name: str
     email: str
     mobile: str
+    date_of_birth: date_type | None = None
+    login_enabled: bool = False
     father_name: str
     gender: str
     gender_label: str
@@ -459,7 +474,8 @@ def stre_admin_registration_out(reg: StreRegistration, exam, slot=None, *, aadha
     return StreAdminRegistrationOut(
         id=reg.id, exam_id=reg.exam_id, exam_title=exam.title, slot_id=reg.slot_id, slot_label=slot.label if slot else "",
         registration_no=reg.registration_no, first_name=reg.first_name, last_name=reg.last_name, full_name=reg.full_name,
-        email=reg.email, mobile=reg.mobile, father_name=reg.father_name, gender=reg.gender,
+        email=reg.email, mobile=reg.mobile, date_of_birth=reg.date_of_birth, login_enabled=reg.login_enabled,
+        father_name=reg.father_name, gender=reg.gender,
         gender_label=gender_labels.get(reg.gender, reg.gender), caste_category=reg.caste_category,
         caste_category_label=_CASTE.get(reg.caste_category, reg.caste_category), state_code=reg.state_code,
         state_label=_STATE.get(reg.state_code, reg.state_code), school_name=reg.school_name, class_level=reg.class_level,
@@ -484,6 +500,8 @@ class StreAdminRegistrationUpdate(BaseModel):
     last_name: str | None = Field(default=None, max_length=100)
     email: EmailStr | None = None
     mobile: str | None = Field(default=None, max_length=16)
+    date_of_birth: date_type | None = None
+    login_enabled: bool | None = None
     father_name: str | None = Field(default=None, max_length=150)
     gender: str | None = None
     caste_category: str | None = None
@@ -730,6 +748,7 @@ class StreResultRow(BaseModel):
     marks: float | None
     is_absent: bool
     rank: int | None
+    percentile: float | None
     award: str
 
 
@@ -787,6 +806,7 @@ class StrePublicResultOut(BaseModel):
     marks: float | None
     is_absent: bool
     rank: int | None
+    percentile: float | None
     percentage: float | None
     award: str
     candidates: int
@@ -896,6 +916,7 @@ class StreExamStateOut(BaseModel):
     remaining_seconds: int | None
     questions: list[StreExamQuestionOut]
     score: Decimal | None
+    negative_marking: Decimal
 
 
 class StreExamAnswerIn(BaseModel):
@@ -904,8 +925,51 @@ class StreExamAnswerIn(BaseModel):
     selected_option_id: uuid.UUID | None = None
 
 
+class StreSnapshotOut(BaseModel):
+    id: uuid.UUID
+    captured_at: datetime
+    url: str
+
+
 class StreExamTokenIn(BaseModel):
     token: str
+
+
+class StreFeedbackIn(BaseModel):
+    token: str
+    rating: int = Field(ge=1, le=5)
+    design_rating: int = Field(ge=1, le=5)
+    comments: str = Field(default="", max_length=2000)
+
+
+class StreFeedbackStatusOut(BaseModel):
+    already_submitted: bool
+
+
+class StreCandidateLoginIn(BaseModel):
+    registration_no: str
+    password: str
+    captcha_id: uuid.UUID
+    captcha: str = Field(max_length=10)
+    turnstile_token: str = Field(max_length=2048)
+
+
+class StreCandidateLoginOut(BaseModel):
+    detail: str
+    registration_no: str
+    full_name: str
+
+
+class StreCandidateMeOut(BaseModel):
+    registration_no: str
+    full_name: str
+    roll_no: str
+    status: str
+    status_label: str
+    exam_mode: str
+    exam_title: str
+    exam_date: date_type
+    access_token: str
 
 
 class StreCertificateVerifyOut(BaseModel):
@@ -919,6 +983,7 @@ class StreCertificateVerifyOut(BaseModel):
     marks: float | None = None
     is_absent: bool = False
     rank: int | None = None
+    percentile: float | None = None
     percentage: float | None = None
     award: str = ""
     candidates: int = 0

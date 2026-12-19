@@ -61,7 +61,7 @@ export default function SupportPage() {
 
   return (
     <main className="support-page min-h-screen bg-slate-50 px-4 py-10 sm:px-6 sm:py-16">
-      <section className="support-panel mx-auto max-w-2xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl shadow-slate-900/5">
+      <section className="public-info-card [--card-start:198] support-panel mx-auto max-w-2xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl shadow-slate-900/5">
         <div className="bg-[#172238] px-6 py-7 text-white sm:px-9">
           <div className="flex items-center justify-between">
             <Link href="/" className="inline-flex items-center gap-2 text-xs font-medium text-slate-300 transition hover:text-white"><Icon name="arrow" className="rotate-180" size={14} />Home</Link>
@@ -76,8 +76,10 @@ export default function SupportPage() {
             <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-emerald-50 text-emerald-700"><Icon name="check" size={22} /></span>
             <h2 className="mt-4 text-lg font-semibold text-slate-900">Report sent</h2>
             <p className="mt-2 text-sm text-slate-500">The admin team has received your message. Reference: <span className="font-mono font-semibold text-slate-700">{ticketId.slice(0, 8).toUpperCase()}</span></p>
-            <Link href={`/support/track/${ticketId}#key=${encodeURIComponent(trackingToken)}`} className="btn-primary mt-6 inline-flex items-center gap-2">Track this request<Icon name="arrow" size={15} /></Link>
-            <Link href="/" className="btn-primary mt-6 inline-flex">Back to home</Link>
+            <div className="mt-6 flex flex-wrap justify-center gap-2.5">
+              <Link href={`/support/track/${ticketId}#key=${encodeURIComponent(trackingToken)}`} className="btn-primary inline-flex items-center gap-2">Track this request<Icon name="arrow" size={15} /></Link>
+              <Link href="/" className="btn-ghost inline-flex items-center">Back to home</Link>
+            </div>
           </div>
         ) : (
           <form onSubmit={submit} className="space-y-4 px-6 py-7 sm:px-9">

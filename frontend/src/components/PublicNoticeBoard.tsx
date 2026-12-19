@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { shortDate, usePublicNotices } from "@/lib/publicNotices";
 import Icon from "@/components/Icon";
@@ -9,7 +10,7 @@ import NoticeNewBadge from "@/components/NoticeNewBadge";
 const TONE: Record<string, string> = { stre: "status-pill--amber", holiday: "status-pill--green", exam: "status-pill--amber", event: "status-pill--indigo", circular: "status-pill--slate", notice: "status-pill--indigo" };
 
 /** Home page Notice Board: har minute apne aap update hota hai. */
-export default function PublicNoticeBoard() {
+export default function PublicNoticeBoard({ preview = false }: { preview?: boolean }) {
   const data = usePublicNotices();
   // School ke public notices + STRE exam cell ke notices (dono me PDF ho sakti hai)
   const streFallback = data?.stre && !(data.stre_notices?.length)
@@ -87,10 +88,14 @@ export default function PublicNoticeBoard() {
             }}
             className="notice-board-list relative isolate max-h-[320px] divide-y divide-slate-100 overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-sm"
           >
-            {!data && <li className="relative z-10 p-5 text-sm text-slate-400">Loading notices…</li>}
-            {data && notices.length === 0 && <li className="relative z-10 p-6 text-center text-sm text-slate-500">No public notices right now. Schools post holidays, events and circulars here.</li>}
+            {!data && <li className="public-info-card [--card-start:14] relative z-10 p-5 text-sm text-slate-400">Loading notices…</li>}
+            {data && notices.length === 0 && <li className="public-info-card [--card-start:218] relative z-10 flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-slate-500">
+              <Icon name="megaphone" size={24} />
+              <strong className="text-slate-800">No public notices right now.</strong>
+              Schools post holidays, events and circulars here.
+            </li>}
             {notices.map((n) => (
-              <li key={n.id} className="relative z-10 flex gap-3 p-4 sm:p-5">
+              <li key={n.id} className="public-info-card [--card-start:14] relative z-10 flex gap-3 p-4 sm:p-5">
                 <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-indigo-50 text-indigo-700"><Icon name={n.category === "holiday" ? "calendar" : "megaphone"} size={17} /></span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -105,12 +110,19 @@ export default function PublicNoticeBoard() {
               </li>
             ))}
           </ul>
-          <aside className="space-y-4">
+          {preview ? (
+            <Link href="/notices" className="group flex flex-col overflow-hidden rounded-2xl border border-indigo-200 bg-indigo-50">
+              <Image src="/oshitech/11-notice-board.svg" alt="" width={800} height={600} className="w-full max-lg:max-h-48 max-lg:object-contain" />
+              <span className="flex flex-1 items-center justify-between gap-2 bg-indigo-700 px-5 py-4 text-sm font-semibold text-white group-hover:bg-indigo-800">
+                View all notices <Icon name="arrow" size={16} />
+              </span>
+            </Link>
+          ) : <aside className="space-y-4">
             <Link href="/stre" className="stre-promo relative isolate block overflow-hidden rounded-2xl border border-violet-200 bg-violet-50 p-5 transition hover:border-violet-300">
               <div className="relative z-10">
                 <span className="grid h-11 w-11 place-items-center rounded-xl bg-violet-600 text-white"><Icon name="award" size={20} /></span>
                 <p className="mt-3 text-[10px] font-bold uppercase tracking-[.16em] text-violet-700">Upcoming exam</p>
-                <p className="mt-1 text-base font-semibold text-slate-900">{data?.stre?.title ?? "STRE — Student Talent Recognition Exam"}</p>
+                <p className="mt-1 text-base font-semibold text-slate-900">{data?.stre?.title ?? "STRE Student Talent Recognition Exam"}</p>
                 <p className="mt-1 text-xs leading-5 text-slate-600">{data?.stre ? `Exam on ${shortDate(data.stre.exam_date)} (tentative) · Registration closes ${shortDate(data.stre.last_date)}${Number(data.stre.fee) > 0 ? ` · Fee ₹${Number(data.stre.fee).toLocaleString("en-IN")}` : " · Free"}` : "Registration opens soon. Check status or download your admit card anytime."}</p>
                 <span className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-violet-700">{data?.stre ? "Register now" : "Check status"}<Icon name="arrow" size={15} /></span>
               </div>
@@ -118,12 +130,12 @@ export default function PublicNoticeBoard() {
             <Link href="/register/student" className="relative isolate block overflow-hidden rounded-2xl border border-emerald-200 bg-emerald-50 p-5 shadow-sm transition hover:border-emerald-300">
               <div className="relative z-10">
                 <span className="grid h-11 w-11 place-items-center rounded-xl bg-emerald-50 text-emerald-700"><Icon name="userPlus" size={20} /></span>
-                <p className="mt-3 text-base font-semibold text-slate-900">Apply for admission</p>
+                <p className="mt-3 text-base font-semibold text-slate-900">Student registration</p>
                 <p className="mt-1 text-xs leading-5 text-slate-600">New to a school on Oshitech? Apply with your school code; the school approves it.</p>
                 <span className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-700">Apply now<Icon name="arrow" size={15} /></span>
               </div>
             </Link>
-          </aside>
+          </aside>}
         </div>
       </div>
     </section>

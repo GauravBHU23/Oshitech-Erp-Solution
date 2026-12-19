@@ -2,7 +2,9 @@
 ExamAnswerSaveView/ExamSubmitView — candidate-facing (token-authenticated, like the
 rest of public_router.py; STRE has no login, candidates authenticate via their
 registration's access_token)."""
-from fastapi import APIRouter, Depends, status
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,8 +12,9 @@ from app.core.deps import get_db_session
 from app.core.errors import ApiError
 from app.core.security.rate_limit import shared_ip_rate_limit
 from app.stre import exam_engine
-from app.stre.models import StreExam, StreExamSession, StreRegistration
-from app.stre.schemas import StreExamAnswerIn, StreExamStateOut, StreExamTokenIn
+from app.stre.files import delete_registration_file, save_registration_file, validate_snapshot
+from app.stre.models import StreExam, StreExamSession, StreFeedback, StreProctorSnapshot, StreRegistration
+from app.stre.schemas import StreExamAnswerIn, StreExamStateOut, StreExamTokenIn, StreFeedbackIn, StreFeedbackStatusOut
 
 router = APIRouter(prefix="/exam", tags=["stre-exam"])
 
@@ -34,35 +37,100 @@ async def _session_for(db: AsyncSession, reg: StreRegistration) -> StreExamSessi
     return session
 
 
+@router.post("/system-check/", response_model=StreExamStateOut, dependencies=[Depends(shared_ip_rate_limit(scope="stre", limit=150, window_seconds=3600))])
+async def system_check(body: StreExamTokenIn, db: AsyncSession = Depends(get_db_session)):
+    reg = await _by_token(db, body.token)
+    exam = await _exam_for(db, reg)
+    session = await exam_engine.record_system_check(db, reg, exam)
+    await db.commit()
+    return await exam_engine.session_state(db, session, exam)
+
+
+# Keep 120 uploads per candidate/hour separate from saves and submissions on shared school IPs.
+@router.post("/snapshot/", dependencies=[Depends(shared_ip_rate_limit(scope="stre:snapshot", limit=7500, window_seconds=3600))])
+async def upload_snapshot(token: str = Form(...), image: UploadFile = File(...), db: AsyncSession = Depends(get_db_session)):
+    reg = await _by_token(db, token)
+    if not reg.is_paid or reg.exam_mode != "online":
+        raise ApiError(404, "Not found.")
+    content = await validate_snapshot(image)
+    now = datetime.now(timezone.utc)
+    session = (await db.execute(select(StreExamSession).where(
+        StreExamSession.registration_id == reg.id,
+        StreExamSession.status == StreExamSession.Status.IN_PROGRESS,
+        StreExamSession.ends_at > now,
+    ).with_for_update())).scalar_one_or_none()
+    if session is None:
+        raise ApiError(404, "Not found.")
+    recent = (await db.execute(select(StreProctorSnapshot.id).where(
+        StreProctorSnapshot.session_id == session.id,
+        StreProctorSnapshot.captured_at > now - timedelta(seconds=20),
+    ).limit(1))).scalar_one_or_none()
+    if recent:
+        raise ApiError(429, "Snapshot already received.")
+    name = save_registration_file(reg.exam_id, "proctor-snapshot", content)
+    try:
+        db.add(StreProctorSnapshot(session_id=session.id, image=name))
+        await db.commit()
+    except Exception:
+        delete_registration_file(name)
+        raise
+    return {"detail": "ok"}
+
+
 @router.post("/start/", response_model=StreExamStateOut, dependencies=[Depends(shared_ip_rate_limit(scope="stre", limit=150, window_seconds=3600))])
 async def start_exam(body: StreExamTokenIn, db: AsyncSession = Depends(get_db_session)):
     reg = await _by_token(db, body.token)
     exam = await _exam_for(db, reg)
     session = await exam_engine.start_session(db, reg, exam)
     await db.commit()
-    return await exam_engine.session_state(db, session)
+    return await exam_engine.session_state(db, session, exam)
 
 
 @router.post("/state/", response_model=StreExamStateOut, dependencies=[Depends(shared_ip_rate_limit(scope="stre", limit=150, window_seconds=3600))])
 async def exam_state(body: StreExamTokenIn, db: AsyncSession = Depends(get_db_session)):
     reg = await _by_token(db, body.token)
+    exam = await _exam_for(db, reg)
     session = await _session_for(db, reg)
-    return await exam_engine.session_state(db, session)
+    return await exam_engine.session_state(db, session, exam)
 
 
 @router.post("/answer/", response_model=StreExamStateOut, dependencies=[Depends(shared_ip_rate_limit(scope="stre", limit=150, window_seconds=3600))])
 async def save_answer(body: StreExamAnswerIn, db: AsyncSession = Depends(get_db_session)):
     reg = await _by_token(db, body.token)
+    exam = await _exam_for(db, reg)
     session = await _session_for(db, reg)
     await exam_engine.save_answer(db, session, body.question_id, body.selected_option_id)
     await db.commit()
-    return await exam_engine.session_state(db, session)
+    return await exam_engine.session_state(db, session, exam)
 
 
 @router.post("/submit/", response_model=StreExamStateOut, dependencies=[Depends(shared_ip_rate_limit(scope="stre", limit=150, window_seconds=3600))])
 async def submit_exam(body: StreExamTokenIn, db: AsyncSession = Depends(get_db_session)):
     reg = await _by_token(db, body.token)
+    exam = await _exam_for(db, reg)
     session = await _session_for(db, reg)
     session = await exam_engine.grade_and_submit(db, session, reg, auto=False)
     await db.commit()
-    return await exam_engine.session_state(db, session)
+    return await exam_engine.session_state(db, session, exam)
+
+
+@router.get("/feedback/", response_model=StreFeedbackStatusOut, dependencies=[Depends(shared_ip_rate_limit(scope="stre", limit=150, window_seconds=3600))])
+async def feedback_status(token: str, db: AsyncSession = Depends(get_db_session)):
+    reg = await _by_token(db, token)
+    existing = (await db.execute(select(StreFeedback).where(StreFeedback.registration_id == reg.id))).scalar_one_or_none()
+    return StreFeedbackStatusOut(already_submitted=existing is not None)
+
+
+@router.post("/feedback/", status_code=status.HTTP_201_CREATED, dependencies=[Depends(shared_ip_rate_limit(scope="stre", limit=150, window_seconds=3600))])
+async def submit_feedback(body: StreFeedbackIn, db: AsyncSession = Depends(get_db_session)):
+    reg = await _by_token(db, body.token)
+    session = await _session_for(db, reg)
+    if session.status not in (StreExamSession.Status.SUBMITTED, StreExamSession.Status.AUTO_SUBMITTED):
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "Feedback can only be given after the exam is submitted.")
+    if (await db.execute(select(StreFeedback).where(StreFeedback.registration_id == reg.id))).scalar_one_or_none() is not None:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "You have already submitted feedback.")
+    import uuid
+
+    db.add(StreFeedback(id=uuid.uuid4(), registration_id=reg.id, rating=body.rating, design_rating=body.design_rating, comments=body.comments))
+    await db.commit()
+    return {"detail": "Thank you for your feedback!"}

@@ -13,7 +13,7 @@ const sections: LegalSection[] = [
   ] },
   { id: "collect", title: "Data we collect", body: [
     "School portals (entered by the school or during approved registration):",
-    ["Name, email, phone, profile photo, role and school.", "Student details: admission number, class, section, date of birth, gender, father’s and mother’s name, parent phone, address, blood group.", "Academic records: attendance, marks, results, report cards, homework, leave requests, fee invoices and payments.", "Teacher details: employee ID, qualification, assigned classes."],
+    ["Name, email, phone, profile photo, role and school.", "Student details: student number, class, section, date of birth, gender, father’s and mother’s name, parent phone, address, blood group.", "Academic records: attendance, marks, results, report cards, homework, leave requests, fee invoices and payments.", "Teacher details: employee ID, qualification, assigned classes."],
     "STRE registration:",
     ["Name, father’s name, email (verified by OTP), mobile, class, school name and address.", "Subject, interests, hobbies and aim of life.", "Aadhaar number, passport-size photo and signature.", "Payment status and payment reference (not card or UPI credentials)."],
     "Technical data: sign-in sessions, IP address in the security audit log, and an anonymous visitor count.",

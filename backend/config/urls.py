@@ -1,9 +1,10 @@
 from django.conf import settings
 from django.contrib import admin
-from django.http import JsonResponse
+from django.http import JsonResponse, HttpResponseRedirect
 from django.db import connection
 from django.core.cache import cache
-from django.urls import include, path
+from django.urls import include, path, re_path
+from django.views.decorators.csrf import csrf_exempt
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from apps.accounts.admin_auth import secure_admin_login
 
@@ -34,8 +35,22 @@ def version(_request):
     return JsonResponse({"service": "oshitech-api", "release": settings.RELEASE_VERSION})
 
 
+@csrf_exempt
+def _redirect_duplicated_api_prefix(request, rest):
+    """A mobile build shipped with API_BASE_URL already including /api/v1, which the
+    client then appends /api/v1/... to again — keep those installs working with a
+    redirect rather than forcing everyone to reinstall before the prefix is fixed.
+    preserve_request=True sends a 307, not a 302, so a POST like login is replayed
+    as a POST with its body intact, not silently downgraded to GET. This view only
+    ever issues a redirect (never reads or touches session/cookie state), and the
+    real target view still runs its own CSRF check — csrf_exempt here just stops
+    Django's generic middleware from rejecting the redirect itself beforehand."""
+    return HttpResponseRedirect(f"/api/v1/{rest}", preserve_request=True)
+
+
 urlpatterns = [
     path(settings.ADMIN_URL, admin.site.urls),
+    re_path(r"^api/v1/api/v1/(?P<rest>.*)$", _redirect_duplicated_api_prefix),
     path("api/health/", health),
     path("api/ready/", readiness),
     path("api/version/", version),

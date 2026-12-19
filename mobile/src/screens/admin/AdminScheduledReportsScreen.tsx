@@ -31,7 +31,7 @@ export default function AdminScheduledReportsScreen() {
     }
     const iso = new Date(nextRunAt).toISOString();
     if (isNaN(new Date(nextRunAt).getTime())) {
-      setFormError("Use the format YYYY-MM-DD HH:MM for the next run time.");
+      setFormError("Enter the next run time as YYYY-MM-DD HH:MM, e.g. 2026-12-25 09:00.");
       return;
     }
     setSubmitting(true);
@@ -97,7 +97,14 @@ export default function AdminScheduledReportsScreen() {
             </View>
 
             <TextInput style={styles.input} placeholder="Recipient email" placeholderTextColor={colors.textMuted} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
-            <TextInput style={styles.input} placeholder="Next run (YYYY-MM-DD HH:MM)" placeholderTextColor={colors.textMuted} value={nextRunAt} onChangeText={setNextRunAt} />
+            <TextInput style={styles.input} placeholder="Next run date and time, e.g. 2026-12-25 09:00" placeholderTextColor={colors.textMuted} value={nextRunAt} onChangeText={setNextRunAt} />
+            {nextRunAt.trim() ? (
+              <Text style={isNaN(new Date(nextRunAt).getTime()) ? styles.formError : styles.datePreview}>
+                {isNaN(new Date(nextRunAt).getTime())
+                  ? "Not a valid date and time yet — keep typing in the format shown above."
+                  : `Will run: ${new Date(nextRunAt).toLocaleString()}`}
+              </Text>
+            ) : null}
 
             {formError ? <Text style={styles.formError}>{formError}</Text> : null}
             <Pressable style={[styles.submitButton, submitting && styles.submitButtonDisabled]} onPress={() => void submit()} disabled={submitting}>
@@ -168,6 +175,7 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 12, color: colors.text, fontWeight: "600", textTransform: "capitalize" },
   chipTextSelected: { color: colors.primaryText },
   formError: { fontSize: 12, color: colors.danger, marginBottom: 8 },
+  datePreview: { fontSize: 12, color: colors.textMuted, marginBottom: 8 },
   submitButton: { backgroundColor: colors.primary, borderRadius: 10, paddingVertical: 12, alignItems: "center" },
   submitButtonDisabled: { opacity: 0.6 },
   submitButtonText: { color: colors.primaryText, fontWeight: "600", fontSize: 14 },

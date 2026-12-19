@@ -17,6 +17,24 @@ SIGNATURE_MAX_BYTES = 1 * 1024 * 1024
 PDF_MAX_BYTES = 10 * 1024 * 1024
 
 
+async def validate_snapshot(upload: UploadFile) -> bytes:
+    from io import BytesIO
+    from PIL import Image
+
+    limit = 1024 * 1024
+    if upload.content_type != "image/jpeg" or (upload.size is not None and upload.size > limit):
+        raise ApiError(400, {"image": ["Upload a JPEG snapshot up to 1 MB."]})
+    content = await validate_image_upload(upload, field="image", max_bytes=limit)
+    try:
+        with Image.open(BytesIO(content)) as photo:
+            if photo.format != "JPEG" or max(photo.size) > 1920:
+                raise ApiError(400, {"image": ["Upload a JPEG up to 1920 pixels per side."]})
+            photo.load()
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise ApiError(400, {"image": ["Invalid JPEG snapshot."]}) from exc
+    return content
+
+
 async def validate_registration_photo(upload: UploadFile) -> bytes:
     return await validate_image_upload(upload, field="photo", max_bytes=PHOTO_MAX_BYTES)
 

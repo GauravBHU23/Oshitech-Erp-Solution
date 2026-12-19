@@ -13,7 +13,7 @@ type Check = { total: number; valid: number; invalid: number; errors: RowError[]
 type Job = { id: string; status: "running" | "done" | "failed"; total: number; done: number; error: string; credentials_available: boolean; created: number };
 
 const FIELD_LABEL: Record<string, string> = {
-  first_name: "First name", last_name: "Last name", admission_no: "Admission no", class_level: "Class", section: "Section", roll_no: "Roll no",
+  first_name: "First name", last_name: "Last name", admission_no: "Student no", class_level: "Class", section: "Section", roll_no: "Roll no",
   date_of_birth: "Date of birth", gender: "Gender", father_name: "Father name", mother_name: "Mother name", guardian_phone: "Parent phone",
   email: "Email", password: "Password", blood_group: "Blood group", address: "Address", classroom: "Section", row: "Row",
 };

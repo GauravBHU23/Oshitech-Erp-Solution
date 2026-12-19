@@ -141,16 +141,19 @@ export default function StreQuestionsPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">Online Exam Question Bank</h1>
-          <p className="mt-1 text-sm text-slate-500">MCQ questions for the online exam. Candidates see them shuffled, with options shuffled too.</p>
+          <p className="text-xs font-semibold uppercase tracking-[.16em] text-indigo-600">STRE admin</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">Online Exam Question Bank</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">MCQ questions for the online exam. Candidates see them shuffled, with options shuffled too.</p>
         </div>
         <button type="button" onClick={() => setAdding(true)} disabled={!exam} className="btn-primary"><Icon name="plus" size={16} className="mr-2" />Add question</button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
-        <label className="text-xs font-semibold text-slate-800">Exam
+      {exams.length === 0 && <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No exam has been created yet. Go to <b>Exams & Fees</b> to create the exam, set the fee and open registration.</p>}
+
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+        <label className="text-xs font-medium text-slate-600">Exam
           <select className="input mt-1.5" value={exam} onChange={(e) => setExam(e.target.value)}>
             {exams.map((e) => <option key={e.id} value={e.id}>{e.title} ({e.code})</option>)}
           </select>
@@ -161,11 +164,11 @@ export default function StreQuestionsPage() {
       {!data ? (
         <p className="py-10 text-center text-sm text-slate-500"><Spinner className="mr-2" />Loading…</p>
       ) : data.results.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-slate-300 bg-slate-50 py-10 text-center text-sm text-slate-500">No questions yet for this exam. Add one to enable the online exam.</p>
+        <p className="rounded-2xl border border-dashed border-slate-300 bg-white py-10 text-center text-sm text-slate-500">No questions yet for this exam. Add one to enable the online exam.</p>
       ) : (
         <div className="space-y-3">
           {data.results.map((q, i) => (
-            <div key={q.id} className="rounded-xl border border-slate-200 bg-white p-4">
+            <div key={q.id} className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-slate-900">{i + 1}. {q.text}</p>

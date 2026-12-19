@@ -105,6 +105,7 @@ class StreRegistrationCreateSchemaTests(unittest.TestCase):
     def _valid_kwargs(self, **overrides):
         kwargs = dict(
             first_name="john", last_name="doe", email="Test@Example.com", mobile="9876543210",
+            date_of_birth="2010-08-15",
             father_name="richard doe", gender="male", caste_category="general", state_code="10",
             school_name="abc public school", class_level="10", address="123 main street, city, 110001",
             subject="science", interests=["coding", "coding", "music"], aim_of_life="to be a scientist",
@@ -139,8 +140,14 @@ class StreRegistrationCreateSchemaTests(unittest.TestCase):
             StreRegistrationCreate(**self._valid_kwargs(state_code="99"))
 
     def test_rejects_invalid_class_level(self):
-        with self.assertRaises(Exception):
-            StreRegistrationCreate(**self._valid_kwargs(class_level="not-a-level"))
+        for level in ("1", "2", "not-a-level"):
+            with self.subTest(level=level), self.assertRaisesRegex(ValueError, "class_level"):
+                StreRegistrationCreate(**self._valid_kwargs(class_level=level))
+
+    def test_registration_levels_from_class_three(self):
+        for level in ("3", "12", "grad", "pg"):
+            with self.subTest(level=level):
+                self.assertEqual(StreRegistrationCreate(**self._valid_kwargs(class_level=level)).class_level, level)
 
     def test_rejects_empty_interests_after_dedup(self):
         with self.assertRaises(Exception):

@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useEffect, useState } from "react";
 import Icon from "@/components/Icon";
 import VisitorCount from "@/components/VisitorCount";
 import { InstallAppCard } from "@/components/PwaInstall";
+import SocialIcons from "@/components/SocialIcons";
 
 function useSiteUpdatedLabel() {
   // This is a Client Component, so this module runs independently on the server AND
@@ -29,24 +31,25 @@ export default function MarketingFooter() {
       <div className="marketing-footer__divider grid gap-8 border-b border-slate-200 pb-8 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1.1fr_1fr] lg:items-start">
         <div className="max-w-sm">
           <Link href="/" className="inline-flex items-center gap-3">
-            <span className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-indigo-400 to-indigo-600 text-lg font-bold shadow-lg shadow-indigo-950/30">O</span>
+            <Image src="/logo-oshitech.png" alt="Oshitech" width={44} height={44} className="h-11 w-11 shrink-0 rounded-xl object-cover shadow-lg shadow-indigo-950/30" />
             <span><span className="block text-sm font-semibold tracking-wide text-slate-900">Oshitech</span><span className="mt-0.5 block text-[9px] uppercase tracking-[.2em] text-slate-500">Education ERP</span></span>
           </Link>
           <p className="mt-4 text-xs leading-6 text-slate-600">One connected workspace for school academics, teachers, students and examinations.</p>
           <div className="marketing-footer__notice mt-4 flex max-w-sm items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5">
             <Icon name="shield" size={15} className="marketing-footer__notice-icon mt-0.5 shrink-0 text-indigo-600" />
-            <p className="text-[11px] leading-5 text-slate-600">Student admissions and teacher applications need school approval. Parent accounts are created and linked to children by the school.</p>
+            <p className="text-[11px] leading-5 text-slate-600">Student and teacher applications need school approval. Parent accounts are created and linked to children by the school.</p>
           </div>
+          <SocialIcons className="mt-4" />
         </div>
         <div>
           <h2 className="text-xs font-semibold uppercase tracking-[.15em] text-slate-900">Explore</h2>
           <ul className="mt-4 space-y-3">
-            <li><a href="/#platform" className="text-xs text-slate-600 transition hover:text-indigo-700">Academic modules</a></li>
-            <li><a href="/#portals" className="text-xs text-slate-600 transition hover:text-indigo-700">Portals</a></li>
-            <li><a href="/#teachers" className="text-xs text-slate-600 transition hover:text-indigo-700">Teacher directory</a></li>
-            <li><a href="/#notices" className="text-xs text-slate-600 transition hover:text-indigo-700">Notice board</a></li>
-            <li><a href="/#workflow" className="text-xs text-slate-600 transition hover:text-indigo-700">How it works</a></li>
-            <li><a href="/#security" className="text-xs text-slate-600 transition hover:text-indigo-700">Security</a></li>
+            <li><Link href="/modules" className="text-xs text-slate-600 transition hover:text-indigo-700">Academic modules</Link></li>
+            <li><Link href="/portals" className="text-xs text-slate-600 transition hover:text-indigo-700">Portals</Link></li>
+            <li><Link href="/teachers" className="text-xs text-slate-600 transition hover:text-indigo-700">Teacher directory</Link></li>
+            <li><Link href="/notices" className="text-xs text-slate-600 transition hover:text-indigo-700">Notice board</Link></li>
+            <li><Link href="/how-it-works" className="text-xs text-slate-600 transition hover:text-indigo-700">How it works</Link></li>
+            <li><Link href="/security" className="text-xs text-slate-600 transition hover:text-indigo-700">Security</Link></li>
             <li><Link href="/contact" className="text-xs text-slate-600 transition hover:text-indigo-700">Contact us</Link></li>
             <li><Link href="/support" className="text-xs text-slate-600 transition hover:text-indigo-700">Report a problem</Link></li>
           </ul>
@@ -54,19 +57,19 @@ export default function MarketingFooter() {
         <div>
           <h2 className="text-xs font-semibold uppercase tracking-[.15em] text-slate-900">Portal sign in</h2>
           <ul className="mt-4 space-y-3">
-            <li><Link href="/#notices" className="text-xs text-slate-600 transition hover:text-indigo-700">Upcoming Exams</Link></li>
-            <li><Link href="/login/student" className="text-xs text-slate-600 transition hover:text-indigo-700">Student Login Portal</Link></li>
-            <li><Link href="/login/teacher" className="text-xs text-slate-600 transition hover:text-indigo-700">Teacher Admin Portal</Link></li>
-            <li><Link href="/login/parent" className="text-xs text-slate-600 transition hover:text-indigo-700">Parent Login Portal</Link></li>
+            <li><Link href="/notices" className="text-xs text-slate-600 transition hover:text-indigo-700">Upcoming Exams</Link></li>
+            <li><Link href="/login/student" className="text-xs text-slate-600 transition hover:text-indigo-700">Student Portal</Link></li>
+            <li><Link href="/login/teacher" className="text-xs text-slate-600 transition hover:text-indigo-700">Teacher Portal</Link></li>
+            <li><Link href="/login/parent" className="text-xs text-slate-600 transition hover:text-indigo-700">Parent Portal</Link></li>
             <li><Link href="/login/school-admin" className="text-xs text-slate-600 transition hover:text-indigo-700">School Admin Portal</Link></li>
             <li><Link href="/login/super-admin" className="text-xs text-slate-600 transition hover:text-indigo-700">Super Admin Portal</Link></li>
-            <li><Link href="/login/exam-controller" className="text-xs text-slate-600 transition hover:text-indigo-700">Exam Controller Admin Portal</Link></li>
+            <li><Link href="/login/exam-controller" className="text-xs text-slate-600 transition hover:text-indigo-700">Exam Controller Portal</Link></li>
           </ul>
         </div>
         <div>
-          <h2 className="text-xs font-semibold uppercase tracking-[.15em] text-slate-900">Admissions & exams</h2>
+          <h2 className="text-xs font-semibold uppercase tracking-[.15em] text-slate-900">Student registration & exams</h2>
           <ul className="mt-4 space-y-3">
-            <li><Link href="/register/student" className="text-xs text-slate-600 transition hover:text-indigo-700">Apply for Admission</Link></li>
+            <li><Link href="/register/student" className="text-xs text-slate-600 transition hover:text-indigo-700">Apply as a Student</Link></li>
             <li><Link href="/register/teacher" className="text-xs text-slate-600 transition hover:text-indigo-700">Teacher Application</Link></li>
             <li><Link href="/stre" className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-700 transition hover:text-violet-900">STRE Exam Registration</Link></li>
             <li><Link href="/stre/status" className="text-xs text-slate-600 transition hover:text-indigo-700">Check Status</Link></li>

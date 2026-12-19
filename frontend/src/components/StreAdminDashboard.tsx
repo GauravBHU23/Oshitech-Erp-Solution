@@ -30,8 +30,8 @@ export default function StreAdminDashboard({ name }: { name: string }) {
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       <section className="stre-hero relative isolate overflow-hidden rounded-3xl bg-gradient-to-br from-[#3b1d6e] to-[#18243b] px-6 py-8 text-white sm:px-9">
-        <p className="text-xs font-semibold uppercase tracking-[.16em] text-indigo-200">Upcoming Exam Admin Portal</p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight">STRE — Student Talent Recognition Exam</h1>
+        <p className="text-xs font-semibold uppercase tracking-[.16em] text-indigo-200">STRE Exam Portal</p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight">STRE Student Talent Recognition Exam</h1>
         <p className="mt-2 text-sm text-slate-300">Welcome, {name}. Manage registrations, payments and admit cards. This portal is separate from school records.</p>
         <div className="mt-5 flex flex-wrap gap-2">
           <Link href="/stre-admin/registrations" className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-indigo-800"><Icon name="users" size={16} />Registrations</Link>

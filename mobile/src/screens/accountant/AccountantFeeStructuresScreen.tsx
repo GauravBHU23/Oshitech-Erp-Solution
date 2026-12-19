@@ -8,7 +8,9 @@ export default function AccountantFeeStructuresScreen() {
   return (
     <ScreenShell title="Fee Structures" state={state} refreshing={refreshing} onRefresh={onRefresh}>
       <View style={shellStyles.card}>
-        {state.status === "ready" && state.data.length === 0 && <EmptyText>No fee structures yet.</EmptyText>}
+        {state.status === "ready" && state.data.length === 0 && (
+          <EmptyText>No fee structures yet. Your school admin sets these up from the web portal.</EmptyText>
+        )}
         {state.status === "ready" &&
           state.data.map((s) => (
             <View key={s.id} style={shellStyles.listRowStacked}>

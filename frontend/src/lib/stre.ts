@@ -110,12 +110,13 @@ export interface StrePaymentInfo { online: boolean; provider?: "cashfree" | "raz
 /** StrePayment component ko bas itna hi chahiye — status page is shape ko khud bana sakta hai, poora StrePublicReg nahi chahiye. */
 export type StrePaymentReg = Pick<StrePublicReg, "status" | "access_token" | "registration_no" | "amount" | "payment_reference" | "payment_attempts" | "last_payment_status" | "last_payment_error">;
 
-/** Class 1-12 ke baad college-level candidates bhi STRE de sakte hain. */
+/** Keep earlier grades available for existing records and printed results. */
 export const STRE_CLASS_LEVELS: { value: string; label: string }[] = [
   ...Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1), label: `Class ${i + 1}` })),
   { value: "grad", label: "Graduation" },
   { value: "pg", label: "Post-Graduation" },
 ];
+export const STRE_REGISTRATION_LEVELS = STRE_CLASS_LEVELS.filter(({ value }) => value !== "1" && value !== "2");
 export const STRE_COLLEGE_LEVELS = new Set(["11", "12", "grad", "pg"]);
 
 export function streClassLabel(value?: string | null) {

@@ -12,6 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
 from fastapi.responses import Response as RawResponse
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.academics.models import AcademicYear, ClassRoom, Course, Subject, TeachingAssignment
@@ -387,9 +388,17 @@ async def delete_account(
     target = await _get_target(db, current, user_id)
     if target.role == Role.SCHOOL_ADMIN.value and current.user.role != Role.SUPER_ADMIN.value:
         raise ApiError(status.HTTP_403_FORBIDDEN, "Only a platform Super Admin can delete a school administrator account.")
-    await log_action(db, request, "account_deleted", user_id=current.user.id, model_name="User", object_id=target.id, school_id=target.school_id, changes={"role": target.role, "email": target.email})
     await db.delete(target)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise ApiError(
+            status.HTTP_400_BAD_REQUEST,
+            "This account can't be deleted because it has related records (e.g. sent messages) "
+            "that must be kept. Block the account instead to remove its portal access.",
+        )
+    await log_action(db, request, "account_deleted", user_id=current.user.id, model_name="User", object_id=target.id, school_id=target.school_id, changes={"role": target.role, "email": target.email})
 
 
 @router.post("/users/{user_id}/create-teacher-profile/", status_code=status.HTTP_201_CREATED)

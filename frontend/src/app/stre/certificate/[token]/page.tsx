@@ -28,10 +28,10 @@ export default function StreCertificatePage() {
     <main className="certificate-page stre-page min-h-screen bg-[#f6f7fb] px-3 py-4 sm:px-6 sm:py-8">
       <style>{`@media print { @page { size: A4 landscape; margin: 0; } .certificate-page { padding: 0 !important; background: #fff !important; } .cert-sheet { box-shadow: none !important; border-radius: 0 !important; width: 297mm !important; height: 210mm !important; max-width: none !important; } }`}</style>
       <div className="no-print mx-auto mb-4 flex max-w-[1000px] flex-wrap items-center justify-between gap-2">
-        <Link href="/stre/result" className="btn-ghost"><Icon name="arrow" size={15} className="mr-2 rotate-180" />Back to result</Link>
-        <button className="btn-primary" disabled={!r} onClick={() => window.print()}><Icon name="printer" size={16} className="mr-2" />Print / Save as PDF</button>
+        <Link href="/stre/result" className="btn-ghost !py-2.5"><Icon name="arrow" size={15} className="mr-2 rotate-180" />Back to result</Link>
+        <button className="btn-primary !py-2.5" disabled={!r} onClick={() => window.print()}><Icon name="printer" size={16} className="mr-2" />Print / Save as PDF</button>
       </div>
-      {error && <p role="alert" className="no-print mx-auto max-w-md rounded-2xl bg-amber-50 p-4 text-center text-sm text-amber-900">{error}</p>}
+      {error && <p role="alert" className="no-print mx-auto max-w-md rounded-2xl border border-amber-200 bg-amber-50 p-4 text-center text-sm text-amber-900 shadow-sm">{error}</p>}
       {!r && !error && <p className="text-center text-sm text-slate-500">Loading certificate…</p>}
       {r && (
         <div className="overflow-x-auto">

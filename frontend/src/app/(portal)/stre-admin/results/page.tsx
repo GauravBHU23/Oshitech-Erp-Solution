@@ -123,6 +123,8 @@ export default function StreResultsPage() {
         </label>
       </div>
 
+      {exams.length === 0 && <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No exam has been created yet. Go to <b>Exams & Fees</b> to create the exam, set the fee and open registration.</p>}
+
       {data && (
         <>
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-5">

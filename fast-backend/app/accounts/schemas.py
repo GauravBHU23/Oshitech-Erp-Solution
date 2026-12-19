@@ -193,6 +193,10 @@ class RegistrationCreateIn(BaseModel):
     academic_year_id: uuid.UUID | None = None
     qualification: str = ""
     experience: str = ""
+    teaching_subjects: str = Field(default="", max_length=200)
+    permanent_address: str = Field(default="", max_length=500)
+    teaching_medium: str = Field(default="", max_length=100)
+    previous_school: str = Field(default="", max_length=200)
     course_ids: list[uuid.UUID] = Field(default_factory=list)
 
 

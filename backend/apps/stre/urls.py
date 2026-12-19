@@ -1,7 +1,7 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
-from . import results, views
+from . import candidate_auth, results, views
 
 router = DefaultRouter()
 router.register("admin/exams", views.StreExamViewSet, basename="stre-exam")
@@ -10,6 +10,7 @@ router.register("admin/questions", views.StreQuestionAdminViewSet, basename="str
 router.register("admin/subjects", views.StreSubjectViewSet, basename="stre-subject")
 router.register("admin/registrations", views.StreRegistrationAdminViewSet, basename="stre-registration")
 router.register("admin/email-logs", views.StreEmailLogViewSet, basename="stre-email-log")
+router.register("admin/feedback", views.StreFeedbackAdminViewSet, basename="stre-feedback")
 router.register("admin/support", views.StreSupportAdminViewSet, basename="stre-support")
 router.register("admin/notices", views.StreNoticeAdminViewSet, basename="stre-notice")
 
@@ -31,6 +32,7 @@ urlpatterns = [
     path("admit-card/download/", views.AdmitCardDownloadView.as_view()),
     path("admit-card/", views.AdmitCardView.as_view()),
     path("registration/download/", views.RegistrationDownloadView.as_view()),
+    path("question-paper/download/", views.QuestionPaperDownloadView.as_view()),
     path("files/<str:token>/<str:kind>/", views.CandidateFileView.as_view()),
     path("verify/<str:roll_no>/", views.VerifyRollView.as_view()),
     path("result/", results.PublicResultView.as_view()),
@@ -44,9 +46,19 @@ urlpatterns = [
     path("admin/dashboard/", views.StreDashboardView.as_view()),
     path("admin/email/", views.StreEmailStatusView.as_view()),
     path("admin/bulk-email/", views.StreBulkEmailView.as_view()),
+    path("exam/system-check/", views.ExamSystemCheckView.as_view()),
+    path("exam/snapshot/", views.ExamSnapshotUploadView.as_view()),
     path("exam/start/", views.ExamSessionStartView.as_view()),
     path("exam/state/", views.ExamSessionStateView.as_view()),
     path("exam/answer/", views.ExamAnswerSaveView.as_view()),
     path("exam/submit/", views.ExamSubmitView.as_view()),
+    path("exam/feedback/", views.ExamFeedbackView.as_view()),
+    path("candidate/login/", candidate_auth.StreCandidateLoginView.as_view()),
+    path("candidate/logout/", candidate_auth.StreCandidateLogoutView.as_view()),
+    path("candidate/me/", candidate_auth.StreCandidateMeView.as_view()),
+    path("candidate/recovery-otp/", candidate_auth.StreRecoveryOtpSendView.as_view()),
+    path("candidate/forgot-registration-no/", candidate_auth.StreForgotRegNoView.as_view()),
+    path("candidate/password-reset/verify/", candidate_auth.StrePasswordResetVerifyView.as_view()),
+    path("candidate/password-reset/confirm/", candidate_auth.StrePasswordResetConfirmView.as_view()),
     *router.urls,
 ]

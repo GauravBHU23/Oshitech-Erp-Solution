@@ -349,12 +349,29 @@ def build_result(reg, **_):
     return f"🏆 {exam.title} result — Roll no. {reg.roll_no}", text, html
 
 
+def build_feedback_request(reg, **_):
+    exam = reg.exam
+    link = f"{_site()}/stre/feedback#token={reg.access_token}"
+    rows = [("Roll no.", reg.roll_no), ("Exam", exam.title)]
+    html = render(
+        preheader=f"How was your {exam.title} exam experience?",
+        badge="We'd love your feedback", badge_color="#0891b2",
+        title="Thanks for taking the exam!", greeting=f"Dear {reg.full_name},",
+        intro="You've successfully completed the online exam. It'll take less than a minute — please tell us how the exam experience and portal design felt.",
+        rows=rows,
+        cta=("Give feedback", link),
+    )
+    text = [f"Dear {reg.full_name},", f"Thanks for completing {exam.title}.", "Please share your feedback:", link]
+    return f"How was your {exam.title} exam experience?", text, html
+
+
 BUILDERS = {
     "registration": build_registration,
     "payment": build_payment,
     "admit_card": build_admit_card,
     "result": build_result,
     "announcement": build_announcement,
+    "feedback_request": build_feedback_request,
 }
 
 
@@ -395,6 +412,10 @@ def send_admit_card(reg, connection=None, log_entry=None, batch=None):
     return deliver(reg, "admit_card", connection=connection, log_entry=log_entry, batch=batch)
 
 
+def send_feedback_request(reg):
+    return deliver(reg, "feedback_request")
+
+
 def send_test_email(to):
     html = render(
         preheader="Your STRE portal email is working.",
@@ -413,6 +434,26 @@ def send_test_email(to):
 
 def _support_link():
     return f"{_site()}/stre/status"
+
+
+def send_registration_numbers(email, registration_numbers):
+    """Forgot-registration-number flow: list every STRE registration_no found for
+    this (already OTP-verified) email address."""
+    plural = len(registration_numbers) > 1
+    html = render(
+        preheader="Your STRE registration number" + ("s" if plural else ""),
+        badge="STRE", badge_color=ACCENT,
+        title="Your registration number" + ("s" if plural else ""),
+        greeting="Hello,",
+        intro=[f"You asked to recover your STRE registration number{'s' if plural else ''}. Here {'they are' if plural else 'it is'}:"],
+        rows=[(f"Registration #{i + 1}" if plural else "Registration number", reg_no) for i, reg_no in enumerate(registration_numbers)],
+        cta=("Check my registration", _support_link()),
+        note=["If you did not request this, you can ignore this email."],
+    )
+    subject = "Your STRE registration number" + ("s" if plural else "")
+    text_lines = [f"Your STRE registration number{'s are' if plural else ' is'}:", *registration_numbers]
+    ok, _ = _send(email, subject, text_lines, html)
+    return ok
 
 
 def send_support_ack(ticket):

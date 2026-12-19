@@ -1,7 +1,8 @@
 from django.conf import settings
 from django.core.cache import cache
 import uuid
-from django.http import FileResponse
+from django.http import FileResponse, Http404
+from .certificates import certificate_path
 from django.core.files.base import ContentFile
 from django.shortcuts import get_object_or_404
 from django.contrib.auth import authenticate
@@ -19,7 +20,7 @@ from rest_framework.decorators import action
 from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, ProtectedError, Q
 from django.utils import timezone
 from django.contrib.auth import get_user_model
 from rest_framework_simplejwt.exceptions import TokenError
@@ -87,6 +88,15 @@ def _set_cookies(response, access, refresh=None):
     # Clear pre-hardening names so old browser cookies cannot shadow auth state.
     response.delete_cookie("access_token", path="/", domain=settings.AUTH_COOKIE_DOMAIN)
     response.delete_cookie("refresh_token", path=settings.AUTH_REFRESH_COOKIE_PATH, domain=settings.AUTH_COOKIE_DOMAIN)
+
+
+def _is_mobile_client(request):
+    """The mobile app can't rely on browser-managed httpOnly cookies across
+    requests the way the website does, so it reads tokens from the JSON body
+    instead (and sends them back as a Bearer header — CookieJWTAuthentication
+    already accepts that). Gated on this header so the website's response body
+    is unchanged."""
+    return request.META.get("HTTP_X_CLIENT") == "mobile"
 
 
 def _session_info(refresh=None):
@@ -255,8 +265,12 @@ class LoginView(APIView):
         # device/browser ke) sessions revoke ho jaate hain.
         _revoke_user_refresh_tokens(user)
         refresh = _issue_session(user)
-        response = Response({"user": UserSerializer(user).data, "session": _session_info(refresh)})
-        _set_cookies(response, str(refresh.access_token), str(refresh))
+        body = {"user": UserSerializer(user).data, "session": _session_info(refresh)}
+        access = str(refresh.access_token)
+        if _is_mobile_client(request):
+            body["tokens"] = {"access": access, "refresh": str(refresh)}
+        response = Response(body)
+        _set_cookies(response, access, str(refresh))
         return response
 
 
@@ -324,8 +338,12 @@ class RefreshView(APIView):
             return response
         data = ser.validated_data
         touch_session(current.get("user_id"), current.get("sid"))
-        response = Response({"detail": "refreshed", "session": _session_info(current)})
-        _set_cookies(response, data["access"], data.get("refresh"))
+        body = {"detail": "refreshed", "session": _session_info(current)}
+        new_refresh = data.get("refresh")
+        if _is_mobile_client(request):
+            body["tokens"] = {"access": data["access"], "refresh": new_refresh or token}
+        response = Response(body)
+        _set_cookies(response, data["access"], new_refresh)
         return response
 
 
@@ -500,8 +518,14 @@ class AccountManagementView(APIView):
         target = self.get_target(request, user_id)
         if target.role == Role.SCHOOL_ADMIN and request.user.role != Role.SUPER_ADMIN:
             raise PermissionDenied("Only a platform Super Admin can delete a school administrator account.")
+        try:
+            target.delete()
+        except ProtectedError:
+            raise ValidationError({
+                "detail": "This account can't be deleted because it has related records "
+                "(e.g. sent messages) that must be kept. Block the account instead to remove its portal access."
+            })
         log_action(request, "account_deleted", target, {"role": target.role, "email": target.email})
-        target.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -776,6 +800,19 @@ class RegistrationRequestViewSet(viewsets.ModelViewSet):
     def create(self, request, *args, **kwargs):
         raise PermissionDenied("Registration requests cannot be submitted through this endpoint.")
 
+    @action(detail=True, methods=["get"])
+    def certificate(self, request, pk=None):
+        application = self.get_object()
+        if application.role != Role.TEACHER or not application.details.get("has_qualification_certificate"):
+            raise Http404
+        try:
+            stream = certificate_path(application.pk).open("rb")
+        except FileNotFoundError:
+            raise Http404 from None
+        response = FileResponse(stream, content_type="application/pdf", as_attachment=True, filename="qualification.pdf")
+        response["Cache-Control"] = "private, no-store"
+        return response
+
     @action(detail=True, methods=["post"])
     def approve(self, request, pk=None):
         application = self.get_object()
@@ -838,11 +875,14 @@ class RegistrationRequestViewSet(viewsets.ModelViewSet):
         if application.status != RegistrationRequest.Status.PENDING:
             raise ValidationError("This registration has already been reviewed.")
         application.status = RegistrationRequest.Status.REJECTED
+        has_certificate = application.details.get("has_qualification_certificate")
         application.reviewed_by = request.user
         application.reviewed_at = timezone.now()
         application.password_hash = ""
         application.details = {}
         application.save(update_fields=["status", "reviewed_by", "reviewed_at", "password_hash", "details"])
+        if has_certificate:
+            transaction.on_commit(lambda: certificate_path(application.pk).unlink(missing_ok=True))
         if application.profile_photo:
             application.profile_photo.delete(save=True)
         log_action(request, "registration_rejected", application, {"role": application.role, "email": application.email})

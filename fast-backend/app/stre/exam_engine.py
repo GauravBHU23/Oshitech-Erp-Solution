@@ -47,16 +47,34 @@ def ensure_eligible(reg: StreRegistration, exam: StreExam) -> None:
         raise ApiError(status.HTTP_400_BAD_REQUEST, f"The online exam window is {exam.online_window_start.strftime('%I:%M %p')} - {exam.online_window_end.strftime('%I:%M %p')}.")
 
 
-async def start_session(db: AsyncSession, reg: StreRegistration, exam: StreExam) -> StreExamSession:
-    """Idempotent: returns the existing session if already started, else creates + starts one."""
+async def record_system_check(db: AsyncSession, reg: StreRegistration, exam: StreExam) -> StreExamSession:
     ensure_eligible(reg, exam)
-    session = (await db.execute(select(StreExamSession).where(StreExamSession.registration_id == reg.id))).scalar_one_or_none()
+    # Serialize concurrent first checks before the unique session exists.
+    await db.execute(select(StreRegistration.id).where(StreRegistration.id == reg.id).with_for_update())
+    session = (await db.execute(select(StreExamSession).where(
+        StreExamSession.registration_id == reg.id
+    ).with_for_update())).scalar_one_or_none()
     if session is None:
         session = StreExamSession(id=uuid.uuid4(), registration_id=reg.id)
         db.add(session)
-        await db.flush()
-    if session.status != StreExamSession.Status.NOT_STARTED:
+    elif session.status != StreExamSession.Status.NOT_STARTED:
+        raise ApiError(400, "This exam has already started.")
+    session.system_check_passed_at = datetime.now(IST)
+    await db.flush()
+    return session
+
+
+async def start_session(db: AsyncSession, reg: StreRegistration, exam: StreExam) -> StreExamSession:
+    """Idempotent: returns the existing session if already started, else creates + starts one."""
+    ensure_eligible(reg, exam)
+    session = (await db.execute(select(StreExamSession).where(
+        StreExamSession.registration_id == reg.id
+    ).with_for_update())).scalar_one_or_none()
+    if session is not None and session.status != StreExamSession.Status.NOT_STARTED:
         return session
+    checked = session.system_check_passed_at if session else None
+    if checked is None or not timedelta(0) <= datetime.now(IST) - checked <= timedelta(minutes=10):
+        raise ApiError(400, "Please complete the system check first.")
 
     questions = (await db.execute(select(StreQuestion).where(StreQuestion.exam_id == exam.id, StreQuestion.is_active.is_(True)))).scalars().all()
     if not questions:
@@ -111,7 +129,7 @@ async def _question_payload(db: AsyncSession, session: StreExamSession) -> list[
     return out
 
 
-async def session_state(db: AsyncSession, session: StreExamSession) -> dict:
+async def session_state(db: AsyncSession, session: StreExamSession, exam: StreExam) -> dict:
     remaining = None
     if session.status == StreExamSession.Status.IN_PROGRESS and session.ends_at:
         now = datetime.now(IST)
@@ -121,8 +139,9 @@ async def session_state(db: AsyncSession, session: StreExamSession) -> dict:
         "started_at": session.started_at,
         "ends_at": session.ends_at,
         "remaining_seconds": remaining,
-        "questions": await _question_payload(db, session),
+        "questions": await _question_payload(db, session) if session.started_at else [],
         "score": session.score,
+        "negative_marking": exam.negative_marking,
     }
 
 
@@ -147,6 +166,8 @@ async def grade_and_submit(db: AsyncSession, session: StreExamSession, reg: Stre
     """Grades every answered MCQ, stores the score, syncs it into StreResult, and
     marks the session submitted/auto_submitted. Idempotent — calling twice on an
     already-submitted session is a no-op."""
+    if session.status == StreExamSession.Status.NOT_STARTED:
+        raise ApiError(400, "Exam has not been started yet.")
     if session.status in (StreExamSession.Status.SUBMITTED, StreExamSession.Status.AUTO_SUBMITTED):
         return session
 
@@ -162,12 +183,17 @@ async def grade_and_submit(db: AsyncSession, session: StreExamSession, reg: Stre
         for q in (await db.execute(select(StreQuestion).where(StreQuestion.id.in_(question_ids)))).scalars().all():
             questions_by_id[q.id] = q
 
+    exam = (await db.execute(select(StreExam).where(StreExam.id == reg.exam_id))).scalar_one()
     score = Decimal("0")
     for answer in answers:
-        if answer.selected_option_id:
-            opt = options_by_id.get(answer.selected_option_id)
-            if opt and opt.is_correct:
-                score += questions_by_id[answer.question_id].marks
+        if not answer.selected_option_id:
+            continue  # unanswered: no credit, no penalty
+        opt = options_by_id.get(answer.selected_option_id)
+        if opt and opt.is_correct:
+            score += questions_by_id[answer.question_id].marks
+        else:
+            score -= exam.negative_marking
+    score = max(score, Decimal("0"))  # never a negative total
 
     session.score = score
     session.submitted_at = datetime.now(IST)
@@ -181,6 +207,10 @@ async def grade_and_submit(db: AsyncSession, session: StreExamSession, reg: Stre
         result.marks = score
         result.is_absent = False
     await db.flush()
+
+    from app.core.emails import send_feedback_request  # lazy: avoids import cycle
+
+    await send_feedback_request(db, reg, exam)
     return session
 
 

@@ -12,6 +12,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
 from fastapi.responses import Response as RawResponse
+from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -125,7 +127,17 @@ async def registration_otp_verify(body: RegistrationOtpVerifyIn, db: AsyncSessio
 # ---------- RegistrationCreateView ----------
 
 STUDENT_REQUIRED_FIELDS = ["last_name", "date_of_birth", "class_level", "gender", "caste_category", "state_code", "father_name", "mother_name", "guardian_phone", "address"]
-TEACHER_REQUIRED_FIELDS = ["phone", "qualification", "experience", "gender", "caste_category", "state_code"]
+TEACHER_REQUIRED_FIELDS = ["date_of_birth", "teaching_subjects", "teaching_medium", "permanent_address", "phone", "qualification", "experience", "gender", "caste_category", "state_code"]
+
+
+def certificate_path(application_id: uuid.UUID) -> Path:
+    return Path(get_settings().media_root).parent / "private-uploads" / "qualifications" / f"{application_id}.pdf"
+
+
+def save_certificate(application_id: uuid.UUID, content: bytes) -> None:
+    path = certificate_path(application_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
 
 
 @router.post(
@@ -156,6 +168,11 @@ async def register(
     aadhaar_number: str = Form(""),
     course_id: uuid.UUID | None = Form(None),
     academic_year_id: uuid.UUID | None = Form(None),
+    teaching_subjects: str = Form("", max_length=200),
+    permanent_address: str = Form("", max_length=500),
+    teaching_medium: str = Form("", max_length=100),
+    previous_school: str = Form("", max_length=200),
+    qualification_certificate: UploadFile | None = File(None),
     qualification: str = Form(""),
     experience: str = Form(""),
     course_ids: str = Form(""),  # comma-separated UUIDs (multipart form has no native list)
@@ -191,6 +208,18 @@ async def register(
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"first_name": [str(exc)]}) from None
 
     details: dict = {}
+    certificate = None
+    parsed_dob = None
+    if date_of_birth:
+        try:
+            parsed_dob = date_type.fromisoformat(date_of_birth)
+        except ValueError:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"date_of_birth": ["Enter a valid date."]}) from None
+    try:
+        parsed_dob = validate_birth_date(parsed_dob)
+    except ValueError as exc:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"date_of_birth": [str(exc)]}) from None
+
     if role == Role.STUDENT.value:
         try:
             father_name = validate_person_name(father_name)
@@ -201,16 +230,6 @@ async def register(
             guardian_phone = normalize_mobile(guardian_phone)
         except ValueError as exc:
             raise ApiError(status.HTTP_400_BAD_REQUEST, {"guardian_phone": [str(exc)]}) from None
-        parsed_dob = None
-        if date_of_birth:
-            try:
-                parsed_dob = date_type.fromisoformat(date_of_birth)
-            except ValueError:
-                raise ApiError(status.HTTP_400_BAD_REQUEST, {"date_of_birth": ["Enter a valid date."]}) from None
-        try:
-            parsed_dob = validate_birth_date(parsed_dob)
-        except ValueError as exc:
-            raise ApiError(status.HTTP_400_BAD_REQUEST, {"date_of_birth": [str(exc)]}) from None
 
         required_values = {
             "last_name": last_name, "date_of_birth": parsed_dob, "class_level": class_level, "gender": gender,
@@ -253,8 +272,15 @@ async def register(
         except ValueError as exc:
             raise ApiError(status.HTTP_400_BAD_REQUEST, {"phone": [str(exc)]}) from None
     else:
-        requested_course_ids = [uuid.UUID(cid) for cid in course_ids.split(",") if cid.strip()] if course_ids else []
-        required_values = {"phone": phone, "qualification": qualification, "experience": experience, "gender": gender, "caste_category": caste_category, "state_code": state_code}
+        form = await request.form()
+        ids = course_ids.split(",") if course_ids else [str(v) for k, v in form.multi_items() if k.startswith("course_ids[") and k.endswith("]")]
+        try:
+            requested_course_ids = [uuid.UUID(cid.strip()) for cid in ids if cid.strip()]
+        except ValueError:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"course_ids": ["Select valid courses."]}) from None
+        teaching_subjects = ", ".join(s.strip() for s in teaching_subjects.split(",") if s.strip())
+        required_values = {"date_of_birth": parsed_dob, "teaching_subjects": teaching_subjects, "phone": phone, "qualification": qualification, "experience": experience, "gender": gender, "caste_category": caste_category, "state_code": state_code}
+        required_values.update(teaching_medium=teaching_medium, permanent_address=permanent_address)
         missing = [name for name in TEACHER_REQUIRED_FIELDS if not str(required_values.get(name) or "").strip()]
         if missing:
             raise ApiError(status.HTTP_400_BAD_REQUEST, {name: ["This field is required."] for name in missing})
@@ -267,7 +293,16 @@ async def register(
             phone = normalize_mobile(phone)
         except ValueError as exc:
             raise ApiError(status.HTTP_400_BAD_REQUEST, {"phone": [str(exc)]}) from None
+        if qualification_certificate is not None:
+            limit = 3 * 1024 * 1024
+            certificate = await qualification_certificate.read(limit + 1)
+            if (len(certificate) > limit or not certificate.startswith(b"%PDF-")
+                    or not (qualification_certificate.filename or "").lower().endswith(".pdf")):
+                raise ApiError(400, {"qualification_certificate": ["Choose a valid PDF up to 3 MB."]})
         details = {
+            "date_of_birth": parsed_dob.isoformat(), "teaching_subjects": teaching_subjects,
+            "permanent_address": permanent_address.strip(), "teaching_medium": teaching_medium.strip(),
+            "previous_school": previous_school.strip(), "has_qualification_certificate": certificate is not None,
             "qualification": qualification.strip(), "experience": experience, "gender": gender,
             "caste_category": caste_category, "state_code": state_code,
             "course_ids": [str(c.id) for c in courses], "course_names": [c.name for c in courses],
@@ -284,7 +319,7 @@ async def register(
     application = RegistrationRequest(
         id=uuid.uuid4(), school_id=school.id, role=role, email=email, first_name=first_name, last_name=last_name,
         phone=phone, profile_photo=photo_path, password_hash=hash_password(password), details=details,
-        status="pending", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
+        status="pending", created_at=datetime.now(timezone.utc),
     )
     db.add(application)
     try:
@@ -293,7 +328,15 @@ async def register(
         await db.rollback()
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"email": ["A registration request for this email is already pending review."]}) from None
 
-    await log_action(db, request, "registration_submitted", user_id=None, model_name="RegistrationRequest", object_id=application.id, school_id=school.id, changes={"role": role})
+    # log_action commits the application. Write the private file first.
+    try:
+        if certificate is not None:
+            await run_in_threadpool(save_certificate, application.id, certificate)
+        await log_action(db, request, "registration_submitted", user_id=None, model_name="RegistrationRequest", object_id=application.id, school_id=school.id, changes={"role": role})
+    except Exception:
+        if certificate is not None:
+            await run_in_threadpool(certificate_path(application.id).unlink, missing_ok=True)
+        raise
     return RegistrationCreatedOut(id=application.id, detail="Registration submitted. Your account will be activated after school administrator approval.")
 
 
@@ -446,6 +489,7 @@ async def reject_registration(
     if application.status != "pending":
         raise ApiError(status.HTTP_400_BAD_REQUEST, "This registration has already been reviewed.")
 
+    has_certificate = application.details.get("has_qualification_certificate")
     application.status = "rejected"
     application.reviewed_by_id = current.user.id
     application.reviewed_at = datetime.now(timezone.utc)
@@ -453,7 +497,28 @@ async def reject_registration(
     application.details = {}
     await db.flush()
     await log_action(db, request, "registration_rejected", user_id=current.user.id, model_name="RegistrationRequest", object_id=application.id, school_id=application.school_id, changes={"role": application.role, "email": application.email})
+    if has_certificate:
+        await run_in_threadpool(certificate_path(application.id).unlink, missing_ok=True)
     return RegistrationReviewOut(detail="Registration rejected.")
+
+
+@router.get("/registration-requests/{registration_id}/certificate/")
+async def registration_certificate(
+    registration_id: uuid.UUID,
+    current: AuthenticatedUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    if current.user.role not in (Role.SUPER_ADMIN.value, Role.SCHOOL_ADMIN.value):
+        raise ApiError(403, "Admin access required.")
+    application = await db.get(RegistrationRequest, registration_id)
+    if (not application or application.role != Role.TEACHER.value
+            or (current.user.role != Role.SUPER_ADMIN.value and current.user.school_id != application.school_id)
+            or not application.details.get("has_qualification_certificate")):
+        raise ApiError(404, "Not found.")
+    path = certificate_path(application.id)
+    if not path.is_file():
+        raise ApiError(404, "Not found.")
+    return FileResponse(path, filename="qualification.pdf", media_type="application/pdf", headers={"Cache-Control": "private, no-store"})
 
 
 # ---------- RegistrationPhotoView ----------

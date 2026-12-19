@@ -29,6 +29,7 @@ export default function StreStatusPage() {
   const [loadingToken, setLoadingToken] = useState(false);
   const [downloadingAdmitCard, setDownloadingAdmitCard] = useState(false);
   const [downloadingRegistration, setDownloadingRegistration] = useState(false);
+  const [downloadingQuestionPaper, setDownloadingQuestionPaper] = useState(false);
 
   const loadPayment = useCallback(async () => {
     setPaymentLoadError("");
@@ -115,6 +116,23 @@ export default function StreStatusPage() {
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
   };
 
+  const downloadQuestionPaper = async () => {
+    if (!reg || downloadingQuestionPaper) return;
+    setDownloadingQuestionPaper(true);
+    try {
+      await downloadPdf(
+        "/api/v1/stre/question-paper/download/",
+        reg.access_token,
+        "STRE-Question-Paper.pdf",
+        "The question paper is not available yet. Please try again later.",
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The question paper is not available yet. Please try again later.");
+    } finally {
+      setDownloadingQuestionPaper(false);
+    }
+  };
+
   const downloadAdmitCard = async () => {
     if (!reg || downloadingAdmitCard) return;
     setDownloadingAdmitCard(true);
@@ -150,32 +168,37 @@ export default function StreStatusPage() {
   };
 
   return (
-    <StreShell support={false} notices={false}>
-      <section className="relative isolate mb-5 overflow-hidden rounded-[28px] bg-[#0e172a] px-5 py-9 text-white sm:px-8 sm:py-11">
-        <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-indigo-500/30 blur-3xl" />
-        <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 left-1/3 h-60 w-60 rounded-full bg-fuchsia-400/15 blur-3xl" />
-        <p className="relative text-[11px] font-bold uppercase tracking-[.2em] text-indigo-200">Student Talent Recognition Exam</p>
-        <h1 className="relative mt-3 max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl">Track your STRE registration</h1>
-        <p className="relative mt-3 max-w-xl text-sm leading-6 text-slate-300 sm:text-base">Use the registration number and mobile number from your application to check your status, payment confirmation, and admit-card updates.</p>
-        <Link href="/stre" className="relative mt-5 inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-indigo-200 transition hover:text-white">
-          Go to STRE registration<Icon name="arrow" size={15} />
-        </Link>
-      </section>
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] lg:items-start">
-        <aside aria-labelledby="stre-status-intro-title" className="rounded-[28px] border border-indigo-100 bg-white p-6 shadow-lg shadow-indigo-950/[0.04] sm:p-8">
-          <h2 id="stre-status-intro-title" className="text-xs font-semibold uppercase tracking-[.16em] text-indigo-600">On this page</h2>
-          <ul className="mt-4 space-y-2.5 text-sm text-slate-700">
-            <li className="flex items-start gap-2"><Icon name="check" size={16} className="mt-0.5 shrink-0 text-indigo-600" />Application status</li>
-            <li className="flex items-start gap-2"><Icon name="check" size={16} className="mt-0.5 shrink-0 text-indigo-600" />Payment confirmation</li>
-            <li className="flex items-start gap-2"><Icon name="ticket" size={16} className="mt-0.5 shrink-0 text-indigo-600" />Admit-card availability</li>
-          </ul>
-        </aside>
-        <section className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-xl shadow-slate-200/70">
-          <div className="space-y-5 p-5 sm:p-8">
+    <StreShell support={false} notices={false} wide>
+      <section className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-xl shadow-slate-200/70">
+        <div className="relative isolate overflow-hidden bg-gradient-to-br from-[#171231] via-[#241b45] to-[#1a1033] px-5 py-9 text-white sm:px-8 sm:py-11">
+          <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-violet-500/25 blur-3xl" />
+          <p className="relative text-[11px] font-bold uppercase tracking-[.2em] text-violet-200">Student Talent Recognition Exam</p>
+          <h1 className="relative mt-3 max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl">Track your STRE registration</h1>
+          <p className="relative mt-3 max-w-xl text-sm leading-6 text-slate-300 sm:text-base">Check your status, payment confirmation, and admit-card updates using your registration number and mobile number.</p>
+          <div className="relative mt-6 grid grid-cols-3 gap-2 text-xs sm:max-w-md">
+            <div className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5 text-center"><Icon name="check" size={16} className="mx-auto text-violet-200" /><p className="mt-1 font-semibold">Status</p></div>
+            <div className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5 text-center"><Icon name="wallet" size={16} className="mx-auto text-violet-200" /><p className="mt-1 font-semibold">Payment</p></div>
+            <div className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5 text-center"><Icon name="ticket" size={16} className="mx-auto text-violet-200" /><p className="mt-1 font-semibold">Admit card</p></div>
+          </div>
+          <Link href="/stre" className="relative mt-5 inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-violet-200 transition hover:text-white">
+            Go to STRE registration<Icon name="arrow" size={15} />
+          </Link>
+        </div>
+        <div className="grid gap-5 p-5 sm:p-8 lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] lg:items-start">
+          <div aria-labelledby="stre-status-intro-title">
+            <h2 id="stre-status-intro-title" className="text-xs font-semibold uppercase tracking-[.16em] text-violet-700">Need your registration number?</h2>
+            <p className="mt-3 text-sm leading-6 text-slate-700">It was emailed to you right after you registered, in this format:</p>
+            <p className="mt-3 rounded-xl bg-violet-50 px-3 py-2.5 text-center font-mono text-sm font-semibold text-violet-800">STRE2026-000123</p>
+            <div className="mt-6 rounded-2xl bg-slate-50 p-4 text-xs leading-5 text-slate-600">
+              <p className="font-semibold text-slate-800">Can't find it?</p>
+              <p className="mt-1">Check the confirmation email from Oshitech STRE, or contact your school office for your registration number.</p>
+            </div>
+          </div>
+          <div className="border-t border-slate-100 pt-5 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
           <h2 className="text-lg font-semibold text-slate-900">Registration status</h2>
-          {loadingToken && <p className="text-sm text-slate-500"><Spinner className="mr-2" />Loading your registration…</p>}
+          {loadingToken && <p className="mt-4 text-sm text-slate-500"><Spinner className="mr-2" />Loading your registration…</p>}
           {!reg && !loadingToken && (
-            <form onSubmit={lookup} noValidate className="space-y-5">
+            <form onSubmit={lookup} noValidate className="mt-5 space-y-5">
               <div className="grid gap-4 rounded-2xl border border-slate-200 bg-slate-50/60 p-4 sm:grid-cols-2 sm:p-5">
                 <label className={`block text-xs font-semibold text-slate-800 ${errors.registration_no ? "has-error" : ""}`}>Registration number<span className="text-red-500"> *</span>
                   <input className="input mt-1.5 bg-white uppercase" placeholder="STRE2026-000123" value={regNo} onChange={(e) => { setRegNo(e.target.value); setErrors((x) => ({ ...x, registration_no: "" })); }} />
@@ -193,7 +216,7 @@ export default function StreStatusPage() {
           )}
 
           {reg && (
-            <>
+            <div className="mt-5 space-y-5">
               {reg.status === "paid" || reg.status === "admit_card_issued" ? (
                 <div role="status" aria-live="polite" className="flex items-start gap-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950">
                   <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-emerald-600 text-white"><Icon name="check" size={22} strokeWidth={2.2} /></span>
@@ -233,14 +256,19 @@ export default function StreStatusPage() {
                 <p className="text-center text-base font-semibold text-slate-900">Your form is {reg.status_label}.</p>
               )}
               <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-                {reg.status === "paid" && reg.exam_mode === "online" && (
-                  <Link href={`/stre/exam#token=${encodeURIComponent(reg.access_token)}`} className="btn-primary w-full !py-3 sm:w-auto">
+                {(reg.status === "paid" || reg.status === "admit_card_issued") && reg.exam_mode === "online" && (
+                  <a href={`/stre/exam#token=${encodeURIComponent(reg.access_token)}`} className="btn-primary w-full !py-3 sm:w-auto">
                     <Icon name="ticket" size={16} className="mr-2" />Start exam
-                  </Link>
+                  </a>
                 )}
                 {(reg.status === "paid" || reg.status === "admit_card_issued") && (
                   <button type="button" onClick={() => void downloadRegistration()} disabled={downloadingRegistration} className="btn-primary w-full !py-3 sm:w-auto">
                     {downloadingRegistration ? <><Spinner className="mr-2" />Downloading…</> : <><Icon name="ticket" size={16} className="mr-2" />Download registration PDF</>}
+                  </button>
+                )}
+                {(reg.status === "paid" || reg.status === "admit_card_issued") && reg.exam_mode !== "online" && (
+                  <button type="button" onClick={() => void downloadQuestionPaper()} disabled={downloadingQuestionPaper} className="btn-ghost w-full !py-3 sm:w-auto">
+                    {downloadingQuestionPaper ? <><Spinner className="mr-2" />Downloading…</> : <><Icon name="ticket" size={16} className="mr-2" />Download question paper (study copy)</>}
                   </button>
                 )}
                 {reg.status === "admit_card_issued" && (
@@ -254,11 +282,11 @@ export default function StreStatusPage() {
               {payment && (reg.status === "payment_pending" || reg.status === "payment_submitted") && (
                 <StrePayment reg={reg} payment={payment} onUpdate={setReg} />
               )}
-            </>
+            </div>
           )}
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
     </StreShell>
   );
 }

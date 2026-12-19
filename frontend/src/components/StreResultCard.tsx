@@ -13,7 +13,7 @@ export default function ResultCard({ r }: { r: StreResultData }) {
   const merit = r.award === "Certificate of Merit";
   return (
     <section className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-xl shadow-slate-200/70">
-      <div className={`stre-hero px-5 py-6 text-white sm:px-8 ${merit ? "bg-gradient-to-r from-amber-500 to-orange-600" : r.is_absent ? "bg-gradient-to-r from-slate-600 to-slate-800" : "bg-gradient-to-r from-violet-700 to-indigo-600"}`}>
+      <div className={`stre-hero px-5 py-6 text-white sm:px-8 ${merit ? "bg-gradient-to-r from-amber-900 to-orange-800" : r.is_absent ? "bg-gradient-to-r from-slate-600 to-slate-800" : "bg-gradient-to-r from-violet-700 to-indigo-600"}`}>
         <p className="text-[11px] font-bold uppercase tracking-[.18em] text-white/80">{r.exam_title} · Result</p>
         <h1 className="mt-2 text-2xl font-semibold">{r.full_name}</h1>
         <p className="mt-1 text-sm text-white/85">Roll no. {r.roll_no}{r.class_level ? ` · ${streClassLabel(r.class_level)}` : ""}{r.school_name ? ` · ${r.school_name}` : ""}</p>

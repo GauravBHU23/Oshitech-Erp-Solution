@@ -15,7 +15,7 @@ export const PORTALS: PortalInfo[] = [
   { slug: "exam-controller", title: "Exam Controller Login", role: "exam_controller", emailPlaceholder: "exams@school.com", requiresAuthenticatorCode: false },
   { slug: "school-admin", title: "School Admin Login", role: "school_admin", emailPlaceholder: "admin@school.com", requiresAuthenticatorCode: true },
   { slug: "super-admin", title: "Super Admin Login", role: "super_admin", emailPlaceholder: "admin@admin.com", requiresAuthenticatorCode: true },
-  { slug: "stre-admin", title: "Upcoming Exam Admin Login", role: "stre_admin", emailPlaceholder: "exam@stre.com", requiresAuthenticatorCode: false },
+  { slug: "stre-admin", title: "STRE Exam Portal Login", role: "stre_admin", emailPlaceholder: "exam@stre.com", requiresAuthenticatorCode: false },
 ];
 
 export function portalBySlug(slug: string): PortalInfo | undefined {

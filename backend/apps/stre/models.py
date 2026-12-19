@@ -18,6 +18,10 @@ def photo_path(instance, filename):
     return _upload(instance, filename, "photo")
 
 
+def snapshot_path(instance, filename):
+    return _upload(instance.session.registration, filename, "proctor-snapshot")
+
+
 def signature_path(instance, filename):
     return _upload(instance, filename, "signature")
 
@@ -47,6 +51,7 @@ class StreExam(models.Model):
     online_window_start = models.TimeField(null=True, blank=True, help_text="e.g. 09:00 — candidates can start the online exam any time after this")
     online_window_end = models.TimeField(null=True, blank=True, help_text="e.g. 18:00 — candidates must start the online exam before this")
     online_duration_minutes = models.PositiveSmallIntegerField(default=90, help_text="Fixed duration given to each candidate once they start")
+    negative_marking = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal("0"), help_text="Marks deducted per wrong answer in the online exam (0 = no negative marking)")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -136,6 +141,9 @@ class StreRegistration(models.Model):
     last_name = models.CharField(max_length=100)
     email = models.EmailField()
     mobile = models.CharField(max_length=10)
+    date_of_birth = models.DateField(null=True, blank=True, help_text="Default candidate portal login password (DDMMYYYY), unless password_hash is set")
+    password_hash = models.CharField(max_length=128, blank=True, help_text="Set via the forgot-password flow; overrides date-of-birth login once set")
+    login_enabled = models.BooleanField(default=False, help_text="Admin-controlled: lets this candidate log in to the candidate portal with registration no. + DOB")
     father_name = models.CharField(max_length=150)
     gender = models.CharField(max_length=10, choices=GENDER_CHOICES, blank=True, default="")
     caste_category = models.CharField(max_length=10, choices=CASTE_CATEGORY_CHOICES, blank=True, default="")
@@ -201,6 +209,13 @@ class StreRegistration(models.Model):
     def is_paid(self):
         return self.status in (self.Status.PAID, self.Status.ADMIT_CARD_ISSUED)
 
+    @property
+    def is_authenticated(self):
+        """Duck-types the Django User/AnonymousUser contract — DRF's throttling and
+        permission internals call this on request.user regardless of its real type,
+        when a StreRegistration is set as request.user by StreCandidateJWTAuthentication."""
+        return True
+
     def save(self, *args, **kwargs):
         if not self.registration_no:
             # Lock the parent exam so two simultaneous registrations cannot
@@ -236,6 +251,7 @@ class StreEmailLog(models.Model):
         ADMIT_CARD = "admit_card", "Admit card"
         RESULT = "result", "Result"
         ANNOUNCEMENT = "announcement", "Announcement"
+        FEEDBACK_REQUEST = "feedback_request", "Feedback request"
 
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"
@@ -375,6 +391,7 @@ class StreResult(models.Model):
     marks = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
     is_absent = models.BooleanField(default=False)
     rank = models.PositiveIntegerField(null=True, blank=True)
+    percentile = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     certificate_code = models.CharField(max_length=12, unique=True, default=_certificate_code, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -444,6 +461,7 @@ class StreExamSession(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     registration = models.OneToOneField(StreRegistration, on_delete=models.CASCADE, related_name="exam_session")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.NOT_STARTED, db_index=True)
+    system_check_passed_at = models.DateTimeField(null=True, blank=True)
     started_at = models.DateTimeField(null=True, blank=True)
     ends_at = models.DateTimeField(null=True, blank=True)
     submitted_at = models.DateTimeField(null=True, blank=True)
@@ -454,6 +472,13 @@ class StreExamSession(models.Model):
 
     def __str__(self):
         return f"{self.registration.registration_no} session ({self.status})"
+
+
+class StreProctorSnapshot(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session = models.ForeignKey(StreExamSession, on_delete=models.CASCADE, related_name="snapshots")
+    image = models.FileField(upload_to=snapshot_path)
+    captured_at = models.DateTimeField(auto_now_add=True)
 
 
 class StreExamAnswer(models.Model):
@@ -475,3 +500,18 @@ class StreExamAnswer(models.Model):
 
     def __str__(self):
         return f"{self.session_id} -> {self.question_id}"
+
+
+class StreFeedback(models.Model):
+    """Online exam complete hone ke baad candidate se liya gaya feedback —
+    ek baar hi bharta hai, email me diye link se (token-authenticated, login nahi)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    registration = models.OneToOneField(StreRegistration, on_delete=models.CASCADE, related_name="feedback")
+    rating = models.PositiveSmallIntegerField(help_text="Overall exam experience, 1 (poor) to 5 (excellent)")
+    design_rating = models.PositiveSmallIntegerField(help_text="Exam portal's design/ease of use, 1 to 5")
+    comments = models.TextField(blank=True, max_length=2000)
+    submitted_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Feedback from {self.registration.registration_no}"

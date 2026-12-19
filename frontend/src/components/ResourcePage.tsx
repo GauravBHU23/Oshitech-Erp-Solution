@@ -27,6 +27,42 @@ const AUDIT_ACTIONS = [
   ["attendance_marked", "Attendance marked"], ["seed_classes", "Class 1–12 created"],
 ] as const;
 const AUDIT_COLUMN_WIDTHS: Record<string, string> = { created_at: "w-[14%]", user_email: "w-[20%]", action: "w-[15%]", model: "w-[10%]", object_id: "w-[10%]", changes: "w-[21%]", ip_address: "w-[10%]" };
+const EMPTY_MESSAGES: Record<string, string> = {
+  "inventory-items": "No inventory items added yet.",
+  "inventory-transactions": "No stock movements recorded yet.",
+  "transport-vehicles": "No transport vehicles added yet.",
+  "transport-routes": "No transport routes added yet.",
+  "transport-stops": "No stops added to any route yet.",
+  "transport-assignments": "No students have been assigned to a transport route yet.",
+  schools: "No schools found.",
+  "academic-years": "No academic years set up yet. Add one to start organizing classes and exams.",
+  courses: "No classes/courses set up yet. Add one, or use \"Create Class 1–12\" above.",
+  subjects: "No subjects added yet.",
+  classrooms: "No classroom sections created yet.",
+  "teaching-assignments": "No teachers have been assigned to a class/subject yet.",
+  teachers: "No teacher profiles added yet.",
+  students: "No students added yet.",
+  exams: "No exams have been set up yet.",
+  schedules: "No exam schedule has been published yet. Check back closer to the exam date.",
+  results: "No results have been entered yet.",
+  notices: "No notices have been published yet.",
+  timetable: "No timetable has been set up yet.",
+  homework: "No homework has been assigned yet.",
+  "leave-requests": "No leave requests yet.",
+  "fee-structures": "No fee structures set up yet.",
+  "fee-invoices": "No fee invoices found.",
+  "fee-payments": "No fee payments recorded yet.",
+  "stre-exams": "No STRE exams set up yet.",
+  "stre-exam-slots": "No exam slots added yet.",
+  "stre-notices": "No STRE notices published yet.",
+  "stre-subjects": "No STRE subjects added yet.",
+  "library-books": "No books added to the library catalogue yet.",
+  "library-loans": "No books have been issued yet.",
+  "scheduled-reports": "No scheduled reports set up yet.",
+  "security-alerts": "No security alerts. Nothing needs your attention.",
+  "security-events": "No security events recorded yet.",
+  "audit-logs": "No matching activity found.",
+};
 type ModalState =
   | { kind: "form"; row: Row | null }
   | { kind: "action"; row: Row; action: RowAction }
@@ -482,7 +518,9 @@ export default function ResourcePage({ resource }: { resource: Resource }) {
             {data?.results.length === 0 && (
               <tr>
                 <td className="px-4 py-6 text-slate-400" colSpan={columns.length + (hasActionsCol ? 1 : 0)}>
-                  No records found.
+                  {query || Object.values(filterVals).some(Boolean) || (resource.key === "audit-logs" && auditAction)
+                    ? "No records match your search/filters. Try clearing them."
+                    : EMPTY_MESSAGES[resource.key] ?? "No records found."}
                 </td>
               </tr>
             )}

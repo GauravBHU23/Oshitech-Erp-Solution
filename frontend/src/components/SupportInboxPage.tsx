@@ -33,7 +33,7 @@ const categoryLabels: Record<SupportRequest["category"], string> = {
   bug: "Website issue",
   account: "Account help",
   question: "Question",
-  admission: "Admission enquiry",
+  admission: "Student registration enquiry",
   contact: "General enquiry",
   fees: "Fees enquiry",
   demo: "Book a demo",

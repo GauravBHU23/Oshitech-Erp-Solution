@@ -246,6 +246,87 @@ def create_admit_card_pdf(registration, exam, slot, site_url: str) -> bytes:
     return buffer.getvalue()
 
 
+def create_question_paper_pdf(exam, questions_with_options: list) -> bytes:
+    """Port of backend/apps/stre/pdf.py's create_question_paper_pdf. Offline candidates'
+    question-paper preview PDF — same question bank the online exam serves, text +
+    options only (never is_correct). questions_with_options is a list of
+    (StreQuestion, list[StreQuestionOption]) tuples, already ordered for display."""
+    buffer = BytesIO()
+    page_width, page_height = A4
+    pdf = canvas.Canvas(buffer, pagesize=A4, pageCompression=1)
+    pdf.setTitle(f"STRE Question Paper - {exam.code}")
+    pdf.setAuthor("STRE Exam Cell")
+
+    margin = 42
+    content_width = page_width - 2 * margin
+    option_labels = ["A", "B", "C", "D", "E", "F"]
+
+    def draw_header():
+        pdf.setFillColor(INDIGO)
+        pdf.rect(0, page_height - 80, page_width, 80, fill=1, stroke=0)
+        pdf.setFillColor(colors.HexColor("#c7d2fe"))
+        pdf.setFont("Helvetica-Bold", 8)
+        pdf.drawCentredString(page_width / 2, page_height - 26, "STUDENT TALENT RECOGNITION EXAM")
+        pdf.setFillColor(colors.white)
+        pdf.setFont("Helvetica-Bold", 16)
+        pdf.drawCentredString(page_width / 2, page_height - 46, _text(exam.title).upper())
+        pdf.setFont("Helvetica", 9)
+        pdf.drawCentredString(page_width / 2, page_height - 62, f"QUESTION PAPER (STUDY COPY)  |  {_text(exam.code)}")
+        pdf.setStrokeColor(colors.HexColor("#f59e0b"))
+        pdf.setLineWidth(2.5)
+        pdf.line(0, page_height - 80, page_width, page_height - 80)
+        return page_height - 100
+
+    y = draw_header()
+    pdf.setFillColor(MUTED)
+    pdf.setFont("Helvetica-Oblique", 8)
+    y = _draw_wrapped(
+        pdf,
+        "This is a study copy for candidates registered offline, listing the same questions the "
+        "online exam uses. It is not an answer sheet — the exam itself is conducted on paper at "
+        "the exam centre as usual.",
+        margin, y, content_width, font="Helvetica-Oblique", size=8, leading=11, max_lines=3,
+    )
+    y -= 14
+
+    bottom_limit = 60
+    for index, (question, options) in enumerate(questions_with_options, start=1):
+        block_lines = len(_wrap(question.text, "Helvetica-Bold", 10, content_width - 20))
+        block_height = 16 + block_lines * 13 + sum(
+            len(_wrap(opt.text, "Helvetica", 9, content_width - 40)) * 12 + 3 for opt in options
+        ) + 10
+        if y - block_height < bottom_limit:
+            pdf.showPage()
+            y = draw_header()
+
+        pdf.setFillColor(VIOLET)
+        pdf.setFont("Helvetica-Bold", 10)
+        pdf.drawString(margin, y, f"Q{index}.")
+        pdf.setFillColor(SLATE)
+        y = _draw_wrapped(
+            pdf, question.text, margin + 22, y, content_width - 20,
+            font="Helvetica-Bold", size=10, leading=13, max_lines=8,
+        )
+        y -= 3
+
+        for opt_index, option in enumerate(options):
+            label = option_labels[opt_index] if opt_index < len(option_labels) else str(opt_index + 1)
+            pdf.setFillColor(MUTED)
+            pdf.setFont("Helvetica-Bold", 9)
+            pdf.drawString(margin + 24, y, f"{label}.")
+            pdf.setFillColor(SLATE)
+            y = _draw_wrapped(
+                pdf, option.text, margin + 40, y, content_width - 40,
+                font="Helvetica", size=9, leading=12, max_lines=4,
+            )
+            y -= 3
+        y -= 12
+
+    pdf.showPage()
+    pdf.save()
+    return buffer.getvalue()
+
+
 def create_registration_pdf(registration, exam, site_url: str) -> bytes:
     """Registration confirmation PDF — available as soon as payment succeeds (paid or
     admit_card_issued), independent of the admit card itself (which is issued later by

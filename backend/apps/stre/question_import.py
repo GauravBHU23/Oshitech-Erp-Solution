@@ -1,0 +1,138 @@
+"""STRE online exam question bank: bulk Excel/CSV upload. Mirrors results.py's
+_read_table()/upload-view pattern (openpyxl + csv, synchronous, all-or-nothing) —
+question banks are realistically tens of rows, so no background job is needed."""
+import csv
+import io
+import re
+import uuid
+from decimal import Decimal, InvalidOperation
+
+from rest_framework.exceptions import ValidationError
+
+from .models import StreQuestion, StreQuestionOption
+
+REQUIRED_HEADERS = ("question", "optiona", "optionb", "optionc", "optiond", "correctoption")
+OPTION_LETTERS = ("A", "B", "C", "D")
+
+
+def _read_table(upload):
+    name = (upload.name or "").lower()
+    raw = upload.read()
+    if upload.size > 5 * 1024 * 1024:
+        raise ValidationError({"file": "File is too large (max 5 MB)."})
+    if name.endswith(".xlsx"):
+        try:
+            from openpyxl import load_workbook
+            sheet = load_workbook(io.BytesIO(raw), read_only=True, data_only=True).worksheets[0]
+            return [list(r) for r in sheet.iter_rows(values_only=True)]
+        except Exception as exc:  # noqa: BLE001
+            raise ValidationError({"file": "This Excel file could not be read. Save it as .xlsx and try again."}) from exc
+    if name.endswith(".csv"):
+        for enc in ("utf-8-sig", "cp1252"):
+            try:
+                return list(csv.reader(io.StringIO(raw.decode(enc))))
+            except UnicodeDecodeError:
+                continue
+    raise ValidationError({"file": "Upload the Excel (.xlsx) or CSV question file."})
+
+
+def parse_rows(upload):
+    """Returns (rows, header_error). rows: list of {line, question, options: [A,B,C,D], correct, marks}."""
+    table = _read_table(upload)
+    norm = lambda c: re.sub(r"[^a-z]", "", str(c or "").lower())  # noqa: E731
+    header_idx = next((i for i, r in enumerate(table[:10]) if all(h in {norm(c) for c in r} for h in REQUIRED_HEADERS)), None)
+    if header_idx is None:
+        return [], "Header row with “Question”, “Option A”–“Option D” and “Correct Option” columns not found. Use the template."
+    header = [norm(c) for c in table[header_idx]]
+    col = lambda name: header.index(name) if name in header else None  # noqa: E731
+    q_i, correct_i, marks_i = col("question"), col("correctoption"), col("marks")
+    opt_i = [col(f"option{letter.lower()}") for letter in OPTION_LETTERS]
+    rows = []
+    for line, r in enumerate(table[header_idx + 1:], start=header_idx + 2):
+        get = lambda i: (r[i] if i is not None and i < len(r) else "")  # noqa: E731
+        if not any(str(c or "").strip() for c in r):
+            continue
+        rows.append({
+            "line": line,
+            "question": str(get(q_i) or "").strip(),
+            "options": [str(get(i) or "").strip() for i in opt_i],
+            "correct": str(get(correct_i) or "").strip().upper(),
+            "marks": get(marks_i),
+        })
+    return rows, None
+
+
+def validate_rows(rows):
+    """rows -> (valid_rows, error_strings). All-or-nothing: any error blocks import."""
+    errors = []
+    valid = []
+    for row in rows:
+        line = row["line"]
+        if not row["question"]:
+            errors.append(f"Row {line}: question text is required.")
+            continue
+        if any(not opt for opt in row["options"]):
+            errors.append(f"Row {line}: all four options (A–D) are required.")
+            continue
+        if row["correct"] not in OPTION_LETTERS:
+            errors.append(f"Row {line}: “Correct Option” must be A, B, C or D.")
+            continue
+        marks_raw = str(row["marks"] if row["marks"] is not None else "").strip()
+        if marks_raw == "":
+            marks = Decimal("1")
+        else:
+            try:
+                marks = Decimal(marks_raw)
+            except InvalidOperation:
+                errors.append(f"Row {line}: “Marks” must be a number.")
+                continue
+            if marks <= 0:
+                errors.append(f"Row {line}: “Marks” must be greater than 0.")
+                continue
+        valid.append({**row, "marks": marks})
+    return valid, errors
+
+
+def import_rows(exam, rows):
+    """Atomic bulk_create of StreQuestion + StreQuestionOption rows. order = file row position."""
+    from django.db import transaction
+
+    with transaction.atomic():
+        base_order = (StreQuestion.objects.filter(exam=exam).count())
+        questions = [
+            StreQuestion(id=uuid.uuid4(), exam=exam, text=row["question"], marks=row["marks"], order=base_order + i)
+            for i, row in enumerate(rows, start=1)
+        ]
+        StreQuestion.objects.bulk_create(questions)
+        options = []
+        for question, row in zip(questions, rows):
+            for order, letter in enumerate(OPTION_LETTERS, start=1):
+                options.append(StreQuestionOption(
+                    id=uuid.uuid4(), question=question, text=row["options"][order - 1],
+                    is_correct=(letter == row["correct"]), order=order,
+                ))
+        StreQuestionOption.objects.bulk_create(options)
+    return len(questions)
+
+
+def template_file():
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Questions"
+    ws.append(["Question", "Option A", "Option B", "Option C", "Option D", "Correct Option", "Marks"])
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="4F46E5")
+    ws.append(["What is the capital of India?", "Mumbai", "New Delhi", "Kolkata", "Chennai", "B", 1])
+    ws.append(["2 + 2 = ?", "3", "4", "5", "6", "B", 1])
+    for letter, width in zip("ABCDEFG", (40, 16, 16, 16, 16, 14, 10)):
+        ws.column_dimensions[letter].width = width
+    for row in ws.iter_rows(min_row=2):
+        row[6].number_format = "@"  # Marks column stays text so Excel doesn't mangle decimals
+    ws.freeze_panes = "A2"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

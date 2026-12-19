@@ -31,7 +31,7 @@ from app.core.security.rate_limit import shared_ip_rate_limit
 from app.core.security.sessions import get_redis
 from app.stre import payments
 from app.stre.files import save_registration_file, validate_registration_photo, validate_registration_signature
-from app.stre.models import StreExam, StreExamSlot, StreNotice, StreRegistration, StreSubject, StreSupportTicket
+from app.stre.models import ExamMode, StreExam, StreExamSlot, StreNotice, StreQuestion, StreQuestionOption, StreRegistration, StreSubject, StreSupportTicket
 from app.stre.schemas import INTEREST_OPTIONS, StreRegistrationCreate, StreSupportCreate, stre_public_registration_out
 
 router = APIRouter(tags=["stre-public"])
@@ -599,6 +599,48 @@ async def admit_card_download(body: dict, db: AsyncSession = Depends(get_db_sess
         content=pdf_bytes, media_type="application/pdf",
         headers={
             "Content-Disposition": f'attachment; filename="STRE-Admit-Card-{reg.roll_no}.pdf"',
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post("/question-paper/download/")
+async def question_paper_download(body: dict, db: AsyncSession = Depends(get_db_session)):
+    """Study-copy PDF of the exam's question bank for offline candidates — same
+    questions (text + options, never is_correct) the online exam serves."""
+    from app.stre.pdf import create_question_paper_pdf
+
+    token = str(body.get("token", ""))
+    reg = await _by_token(db, token)
+    if reg.exam_mode != ExamMode.OFFLINE:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "The question paper download is only for offline candidates.")
+    if reg.status not in (StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED):
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "Your payment has not been confirmed yet. Please complete payment first.")
+    exam, _slot = await _exam_and_slot(db, reg)
+    questions = (
+        await db.execute(
+            select(StreQuestion)
+            .where(StreQuestion.exam_id == exam.id, StreQuestion.is_active == True)  # noqa: E712
+            .order_by(StreQuestion.order, StreQuestion.created_at)
+        )
+    ).scalars().all()
+    if not questions:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "The question paper has not been published yet.")
+    questions_with_options = []
+    for question in questions:
+        options = (
+            await db.execute(
+                select(StreQuestionOption)
+                .where(StreQuestionOption.question_id == question.id)
+                .order_by(StreQuestionOption.order)
+            )
+        ).scalars().all()
+        questions_with_options.append((question, options))
+    pdf_bytes = create_question_paper_pdf(exam, questions_with_options)
+    return RawResponse(
+        content=pdf_bytes, media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="STRE-Question-Paper-{exam.code}.pdf"',
             "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
         },
     )

@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     auth_cookie_domain: str | None = None
     auth_refresh_cookie_path: str = "/api/v1/auth/"
 
+    # ---------- STRE candidate portal login (separate from staff auth above) ----------
+    stre_candidate_cookie: str = "__Host-stre_candidate"
+    stre_candidate_session_hours: int = 12
+
     # ---------- CORS / CSRF ----------
     cors_allowed_origins: str = "http://localhost:3000"
     csrf_trusted_origins: str = "http://localhost:3000"

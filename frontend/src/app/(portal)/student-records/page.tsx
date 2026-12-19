@@ -50,42 +50,46 @@ export default function StudentRecordsPage() {
   }
 
   return <div className="space-y-5">
-    <div className="space-y-5 print:hidden">
-      <h1 className="text-2xl font-semibold">Student Documents</h1>
-      <form onSubmit={search} className="flex flex-wrap gap-2">
-        <input className="input max-w-sm" name="search" aria-label="Student name or admission number" placeholder="Student name or admission number" required />
+    <div className="space-y-6 print:hidden">
+      <header>
+        <p className="text-xs font-semibold uppercase tracking-[.16em] text-indigo-600">Student records</p>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">Student Documents</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-500">Verify student documents, record a withdrawal, and issue bonafide or transfer certificates.</p>
+      </header>
+      <form onSubmit={search} className="flex flex-wrap gap-2 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+        <input className="input max-w-sm" name="search" aria-label="Student name or student number" placeholder="Student name or student number" required />
         <button className="btn-primary" disabled={busy}>Find student</button>
       </form>
-      {!!students.length && <label className="block text-sm">Student<select className="input mt-1 max-w-sm" value={student} disabled={busy} onChange={(event) => {
+      {!!students.length && <label className="block text-xs font-medium text-slate-600">Student<select className="input mt-1.5 max-w-sm" value={student} disabled={busy} onChange={(event) => {
         const id = event.target.value;
         setStudent(id);
         setRecords(undefined);
         setPrinting(undefined);
         if (id) void run(async () => setRecords(await api<RecordData>(`/students/${id}/records/`)));
       }}><option value="">Select a student</option>{students.map((item) => <option key={item.id} value={item.id}>{item.user.first_name} {item.user.last_name} ({item.admission_no})</option>)}</select></label>}
-      {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {notice && <p role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
+      {error && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
       {records && <div className="grid gap-4 lg:grid-cols-2">
-        <form className="space-y-3 rounded-xl bg-white p-4" onSubmit={(event) => update(event, "document")}>
-          <h2 className="font-semibold">Admission document verification</h2>
-          <ul className="text-sm">{records.documents.map((document) => <li key={document.kind}>{documentKinds[document.kind as keyof typeof documentKinds]} · {document.verified ? "Verified" : "Pending"} · {document.reference}</li>)}</ul>
-          <label className="block text-sm">Document<select name="kind" className="input mt-1">{Object.entries(documentKinds).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-          <label className="block text-sm">School file reference<input name="reference" required maxLength={140} className="input mt-1" /></label>
-          <label className="block text-sm">Verification<select name="verified" className="input mt-1"><option value="false">Pending</option><option value="true">Verified</option></select></label>
+        <form className="space-y-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm" onSubmit={(event) => update(event, "document")}>
+          <h2 className="text-sm font-semibold text-slate-900">Student document verification</h2>
+          <ul className="space-y-1 text-sm text-slate-600">{records.documents.map((document) => <li key={document.kind}>{documentKinds[document.kind as keyof typeof documentKinds]} · {document.verified ? "Verified" : "Pending"} · {document.reference}</li>)}</ul>
+          <label className="block text-xs font-medium text-slate-600">Document<select name="kind" className="input mt-1.5">{Object.entries(documentKinds).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+          <label className="block text-xs font-medium text-slate-600">School file reference<input name="reference" required maxLength={140} className="input mt-1.5" /></label>
+          <label className="block text-xs font-medium text-slate-600">Verification<select name="verified" className="input mt-1.5"><option value="false">Pending</option><option value="true">Verified</option></select></label>
           <button className="btn-primary" disabled={busy}>Save document status</button>
         </form>
-        <div className="space-y-4 rounded-xl bg-white p-4">
-          <h2 className="font-semibold">Withdrawal</h2>
-          {records.withdrawal ? <p className="text-sm">{records.withdrawal.left_on} · {records.withdrawal.reason}</p> : <form className="space-y-3" onSubmit={(event) => update(event, "withdrawal")}>
-            <label className="block text-sm">Last day<input name="left_on" type="date" max={today()} required className="input mt-1" /></label>
-            <label className="block text-sm">Reason<input name="reason" required maxLength={250} className="input mt-1" /></label>
+        <div className="space-y-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+          <h2 className="text-sm font-semibold text-slate-900">Withdrawal</h2>
+          {records.withdrawal ? <p className="text-sm text-slate-600">{records.withdrawal.left_on} · {records.withdrawal.reason}</p> : <form className="space-y-3" onSubmit={(event) => update(event, "withdrawal")}>
+            <label className="block text-xs font-medium text-slate-600">Last day<input name="left_on" type="date" max={today()} required className="input mt-1.5" /></label>
+            <label className="block text-xs font-medium text-slate-600">Reason<input name="reason" required maxLength={250} className="input mt-1.5" /></label>
             <button className="btn-ghost" disabled={busy}>Record withdrawal</button>
           </form>}
         </div>
-        <div className="space-y-3 rounded-xl bg-white p-4">
-          <h2 className="font-semibold">Certificates</h2>
+        <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+          <h2 className="text-sm font-semibold text-slate-900">Certificates</h2>
           <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => update(event, "certificate")}>
-            <label className="text-sm">Certificate type<select name="kind" className="input mt-1" key={String(Boolean(records.withdrawal))}><option value={records.withdrawal ? "transfer" : "bonafide"}>{records.withdrawal ? "Transfer Certificate" : "Bonafide Certificate"}</option></select></label>
+            <label className="text-xs font-medium text-slate-600">Certificate type<select name="kind" className="input mt-1.5" key={String(Boolean(records.withdrawal))}><option value={records.withdrawal ? "transfer" : "bonafide"}>{records.withdrawal ? "Transfer Certificate" : "Bonafide Certificate"}</option></select></label>
             <button className="btn-primary" disabled={busy || (Boolean(records.withdrawal) && records.certificates.some((item) => item.kind === "transfer"))}>Issue certificate</button>
           </form>
           {records.certificates.map((certificate) => <button key={certificate.id} type="button" className="btn-ghost mr-2" onClick={() => setPrinting(certificate)}>{certificate.number}</button>)}
@@ -96,7 +100,7 @@ export default function StudentRecordsPage() {
       <button type="button" className="btn-primary print:hidden" onClick={() => window.print()}>Print / Save PDF</button>
       <header className="text-center"><h2 className="text-2xl font-semibold">{printing.snapshot.school}</h2><p>{printing.snapshot.school_address}</p><h3 className="mt-5 text-xl font-semibold">{printing.kind === "transfer" ? "Transfer Certificate" : "Bonafide Certificate"}</h3></header>
       <p>{printing.number} · Issued {printing.issued_on}</p>
-      <p>This certifies that <strong>{printing.snapshot.student}</strong>, admission number {printing.snapshot.admission_no}{printing.snapshot.class_level ? `, Class ${printing.snapshot.class_level},` : ""} {printing.snapshot.left_on ? `was enrolled at this school and left on ${printing.snapshot.left_on}.` : "is enrolled at this school."}</p>
+      <p>This certifies that <strong>{printing.snapshot.student}</strong>, student number {printing.snapshot.admission_no}{printing.snapshot.class_level ? `, Class ${printing.snapshot.class_level},` : ""} {printing.snapshot.left_on ? `was enrolled at this school and left on ${printing.snapshot.left_on}.` : "is enrolled at this school."}</p>
       <p className="pt-10 text-right">Authorised signatory</p>
     </article>}
   </div>;

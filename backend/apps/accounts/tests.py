@@ -249,6 +249,53 @@ class SessionTimeoutTests(APITestCase):
         self.assertTrue(token.get("auth_time"))
         self.assertTrue(token.get("sid"))
 
+    def test_mobile_client_gets_tokens_in_body_web_does_not(self):
+        """The mobile app can't rely on cookies alone (see client.ts), so login/refresh
+        must echo the tokens in the JSON body when X-Client: mobile is present — and
+        only then, so the website's response body is unchanged."""
+        self.client.get("/api/v1/auth/csrf/")
+        self.client.credentials(HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+        from .testutils import login_payload
+        web_res = self.client.post("/api/v1/auth/login/", login_payload("admin@s.com", "Str0ng-Passw0rd!"), format="json")
+        self.assertEqual(web_res.status_code, 200, web_res.data)
+        self.assertNotIn("tokens", web_res.data)
+
+        self.client.cookies.clear()
+        self.client.get("/api/v1/auth/csrf/")
+        self.client.credentials(HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value, HTTP_X_CLIENT="mobile")
+        mobile_res = self.client.post("/api/v1/auth/login/", login_payload("admin@s.com", "Str0ng-Passw0rd!"), format="json")
+        self.assertEqual(mobile_res.status_code, 200, mobile_res.data)
+        self.assertEqual(mobile_res.data["tokens"]["access"], self.client.cookies[settings.AUTH_COOKIE_ACCESS].value)
+        self.assertEqual(mobile_res.data["tokens"]["refresh"], self.client.cookies[settings.AUTH_COOKIE_REFRESH].value)
+
+    def test_mobile_login_over_https_needs_no_referer_web_still_does(self):
+        """A native app sends no Referer, and Django's CSRF check rejects any HTTPS
+        request outright without one (or an Origin) — enforce_csrf() works around
+        this for X-Client: mobile only. The default test client never enforces CSRF
+        at all, so this needs its own client with enforce_csrf_checks=True to
+        actually exercise that code path; the plain http test above wouldn't either
+        way, since Django only checks Referer/Origin over HTTPS."""
+        from django.test import Client
+        from .testutils import login_payload
+        client = Client(enforce_csrf_checks=True)
+
+        client.get("/api/v1/auth/csrf/", secure=True)
+        csrf = client.cookies["csrftoken"].value
+        web_res = client.post(
+            "/api/v1/auth/login/", login_payload("admin@s.com", "Str0ng-Passw0rd!"),
+            content_type="application/json", HTTP_X_CSRFTOKEN=csrf, secure=True,
+        )
+        self.assertEqual(web_res.status_code, 403, web_res.content)
+
+        client.cookies.clear()
+        client.get("/api/v1/auth/csrf/", secure=True)
+        csrf = client.cookies["csrftoken"].value
+        mobile_res = client.post(
+            "/api/v1/auth/login/", login_payload("admin@s.com", "Str0ng-Passw0rd!"),
+            content_type="application/json", HTTP_X_CSRFTOKEN=csrf, HTTP_X_CLIENT="mobile", secure=True,
+        )
+        self.assertEqual(mobile_res.status_code, 200, mobile_res.content)
+
     def test_second_login_logs_out_the_first_session(self):
         """Ek account, ek hi active session: naya login purane device ka session turant revoke kare."""
         from django.test import Client
@@ -315,6 +362,40 @@ class SessionTimeoutTests(APITestCase):
         self.client.get("/api/v1/auth/csrf/")
         self.client.cookies[settings.AUTH_COOKIE_REFRESH] = str(RefreshToken.for_user(user))
         self.assertEqual(self.refresh().status_code, 401)
+
+
+class AccountDeletionTests(APITestCase):
+    def setUp(self):
+        self.school = School.objects.create(name="Account Deletion Test School", code="ADTEST")
+        self.super_admin = User.objects.create_superuser(
+            email="admin@delete-test.example", password="Admin-Password-91!",
+        )
+        self.teacher = User.objects.create_user(
+            email="teacher@delete-test.example", password="Teacher-Password-91!",
+            role=Role.TEACHER, school=self.school,
+        )
+
+    def test_super_admin_can_delete_an_account_with_no_related_records(self):
+        self.client.force_authenticate(self.super_admin)
+
+        response = self.client.delete(f"/api/v1/auth/users/{self.teacher.pk}/")
+
+        self.assertEqual(response.status_code, 204, response.data)
+        self.assertFalse(User.objects.filter(pk=self.teacher.pk).exists())
+
+    def test_deleting_an_account_with_protected_related_records_returns_a_clean_error(self):
+        from apps.core.models import CommunicationMessage
+
+        CommunicationMessage.objects.create(
+            school=self.school, sender=self.teacher, title="Notice", body="Body text",
+        )
+        self.client.force_authenticate(self.super_admin)
+
+        response = self.client.delete(f"/api/v1/auth/users/{self.teacher.pk}/")
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("Block the account instead", str(response.data))
+        self.assertTrue(User.objects.filter(pk=self.teacher.pk).exists())
 
 
 class ForgotPasswordTests(APITestCase):

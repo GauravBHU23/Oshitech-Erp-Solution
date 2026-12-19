@@ -30,22 +30,32 @@ def candidates(exam):
 
 
 def recompute_ranks(exam):
-    """Competition ranking: 95, 90, 90, 85 -> 1, 2, 2, 4. Absent / bina marks = rank nahi."""
+    """Competition ranking: 95, 90, 90, 85 -> 1, 2, 2, 4. Absent / bina marks = rank nahi.
+    Percentile = jitne % candidates is candidate ke marks ke barabar ya usse kam score kiye
+    (ties ko aadha-aadha baant kar) — standard competitive-exam definition (JEE/CAT style)."""
     results = list(StreResult.objects.filter(exam=exam))
     scored = sorted((r for r in results if not r.is_absent and r.marks is not None), key=lambda r: r.marks, reverse=True)
+    total = len(scored)
     ranks = {}
+    percentiles = {}
     prev, rank = None, 0
     for position, r in enumerate(scored, start=1):
         if r.marks != prev:
             rank, prev = position, r.marks
         ranks[r.pk] = rank
+    for r in scored:
+        below = sum(1 for other in scored if other.marks < r.marks)
+        equal = sum(1 for other in scored if other.marks == r.marks)
+        percentiles[r.pk] = round((below + Decimal(equal) / 2) / total * 100, 2) if total else None
     changed = []
     for r in results:
-        new = ranks.get(r.pk)
-        if r.rank != new:
-            r.rank = new
+        new_rank = ranks.get(r.pk)
+        new_percentile = percentiles.get(r.pk)
+        if r.rank != new_rank or r.percentile != new_percentile:
+            r.rank = new_rank
+            r.percentile = new_percentile
             changed.append(r)
-    StreResult.objects.bulk_update(changed, ["rank"])
+    StreResult.objects.bulk_update(changed, ["rank", "percentile"])
 
 
 def _parse_marks(raw, total):
@@ -105,7 +115,7 @@ def result_payload(res, full=True):
         "roll_no": reg.roll_no, "registration_no": reg.registration_no, "full_name": reg.full_name,
         "exam_title": exam.title, "exam_date": exam.exam_date, "total_marks": exam.total_marks,
         "marks": None if res.marks is None else float(res.marks), "is_absent": res.is_absent,
-        "rank": res.rank, "percentage": res.percentage, "award": res.award,
+        "rank": res.rank, "percentile": None if res.percentile is None else float(res.percentile), "percentage": res.percentage, "award": res.award,
         "candidates": StreResult.objects.filter(exam=exam, is_absent=False, marks__isnull=False).count(),
     }
     if full:
@@ -144,7 +154,7 @@ class ResultListView(_ExamMixin, APIView):
                 "registration": str(reg.pk), "roll_no": reg.roll_no, "full_name": reg.full_name, "class_level": reg.class_level,
                 "school_name": reg.school_name, "subject": reg.subject,
                 "marks": None if not r or r.marks is None else float(r.marks), "is_absent": bool(r and r.is_absent),
-                "rank": r.rank if r else None, "award": r.award if r else "",
+                "rank": r.rank if r else None, "percentile": None if not r or r.percentile is None else float(r.percentile), "award": r.award if r else "",
             })
         entered = sum(1 for x in rows if x["marks"] is not None or x["is_absent"])
         return Response({

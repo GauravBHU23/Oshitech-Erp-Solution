@@ -173,6 +173,14 @@ describe("RegistrationForm", () => {
       setValue(container, 'input[name="last_name"]', "Sharma");
       setValue(container, 'input[name="password"]', "SecurePass!234");
       setValue(container, 'input[name="phone"]', "9876543210");
+      setValue(container, "#reg-date_of_birth", "15/04/1995");
+      setValue(container, 'input[name="teaching_subjects"]', "Physics, Chemistry");
+      setValue(container, 'input[name="teaching_medium"]', "Hindi, English");
+      setValue(container, 'textarea[name="permanent_address"]', "Test Street, Varanasi");
+      setValue(container, 'input[name="previous_school"]', "Example Academy");
+      const upload = container.querySelector<HTMLInputElement>("#reg-qualification_certificate")!;
+      Object.defineProperty(upload, "files", { value: [new File(["%PDF-1.4"], "degree.pdf", { type: "application/pdf" })] });
+      upload.dispatchEvent(new Event("change", { bubbles: true }));
       setValue(container, 'input[name="qualification"]', "M.Ed");
       setValue(container, 'select[name="experience"]', "0");
       setValue(container, 'select[name="gender"]', "F");
@@ -187,6 +195,14 @@ describe("RegistrationForm", () => {
     });
 
     expect(container.textContent).toContain("Teacher Application & Approval Slip");
+    expect(container.textContent).toContain("Physics, Chemistry");
+    expect(container.textContent).toContain("Hindi, English");
+    expect(container.textContent).toContain("Test Street, Varanasi");
+    expect(container.textContent).toContain("Example Academy");
+    expect(container.textContent).toContain("Uploaded");
+    const body = apiMock.mock.calls.find(([path]) => path === "/auth/register/")?.[1]?.body as FormData;
+    expect((body.get("qualification_certificate") as File).name).toBe("degree.pdf");
+    expect(container.textContent).toContain("15 Apr 1995");
     expect(container.textContent).toContain("01234567");
     expect(container.textContent).toContain("Asha Sharma");
     expect(container.textContent).toContain("asha@example.com");
@@ -200,7 +216,7 @@ describe("RegistrationForm", () => {
     expect(window.print).toHaveBeenCalledOnce();
   });
 
-  it("shows a student approval slip with father, mother and admission details", async () => {
+  it("shows a student approval slip with father, mother and student details", async () => {
     apiMock.mockImplementation(async <T,>(path: string): Promise<T> => {
       if (path.startsWith("/auth/registration-options/")) {
         return {
@@ -256,7 +272,7 @@ describe("RegistrationForm", () => {
       await Promise.resolve();
     });
 
-    expect(container.textContent).toContain("Admission Application & Approval Slip");
+    expect(container.textContent).toContain("Student Application & Approval Slip");
     expect(container.textContent).toContain("89ABCDEF");
     expect(container.textContent).not.toContain("89abcdef-0123-4567-89ab-cdef01234567");
     expect(container.textContent).toContain("Class 8");

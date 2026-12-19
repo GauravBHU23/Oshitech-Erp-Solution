@@ -17,10 +17,10 @@ export default function PublicTicker() {
   const items: { key: string; text: string; href: string; publishOn?: string }[] = [];
   if (data?.stre) items.push({ key: "stre", text: `STRE registration open — exam ${shortDate(data.stre.exam_date)}, last date ${shortDate(data.stre.last_date)}. Register now →`, href: "/stre" });
   (data?.stre_notices ?? []).forEach((n) => items.push({ key: `stre-${n.id}`, text: `STRE: ${n.is_pinned ? "📌 " : ""}${n.title} →`, href: "/stre", publishOn: n.publish_on }));
-  (data?.notices ?? []).forEach((n) => items.push({ key: n.id, text: `${n.is_pinned ? "📌 " : ""}${n.title}${n.event_date ? ` (${shortDate(n.event_date)})` : ""} — ${n.school}`, href: "/#notices", publishOn: n.publish_on }));
+  (data?.notices ?? []).forEach((n) => items.push({ key: n.id, text: `${n.is_pinned ? "📌 " : ""}${n.title}${n.event_date ? ` (${shortDate(n.event_date)})` : ""} — ${n.school}`, href: "/notices", publishOn: n.publish_on }));
   // Don't show temporary copy while the API is loading; it gets replaced by
   // the real announcement and looks like the ticker text disappeared.
-  if (data && !items.length) items.push({ key: "fallback", text: "Latest announcements from Oshitech ERP →", href: "/#notices" });
+  if (data && !items.length) items.push({ key: "fallback", text: "Latest announcements from Oshitech ERP →", href: "/notices" });
   const seen = new Set<string>();
   const uniqueItems = items.filter((item) => {
     const normalized = item.text.replace(/\s+/g, " ").trim().toLocaleLowerCase("en-IN");
@@ -29,8 +29,8 @@ export default function PublicTicker() {
     return true;
   });
   const extraAnnouncements = [
-    { key: "reg", text: "Admissions & teacher applications are open for schools on Oshitech ERP →", href: "/register/student" },
-    { key: "stre-status", text: "STRE — Student Talent Recognition Exam: check registration & admit card status →", href: "/stre/status" },
+    { key: "reg", text: "Student & teacher applications are open for schools on Oshitech ERP →", href: "/register/student" },
+    { key: "stre-status", text: "STRE Student Talent Recognition Exam: check registration & admit card status →", href: "/stre/status" },
   ];
   if (data) {
     for (const item of extraAnnouncements) {

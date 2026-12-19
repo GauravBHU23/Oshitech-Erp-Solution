@@ -17,6 +17,12 @@ export type RegistrationApprovalSlipData =
   | (RegistrationSlipBase & {
       role: "teacher";
       phone: string;
+      dateOfBirth: string;
+      teachingSubjects: string;
+      permanentAddress: string;
+      teachingMedium: string;
+      previousSchool: string;
+      certificateUploaded: boolean;
       qualification: string;
       experience: string;
       gender: string;
@@ -85,12 +91,12 @@ export default function RegistrationApprovalSlip({ data }: { data: RegistrationA
     <article className="registration-approval-slip mx-auto mt-6 w-full max-w-[194mm] border border-slate-300 bg-white p-7 text-slate-900 shadow-sm">
       <header className="border-b-2 border-slate-900 pb-5 text-center">
         <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-indigo-700">
-          {isStudent ? "Student admission application" : "Teacher application"}
+          {isStudent ? "Student application" : "Teacher application"}
         </p>
         <h2 className="mt-2 text-2xl font-extrabold uppercase tracking-wide">{data.schoolName}</h2>
         <p className="mt-1 text-xs text-slate-600">School code: {data.schoolCode}</p>
         <h1 className="mt-5 text-lg font-bold uppercase">
-          {isStudent ? "Admission Application & Approval Slip" : "Teacher Application & Approval Slip"}
+          {isStudent ? "Student Application & Approval Slip" : "Teacher Application & Approval Slip"}
         </h1>
       </header>
 
@@ -134,6 +140,12 @@ export default function RegistrationApprovalSlip({ data }: { data: RegistrationA
               <p className="mt-1 whitespace-pre-wrap break-words text-sm font-semibold text-slate-900">{data.address}</p>
             </div>
           </> : <>
+            <Field label="Date of birth" value={formatDate(data.dateOfBirth)} />
+            <Field label="Teaching subjects" value={data.teachingSubjects} />
+            <Field label="Teaching medium" value={data.teachingMedium} />
+            <Field label="Previous school" value={data.previousSchool || "—"} />
+            <Field label="Permanent address" value={data.permanentAddress} />
+            <Field label="Qualification certificate" value={data.certificateUploaded ? "Uploaded" : "Not uploaded"} />
             <Field label="Highest qualification" value={data.qualification} />
             <Field label="Teaching experience" value={data.experience} />
             <Field label="Gender" value={{ M: "Male", F: "Female", O: "Other" }[data.gender] ?? "—"} />

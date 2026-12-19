@@ -100,7 +100,7 @@ class RouteRegistrationTests(unittest.TestCase):
         expected = {
             "/public/", "/register/", "/status/", "/pay/order/", "/pay/verify/", "/pay/failed/",
             "/pay/manual/", "/pay/cashfree-webhook/", "/admit-card/", "/admit-card/download/",
-            "/registration/download/", "/files/{token}/{kind}/", "/verify/{roll_no}/", "/otp/send/",
+            "/registration/download/", "/question-paper/download/", "/files/{token}/{kind}/", "/verify/{roll_no}/", "/otp/send/",
             "/otp/verify/", "/captcha/", "/notices/", "/notice-files/{notice_id}/", "/support/",
         }
         self.assertEqual(paths, expected)

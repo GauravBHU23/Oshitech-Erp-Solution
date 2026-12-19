@@ -218,6 +218,9 @@ REST_FRAMEWORK = {
         # and get their own tight budgets, separate from general STRE browsing traffic.
         "stre_otp_send": "5/hour",
         "stre_otp_verify": "10/min",
+        # Candidate login (registration no. + DOB password) is a credential-guessing
+        # target — same tight budget as the staff `login` scope.
+        "stre_candidate_login": "10/min",
         "registration_otp_send": "5/hour",
         "registration_otp_verify": "10/min",
     },
@@ -252,6 +255,12 @@ AUTH_COOKIE_SECURE = True
 AUTH_COOKIE_SAMESITE = "Lax"
 AUTH_COOKIE_DOMAIN = env("AUTH_COOKIE_DOMAIN") or None
 AUTH_REFRESH_COOKIE_PATH = "/api/v1/auth/"
+
+# STRE candidate login is a separate, single-cookie JWT session (own name/claims so it
+# can never be confused with a staff `User` token in IsStreAdmin-style checks) — one
+# token, no refresh, valid for STRE_CANDIDATE_SESSION_HOURS (an exam-day session).
+STRE_CANDIDATE_COOKIE = "__Host-stre_candidate"
+STRE_CANDIDATE_SESSION_HOURS = 12
 
 # ---------- CORS / CSRF ----------
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:3000")

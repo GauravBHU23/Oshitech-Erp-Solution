@@ -85,7 +85,7 @@ function Marksheet({ sheet, exam, school, classLabel, showRank }: { sheet: Sheet
           <span className={`status-pill ${sheet.passed ? "status-pill--green" : sheet.complete ? "status-pill--red" : "status-pill--amber"}`}>{sheet.passed ? "PASS" : sheet.complete ? "NOT PASSED" : "INCOMPLETE"}</span>
         </div>
         <div className="grid grid-cols-2 gap-x-5 gap-y-2 text-xs sm:grid-cols-4">
-          {[["Student", sheet.name], ["Admission no.", sheet.admission_no], ["Roll no.", sheet.roll_no || "—"], ["Class", classLabel || exam.course_name]].map(([label, value]) => (
+          {[["Student", sheet.name], ["Student no.", sheet.admission_no], ["Roll no.", sheet.roll_no || "—"], ["Class", classLabel || exam.course_name]].map(([label, value]) => (
             <div key={label} className="border-b border-slate-200 pb-2"><div className="text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">{label}</div><div className="mt-1 font-semibold text-slate-900">{value}</div></div>
           ))}
         </div>

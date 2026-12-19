@@ -39,17 +39,26 @@ export default function AccountsStaffPage() {
     }
   }
 
-  return <section className="max-w-xl space-y-4">
-    <h1 className="text-2xl font-semibold">Accounts Staff</h1>
-    <form className="space-y-4 rounded-xl bg-white p-5" onSubmit={(event) => void create(event)}>
-      {user?.role === "super_admin" && <label className="block text-sm">School<select name="school" required className="input mt-1"><option value="">Select a school</option>{schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}</select></label>}
-      <label className="block text-sm">First name<input required name="first_name" className="input mt-1" /></label>
-      <label className="block text-sm">Last name<input name="last_name" className="input mt-1" /></label>
-      <label className="block text-sm">Email<input required name="email" type="email" className="input mt-1" /></label>
-      <label className="block text-sm">Initial password<input required name="password" type="password" minLength={10} autoComplete="new-password" className="input mt-1" /></label>
-      <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Creating…" : "Create Accounts Staff login"}</button>
-      {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+  return <section className="max-w-xl space-y-5">
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-[.16em] text-indigo-600">School &amp; People</p>
+      <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">Fee Accountant Logins</h1>
+      <p className="mt-2 text-sm leading-6 text-slate-500">Create a login for someone who manages fees and payments for {user?.role === "super_admin" ? "a school" : "your school"}.</p>
+    </div>
+    <form className="space-y-4 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6" onSubmit={(event) => void create(event)}>
+      {user?.role === "super_admin" && <label className="block text-xs font-medium text-slate-600">School<select name="school" required className="input mt-1.5"><option value="">Select a school</option>{schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}</select></label>}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="block text-xs font-medium text-slate-600">First name<input required name="first_name" className="input mt-1.5" /></label>
+        <label className="block text-xs font-medium text-slate-600">Last name<input name="last_name" className="input mt-1.5" /></label>
+      </div>
+      <label className="block text-xs font-medium text-slate-600">Email<input required name="email" type="email" className="input mt-1.5" /></label>
+      <label className="block text-xs font-medium text-slate-600">Initial password<input required name="password" type="password" minLength={10} autoComplete="new-password" className="input mt-1.5" /></label>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+        <p className="text-xs text-slate-500">They can sign in and change this password afterwards.</p>
+        <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Creating…" : "Create Accounts Staff login"}</button>
+      </div>
+      {notice && <p role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
+      {error && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
     </form>
     <Link href="/manage/users" className="btn-ghost">Manage existing accounts</Link>
   </section>;

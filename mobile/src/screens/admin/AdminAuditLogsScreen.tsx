@@ -3,6 +3,15 @@ import { colors } from "../../theme/colors";
 import { fetchAuditLogs } from "../../api/client";
 import { EmptyText, Pill, ScreenShell, shellStyles, useScreenData } from "../student/ScreenShell";
 
+/** Backend model class names (e.g. "FeeInvoice", "StreRegistration") shown as readable words. */
+function modelLabel(model: string): string {
+  return model
+    .replace(/^Stre/, "STRE ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export default function AdminAuditLogsScreen() {
   const { state, refreshing, onRefresh } = useScreenData(fetchAuditLogs);
 
@@ -15,7 +24,7 @@ export default function AdminAuditLogsScreen() {
             <View key={log.id} style={shellStyles.listRowStacked}>
               <View style={shellStyles.listRowHeader}>
                 <Text style={shellStyles.listRowPrimary}>
-                  {log.action} · {log.model}
+                  {log.action} · {modelLabel(log.model)}
                 </Text>
                 <Pill label={log.action} tone={log.action === "delete" ? "bad" : log.action === "create" ? "good" : "neutral"} />
               </View>

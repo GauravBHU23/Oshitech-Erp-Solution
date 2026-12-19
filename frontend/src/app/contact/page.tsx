@@ -5,6 +5,7 @@ import { toast } from "@/lib/toast";
 import { FormEvent, useEffect, useState } from "react";
 import Icon from "@/components/Icon";
 import MarketingFooter from "@/components/MarketingFooter";
+import CampusMap from "@/components/CampusMap";
 import SiteHeader from "@/components/SiteHeader";
 import Spinner from "@/components/Spinner";
 import { ApiError, api } from "@/lib/api";
@@ -13,7 +14,7 @@ import TurnstileWidget from "@/components/TurnstileWidget";
 import StreCaptcha, { type CaptchaValue } from "@/components/StreCaptcha";
 
 const CATEGORIES = [
-  ["admission", "Admission enquiry"],
+  ["admission", "Student registration enquiry"],
   ["contact", "General enquiry"],
   ["fees", "Fees enquiry"],
   ["account", "Account / login help"],
@@ -67,11 +68,11 @@ export default function ContactPage() {
   };
 
   const cards = [
-    CONTACT.phone && { icon: "bell", label: "Call us", value: CONTACT.phone, href: `tel:${CONTACT.phone.replace(/\s/g, "")}` },
-    CONTACT.email && { icon: "external", label: "Email", value: CONTACT.email, href: `mailto:${CONTACT.email}` },
-    CONTACT.address && { icon: "school", label: "Visit", value: CONTACT.address, href: "" },
-    { icon: "clock", label: "Office hours", value: CONTACT.hours, href: "" },
-  ].filter(Boolean) as { icon: string; label: string; value: string; href: string }[];
+    CONTACT.phone && { icon: "bell", label: "Call us", value: CONTACT.phone, href: `tel:${CONTACT.phone.replace(/\s/g, "")}`, tone: "bg-indigo-50 text-indigo-700" },
+    CONTACT.email && { icon: "external", label: "Email", value: CONTACT.email, href: `mailto:${CONTACT.email}`, tone: "bg-emerald-50 text-emerald-700" },
+    CONTACT.address && { icon: "school", label: "Visit", value: CONTACT.address, href: "", tone: "bg-sky-50 text-sky-700" },
+    { icon: "clock", label: "Office hours", value: CONTACT.hours, href: "", tone: "bg-amber-50 text-amber-700" },
+  ].filter(Boolean) as { icon: string; label: string; value: string; href: string; tone: string }[];
 
   return (
     <main className="home-page contact-page min-h-screen bg-white text-slate-900">
@@ -80,7 +81,7 @@ export default function ContactPage() {
         <div className="absolute -right-24 -top-24 -z-10 h-80 w-80 rounded-full bg-indigo-500/30 blur-3xl" />
         <div className="mx-auto max-w-7xl">
           <p className="text-[11px] font-bold uppercase tracking-[.2em] text-indigo-200">Contact us</p>
-          <h1 className="mt-3 max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl">Admissions, fees or help with your account we are here.</h1>
+          <h1 className="mt-3 max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl">Need help with student registration, fees or your account?</h1>
           <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300 sm:text-base">Send us a message. If you add your school code, your enquiry goes straight to that school&apos;s office.</p>
         </div>
       </section>
@@ -90,17 +91,17 @@ export default function ContactPage() {
           {cards.map((card) => {
             const body = (
               <>
-                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-indigo-50 text-indigo-700"><Icon name={card.icon} size={18} /></span>
+                <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${card.tone}`}><Icon name={card.icon} size={18} /></span>
                 <span className="min-w-0"><span className="block text-xs font-semibold uppercase tracking-wide text-slate-400">{card.label}</span><span className="mt-1 block break-words text-sm font-medium text-slate-800">{card.value}</span></span>
               </>
             );
             return card.href ? (
-              <a key={card.label} href={card.href} className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-indigo-200">{body}</a>
+              <a key={card.label} href={card.href} className="public-info-card [--card-start:188] flex items-center gap-4 rounded-2xl border border-slate-200 p-4 shadow-sm transition hover:border-indigo-200">{body}</a>
             ) : (
-              <div key={card.label} className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">{body}</div>
+              <div key={card.label} className="public-info-card [--card-start:188] flex items-center gap-4 rounded-2xl border border-slate-200 p-4 shadow-sm">{body}</div>
             );
           })}
-          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-6 text-slate-600">
+          <div className="public-info-card [--card-start:312] rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-6 text-slate-600">
             <b className="block text-slate-800">Already a student or staff member?</b>
             Sign in to your portal for results, fees, attendance and your ID card. Forgot your password? Ask your school office to reset it.
             <div className="mt-3 flex flex-wrap gap-2">
@@ -108,9 +109,11 @@ export default function ContactPage() {
               <Link href="/support" className="btn-ghost !py-2 text-xs">Report a website problem</Link>
             </div>
           </div>
+
+          <CampusMap />
         </div>
 
-        <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xl shadow-slate-900/5 sm:p-8">
+        <div className="public-info-card [--card-start:80] rounded-3xl border border-slate-200 bg-white p-5 shadow-xl shadow-slate-900/5 sm:p-8">
           {done ? (
             <div role="status" className="py-8 text-center">
               <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-emerald-50 text-emerald-700"><Icon name="check" size={26} /></div>

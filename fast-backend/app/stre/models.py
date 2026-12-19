@@ -48,6 +48,7 @@ class StreExam(Base, BaseModel):
     online_window_start: Mapped[time | None] = mapped_column(Time, nullable=True)
     online_window_end: Mapped[time | None] = mapped_column(Time, nullable=True)
     online_duration_minutes: Mapped[int] = mapped_column(SmallInteger, default=90)
+    negative_marking: Mapped[Decimal] = mapped_column(Numeric(4, 2), default=Decimal("0"))
 
 
 class StreExamSlot(Base):
@@ -122,6 +123,8 @@ class StreRegistration(Base, BaseModel):
     last_name: Mapped[str] = mapped_column(String(100))
     email: Mapped[str] = mapped_column(String(254))
     mobile: Mapped[str] = mapped_column(String(10))
+    date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
+    login_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     father_name: Mapped[str] = mapped_column(String(150))
     gender: Mapped[str] = mapped_column(String(10), default="")
     caste_category: Mapped[str] = mapped_column(String(10), default="")
@@ -177,6 +180,7 @@ class StreEmailLog(Base):
         ADMIT_CARD = "admit_card"
         RESULT = "result"
         ANNOUNCEMENT = "announcement"
+        FEEDBACK_REQUEST = "feedback_request"
 
     class Status:
         QUEUED = "queued"
@@ -274,6 +278,7 @@ class StreResult(Base):
     marks: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
     is_absent: Mapped[bool] = mapped_column(Boolean, default=False)
     rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    percentile: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
     certificate_code: Mapped[str] = mapped_column(String(12), unique=True, default=_certificate_code)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
 
@@ -324,6 +329,7 @@ class StreExamSession(Base):
     id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     registration_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("stre_streregistration.id", ondelete="CASCADE"), unique=True)
     status: Mapped[str] = mapped_column(String(20), default=Status.NOT_STARTED, index=True)
+    system_check_passed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -331,6 +337,15 @@ class StreExamSession(Base):
     score: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class StreProctorSnapshot(Base):
+    __tablename__ = "stre_streproctorsnapshot"
+
+    id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("stre_streexamsession.id", ondelete="CASCADE"), index=True)
+    image: Mapped[str] = mapped_column(String(100))
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
 class StreExamAnswer(Base):
@@ -343,3 +358,14 @@ class StreExamAnswer(Base):
     selected_option_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("stre_strequestionoption.id", ondelete="SET NULL"), nullable=True)
     option_order: Mapped[list] = mapped_column(JSONB, default=list)
     answered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class StreFeedback(Base):
+    __tablename__ = "stre_strefeedback"
+
+    id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    registration_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("stre_streregistration.id", ondelete="CASCADE"), unique=True)
+    rating: Mapped[int] = mapped_column(SmallInteger)
+    design_rating: Mapped[int] = mapped_column(SmallInteger)
+    comments: Mapped[str] = mapped_column(Text, default="")
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

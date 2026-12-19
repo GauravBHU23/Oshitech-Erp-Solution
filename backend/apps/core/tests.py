@@ -642,9 +642,14 @@ class AuthTests(APITestCase):
         self.assertIn("assign your classroom and activate", inactive_login.data["detail"])
 
     def test_teacher_registration_saves_demographic_fields_on_approval(self):
+        from tempfile import TemporaryDirectory
+        from django.core.files.uploadedfile import SimpleUploadedFile
         from apps.accounts.testutils import registration_email_token
         from apps.stre.security import make_test_captcha_fields
 
+        folder = self.enterContext(TemporaryDirectory())
+        self.enterContext(self.settings(MEDIA_ROOT=f"{folder}/media"))
+        certificate = b"%PDF-1.4\n%%EOF"
         application = self.client.post("/api/v1/auth/register/", {
             "school_code": self.data["school"].code,
             "role": Role.TEACHER,
@@ -654,22 +659,43 @@ class AuthTests(APITestCase):
             "first_name": "New",
             "last_name": "Teacher",
             "phone": "9876543210",
+            "date_of_birth": "1995-04-15",
+            "teaching_subjects": "Physics, Chemistry",
+            "teaching_medium": "Hindi, English",
+            "permanent_address": "Test Street, Varanasi",
+            "previous_school": "Example Academy",
+            "qualification_certificate": SimpleUploadedFile("degree.pdf", certificate, "application/pdf"),
             "qualification": "M.Ed",
             "experience": "0",
             "gender": "F",
             "caste_category": "obc",
             "state_code": "9",
-            "course_ids": [str(self.data["course"].id)],
+            "course_ids[0]": str(self.data["course"].id),
             **make_test_captcha_fields(),
-        }, format="json")
+        }, format="multipart")
         self.assertEqual(application.status_code, 201, application.data)
 
+        url = f"/api/v1/auth/registration-requests/{application.data['id']}/certificate/"
+        self.assertIn(self.client.get(url).status_code, (401, 403))
+        self.client.force_authenticate(make_school("other")["admin"])
+        self.assertEqual(self.client.get(url).status_code, 404)
         self.client.force_authenticate(self.user)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(b"".join(response.streaming_content), certificate)
+        response.close()
         approved = self.client.post(
             f"/api/v1/auth/registration-requests/{application.data['id']}/approve/"
         )
         self.assertEqual(approved.status_code, 200, approved.data)
         teacher = Teacher.objects.get(user__email="new-teacher@a.com")
+        from apps.accounts.models import RegistrationRequest
+        details = RegistrationRequest.objects.get(pk=application.data["id"]).details
+        self.assertEqual(details["date_of_birth"], "1995-04-15")
+        self.assertEqual(details["teaching_subjects"], "Physics, Chemistry")
+        self.assertEqual(details["permanent_address"], "Test Street, Varanasi")
+        self.assertEqual(details["teaching_medium"], "Hindi, English")
+        self.assertEqual(details["previous_school"], "Example Academy")
         self.assertEqual(
             (teacher.gender, teacher.caste_category, teacher.state_code),
             ("F", "obc", "9"),

@@ -36,7 +36,7 @@ export default function MentorShowcase() {
         </div>
         <div className="mt-9 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {mentors.map((mentor, index) => (
-            <article key={mentor.id} style={{ animationDelay: `${index * 90}ms` }} className="group relative animate-rise-in overflow-hidden rounded-3xl border border-amber-200/80 bg-white/85 p-6 shadow-xl shadow-indigo-100/60 backdrop-blur transition duration-300 hover:-translate-y-1 hover:border-amber-300 hover:shadow-2xl hover:shadow-indigo-200/60">
+            <article key={mentor.id} style={{ animationDelay: `${index * 90}ms` }} className="public-info-card [--card-start:44] [--card-light:96%] group relative animate-rise-in overflow-hidden rounded-3xl border border-slate-200/80 p-6 shadow-xl shadow-indigo-100/60 backdrop-blur transition duration-300 hover:-translate-y-1 hover:border-amber-300 hover:shadow-2xl hover:shadow-indigo-200/60">
               <div className="absolute right-0 top-0 h-24 w-24 rounded-full bg-amber-200/40 blur-2xl transition group-hover:bg-amber-300/60" />
               <div className="relative flex items-center gap-4">
                 <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-2xl border border-amber-100 bg-gradient-to-br from-amber-100 to-indigo-100 text-xl font-bold text-indigo-900 shadow-lg">{mentor.photo_url ? <img className="h-full w-full object-cover" src={mentor.photo_url} alt={`${mentor.name} profile`} /> : mentor.name.slice(0, 1).toUpperCase()}</div>

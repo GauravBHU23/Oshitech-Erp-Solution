@@ -29,7 +29,7 @@ export default function StreAdminHomeScreen() {
   const navigation = useNavigation<Nav>();
   const { state, refreshing, onRefresh } = useScreenData(load);
 
-  const name = (user as { first_name?: string } | null)?.first_name || "Exam Admin";
+  const name = (user as { first_name?: string } | null)?.first_name || "STRE Admin";
   const stats = state.status === "ready" ? state.data : null;
 
   return (
@@ -44,7 +44,7 @@ export default function StreAdminHomeScreen() {
               <Text style={styles.greeting}>Hi, {name}</Text>
               <View style={styles.badgeRow}>
                 <Ionicons name="ribbon" size={13} color="#ffffff" />
-                <Text style={styles.subtitle}>Upcoming exam admin</Text>
+                <Text style={styles.subtitle}>STRE exam admin</Text>
               </View>
             </View>
             <View style={styles.headerActions}>

@@ -57,7 +57,7 @@ describe("API requests", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(api("/stre/public/")).rejects.toMatchObject({
-      status: 429, retryAfterSeconds: 42, message: "This action is temporarily busy. Please try again shortly.",
+      status: 429, retryAfterSeconds: 42, message: "We're seeing unusually high traffic right now. Please wait a moment and try again.",
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });

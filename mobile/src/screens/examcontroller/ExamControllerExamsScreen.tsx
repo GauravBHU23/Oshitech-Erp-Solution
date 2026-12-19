@@ -24,6 +24,13 @@ const NEXT_STATUS: Record<string, { label: string; next: string } | undefined> =
   ongoing: { label: "Mark completed", next: "completed" },
 };
 
+const STATUS_LABELS: Record<string, string> = {
+  draft: "Draft",
+  scheduled: "Scheduled",
+  ongoing: "Ongoing",
+  completed: "Completed",
+};
+
 function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
   return (
     <Pressable style={[styles.chip, selected && styles.chipSelected]} onPress={onPress}>
@@ -101,7 +108,7 @@ export default function ExamControllerExamsScreen() {
               <View key={exam.id} style={shellStyles.listRowStacked}>
                 <View style={shellStyles.listRowHeader}>
                   <Text style={shellStyles.listRowPrimary}>{exam.name}</Text>
-                  <Pill label={exam.results_published ? "Published" : exam.status} tone={exam.results_published ? "good" : "neutral"} />
+                  <Pill label={exam.results_published ? "Published" : STATUS_LABELS[exam.status] ?? exam.status} tone={exam.results_published ? "good" : "neutral"} />
                 </View>
                 <Text style={shellStyles.listRowSecondary}>
                   {exam.start_date} – {exam.end_date} {exam.results_locked ? "· Locked" : ""}
@@ -115,7 +122,7 @@ export default function ExamControllerExamsScreen() {
                           const transition = NEXT_STATUS[exam.status];
                           if (!transition) return;
                           await updateExamStatus(exam.id, transition.next);
-                          setActionNote(`${exam.name} is now "${transition.next}".`);
+                          setActionNote(`${exam.name} is now "${STATUS_LABELS[transition.next] ?? transition.next}".`);
                         })
                       }
                     >

@@ -12,7 +12,7 @@ import logging
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile, status
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,6 +39,8 @@ from app.stre.models import (
     StreEmailLog,
     StreExam,
     StreExamSlot,
+    StreExamSession,
+    StreProctorSnapshot,
     StreNotice,
     StreQuestion,
     StreQuestionOption,
@@ -50,6 +52,7 @@ from app.stre.models import (
 from app.stre.public_router import _after_payment, _assign_roll_no, _confirm_cashfree, _file_response, auto_sync_payments
 from app.stre.schemas import (
     StreAdminRegistrationOut,
+    StreSnapshotOut,
     StreAdminRegistrationUpdate,
     StreEmailLogOut,
     StreExamCreate,
@@ -369,6 +372,46 @@ async def delete_question(request: Request, question_id: uuid.UUID, current: Aut
     await log_action(db, request, "delete", user_id=current.user.id, model_name="StreQuestion", object_id=question_id)
 
 
+@router.get("/questions/import-template/")
+async def question_import_template(exam: str, current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session)):
+    _require_admin(current)
+    from fastapi.responses import Response
+
+    from app.stre import question_import
+
+    return Response(
+        content=question_import.template_file(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="STRE-Question-Template.xlsx"'},
+    )
+
+
+@router.post("/questions/import/")
+async def question_import_commit(
+    request: Request, exam: str, file: UploadFile, dry_run: str = Form("true"),
+    current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
+):
+    _require_admin(current)
+    from app.stre import question_import
+
+    exam_row = await _get_exam_or_404(db, uuid.UUID(exam))
+    raw = await file.read()
+    rows, header_error = question_import.parse_rows(file.filename or "", raw)
+    if header_error:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"file": [header_error]})
+    valid, errors = question_import.validate_rows(rows)
+    is_dry_run = str(dry_run).lower() != "false"
+    if is_dry_run or errors:
+        return {
+            "total": len(rows), "valid": len(valid), "invalid": len(errors),
+            "errors": errors[:300],
+            "preview": [{"question": r["question"], "options": r["options"], "correct": r["correct"], "marks": str(r["marks"])} for r in valid[:15]],
+        }
+    imported = await question_import.import_rows(db, exam_row, valid)
+    await log_action(db, request, "stre_questions_imported", user_id=current.user.id, model_name="StreExam", object_id=exam_row.id, changes={"exam": exam_row.code, "rows": imported, "file": file.filename})
+    return {"imported": imported, "detail": f"{imported} question(s) imported."}
+
+
 # ---------------------------------------------------------------- registration admin
 
 
@@ -505,7 +548,8 @@ async def retrieve_registration(reg_id: uuid.UUID, current: AuthenticatedUser = 
 async def update_registration(
     request: Request, reg_id: uuid.UUID,
     first_name: str | None = Form(None), last_name: str | None = Form(None), email: str | None = Form(None),
-    mobile: str | None = Form(None), father_name: str | None = Form(None), gender: str | None = Form(None),
+    mobile: str | None = Form(None), date_of_birth: str | None = Form(None), login_enabled: bool | None = Form(None),
+    father_name: str | None = Form(None), gender: str | None = Form(None),
     caste_category: str | None = Form(None), state_code: str | None = Form(None), school_name: str | None = Form(None),
     class_level: str | None = Form(None), address: str | None = Form(None), subject: str | None = Form(None),
     subject_interest: str | None = Form(None), interests: list[str] | None = Form(None),
@@ -522,7 +566,8 @@ async def update_registration(
     from app.stre.public_router import _pydantic_errors_to_dict
 
     raw = {
-        "first_name": first_name, "last_name": last_name, "email": email, "mobile": mobile, "father_name": father_name,
+        "first_name": first_name, "last_name": last_name, "email": email, "mobile": mobile,
+        "date_of_birth": date_of_birth, "login_enabled": login_enabled, "father_name": father_name,
         "gender": gender, "caste_category": caste_category, "state_code": state_code, "school_name": school_name,
         "class_level": class_level, "address": address, "subject": subject, "subject_interest": subject_interest,
         "interests": interests, "aim_of_life": aim_of_life, "aadhaar_number": aadhaar_number, "admin_note": admin_note,
@@ -533,6 +578,9 @@ async def update_registration(
     except PydanticValidationError as exc:
         raise ApiError(status.HTTP_400_BAD_REQUEST, _pydantic_errors_to_dict(exc)) from None
     changed_data = data.model_dump(exclude_unset=True)
+
+    if changed_data.get("login_enabled") and changed_data.get("date_of_birth", reg.date_of_birth) is None:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"login_enabled": ["Set the candidate's date of birth before enabling portal login (it is used as the password)."]})
 
     others = select(StreRegistration.id).where(StreRegistration.exam_id == reg.exam_id, StreRegistration.id != reg.id)
     if "email" in changed_data and await db.scalar(others.where(StreRegistration.email == changed_data["email"])):
@@ -589,6 +637,12 @@ async def delete_registration(request: Request, reg_id: uuid.UUID, current: Auth
     reg = await _get_reg_or_404(db, reg_id)
     info = {"registration_no": reg.registration_no, "email": reg.email, "status": reg.status, "roll_no": reg.roll_no}
     files = [f for f in (reg.photo, reg.signature) if f]
+    snapshots = (await db.execute(_snapshots_for(reg_id))).scalars().all()
+    for snapshot in snapshots:
+        files.append(snapshot.image)
+        await db.delete(snapshot)
+    if snapshots:
+        await db.flush()
     await log_action(db, request, "stre_registration_deleted", user_id=current.user.id, model_name="StreRegistration", object_id=reg.id, changes=info)
     await db.delete(reg)
     await db.flush()
@@ -748,6 +802,34 @@ async def send_pending_admit_cards(body: dict, current: AuthenticatedUser = Depe
         if await send_admit_card(db, reg, exam):
             sent += 1
     return {"emailed": sent, "detail": f"{sent} admit cards emailed."}
+
+
+def _snapshots_for(reg_id: uuid.UUID):
+    return select(StreProctorSnapshot).join(StreExamSession).where(StreExamSession.registration_id == reg_id)
+
+
+@router.get("/registrations/{reg_id}/snapshots/", response_model=list[StreSnapshotOut])
+async def registration_snapshots(reg_id: uuid.UUID, response: Response, current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session)):
+    _require_admin(current)
+    await _get_reg_or_404(db, reg_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    rows = (await db.execute(_snapshots_for(reg_id).order_by(StreProctorSnapshot.captured_at))).scalars().all()
+    return [StreSnapshotOut(id=row.id, captured_at=row.captured_at,
+            url=f"/api/v1/stre/admin/registrations/{reg_id}/snapshots/{row.id}/") for row in rows]
+
+
+@router.get("/registrations/{reg_id}/snapshots/{snapshot_id}/")
+async def registration_snapshot_file(reg_id: uuid.UUID, snapshot_id: uuid.UUID, current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session)):
+    _require_admin(current)
+    row = (await db.execute(_snapshots_for(reg_id).where(StreProctorSnapshot.id == snapshot_id))).scalar_one_or_none()
+    if row is None:
+        raise ApiError(404, "Not found.")
+    response = _file_response(row.image)
+    from pathlib import Path
+    if not Path(response.path).is_file():
+        raise ApiError(404, "Not found.")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @router.get("/registrations/{reg_id}/file/{kind}/")

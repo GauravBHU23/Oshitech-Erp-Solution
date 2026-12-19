@@ -26,6 +26,15 @@ const AUDIT_FIELD_LABELS: Record<string, string> = {
   remarks: "Remarks",
 };
 
+/** Backend model class names (e.g. "FeeInvoice", "StreRegistration") shown as readable words. */
+function modelLabel(model: string): string {
+  return model
+    .replace(/^Stre/, "STRE ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function auditFieldNames(fields: string[]) {
   const names = new Set(fields);
   const labels: string[] = [];
@@ -100,6 +109,7 @@ export interface Resource {
   createRoles?: Role[]; // "+ Add" kaun dekh sakta hai (default: writeRoles)
   rowEditable?: (row: Row, user: User) => boolean; // Edit/Delete button kis row par dikhe
   platform?: boolean; // school se nahi juda (jaise STRE) — school field/column nahi
+  emptyMessage?: string; // Khaali table me "No records found." ki jagah dikhaya jaata hai
 }
 
 export const CLASS_LEVELS = Array.from({ length: 12 }, (_, index) => ({ value: String(index + 1), label: "Class " + (index + 1) }));
@@ -436,7 +446,7 @@ const list: Resource[] = [
     canDelete: true,
     filters: [{ param: "class_level", label: "Class", options: CLASS_LEVELS }, { param: "classroom", label: "Section", from: CLASSROOMS }, ACTIVE_FILTER],
     columns: [
-      { key: "admission_no", label: "Admission no." },
+      { key: "admission_no", label: "Student no." },
       { key: "name", label: "Name", render: person },
       { key: "class_level", label: "Class", render: (r) => classLabel(r.class_level) },
       { key: "classroom", label: "Section", render: (r) => r.classroom_name || statusPill("Not placed", "amber") },
@@ -448,7 +458,7 @@ const list: Resource[] = [
       { key: "is_active", label: "Status", render: activePill },
     ],
     fields: [
-      { name: "admission_no", label: "Admission no.", required: true },
+      { name: "admission_no", label: "Student no.", required: true },
       { name: "roll_no", label: "Roll no." },
       { name: "class_level", label: "Class", type: "select", required: true, optionalOnEdit: true, options: CLASS_LEVELS },
       { name: "classroom", label: "Classroom / section", type: "select", from: CLASSROOMS },
@@ -1065,7 +1075,7 @@ const list: Resource[] = [
       { key: "created_at", label: "When", render: (r) => new Date(r.created_at).toLocaleString() },
       { key: "user_email", label: "User" },
       { key: "action", label: "Action", render: (r) => ({ create: "Created", update: "Updated", delete: "Deleted", account_updated: "Account updated", account_deleted: "Account deleted", account_blocked: "Login blocked", account_unblocked: "Login unblocked", account_password_reset: "Password reset", account_password_changed: "Password changed", profile_updated: "Profile updated", registration_submitted: "Registration submitted", registration_approved: "Registration approved", registration_rejected: "Registration rejected", generate_admit_cards: "Admit cards generated", publish_results: "Results published", unlock_results: "Results unlocked", revoke_admit_card: "Admit card revoked", create_school_admin: "School admin created", create_exam_controller: "Exam controller created", teacher_profile_created: "Teacher profile created", id_card_reissued: "ID card reissued", id_card_revoked: "ID card revoked", attendance_marked: "Attendance marked", seed_classes: "Class 1–12 created", fee_invoices_generated: "Fee invoices generated", leave_approved: "Leave approved", leave_rejected: "Leave rejected" } as Record<string, string>)[r.action] ?? String(r.action).replaceAll("_", " ") },
-      { key: "model", label: "Model" },
+      { key: "model", label: "Model", render: (r) => modelLabel(String(r.model)) },
       { key: "object_id", label: "Object", render: (r) => String(r.object_id).slice(0, 8) },
       { key: "changes", label: "Details", render: (r) => {
         const changes = r.changes ?? {};
