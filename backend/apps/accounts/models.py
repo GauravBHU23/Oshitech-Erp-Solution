@@ -115,7 +115,7 @@ class RegistrationRequest(models.Model):
         REJECTED = "rejected", "Rejected"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    school = models.ForeignKey("schools.School", on_delete=models.CASCADE, related_name="registration_requests")
+    school = models.ForeignKey("schools.School", on_delete=models.CASCADE, related_name="registration_requests", null=True, blank=True)
     role = models.CharField(max_length=20, choices=[(Role.STUDENT, "Student"), (Role.TEACHER, "Teacher")])
     email = models.EmailField()
     first_name = models.CharField(max_length=150)
@@ -150,3 +150,27 @@ class PasswordResetOtp(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class AdminLoginRecord(models.Model):
+    """One successful admin-portal sign-in: who, when, from which device, IP and place. No secrets stored."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="admin_login_records")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.CharField(max_length=400, blank=True)
+    browser = models.CharField(max_length=60, blank=True)
+    os = models.CharField(max_length=60, blank=True)
+    device = models.CharField(max_length=20, blank=True)
+    city = models.CharField(max_length=80, blank=True)
+    region = models.CharField(max_length=80, blank=True)
+    country = models.CharField(max_length=80, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["user", "created_at"], name="admin_login_user_created_idx")]
+
+    @property
+    def location(self):
+        return ", ".join(part for part in (self.city, self.region, self.country) if part)

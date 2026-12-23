@@ -1,9 +1,10 @@
 "use client";
+import HeroArtwork from "@/components/HeroArtwork";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { getStrePublicInfo, type StrePublicInfo } from "@/lib/strePublic";
-import { formatDate, STRE_CASTE_CATEGORIES, STRE_EXAM_MODES, STRE_GENDERS, STRE_STATES, STRE_REGISTRATION_LEVELS, STRE_COLLEGE_LEVELS, streCasteCategoryLabel, streClassLabel, streGenderLabel, streSchoolFieldLabel, streStateLabel, type StrePublicReg } from "@/lib/stre";
+import { formatDate, streExamDateText, STRE_CASTE_CATEGORIES, STRE_EXAM_MODES, STRE_GENDERS, STRE_STATES, STRE_REGISTRATION_LEVELS, STRE_COLLEGE_LEVELS, streCasteCategoryLabel, streClassLabel, streGenderLabel, streSchoolFieldLabel, streStateLabel, type StrePublicReg } from "@/lib/stre";
 import { toast } from "@/lib/toast";
 import { imageErrorMessage, shrinkPhoto, shrinkSignature } from "@/lib/image";
 import { PHONE_HINT, cleanPhone, fieldErrors, isValidPhone, nameError } from "@/lib/validation";
@@ -81,7 +82,7 @@ async function printStreOfflineForm(
     .sheet { position:relative; width:200mm; height:287mm; margin:5mm auto; border:1.5px solid #4338ca; background:#fff; overflow:hidden }
     .sheet::before { content:""; position:absolute; inset:2.6mm; border:1px solid #c7d2fe; pointer-events:none; z-index:0 }
     header { position:relative; z-index:1; margin:0; display:flex; align-items:center; gap:4mm; border-top:2mm solid #4338ca; border-image:linear-gradient(90deg,#312e81,#4f46e5 45%,#0ea5e9) 1; border-bottom:2px solid #4338ca; padding:3mm 8mm 3.5mm; font-family:Arial,sans-serif; background:#ede9fe; background:linear-gradient(120deg,#ede9fe,#e0e7ff 60%,#dbeafe) }
-    header .crest { display:flex; height:13mm; width:13mm; flex:none; align-items:center; justify-content:center; border-radius:50%; background:#4338ca; background:linear-gradient(135deg,#4f46e5,#4338ca); font-family:Georgia,serif; font-size:14pt; font-weight:bold; color:#fff; box-shadow:0 0 0 1.5px #4338ca }
+    header .crest { display:block; height:16mm; width:16mm; flex:none; border-radius:50%; background:#fff; object-fit:contain }
     header .title-block { flex:1; text-align:center }
     header p { margin:0 0 1mm; color:#4338ca; font-size:7.5pt; font-weight:bold; letter-spacing:.2em; text-transform:uppercase }
     header h1 { margin:0; color:#1e1b4b; font-size:16pt; letter-spacing:.01em }
@@ -125,7 +126,7 @@ async function printStreOfflineForm(
     footer div { height:9mm; border-top:1.5px solid #4338ca }
     footer span { display:block; margin-top:1.5mm; text-align:center; color:#44403c; font-size:7.5pt; font-weight:bold; letter-spacing:.03em; text-transform:uppercase }
     .foot-note { position:absolute; bottom:4mm; left:8mm; right:8mm; z-index:1; display:flex; justify-content:space-between; border-top:1px solid #d6d3d1; padding-top:1.5mm; font-family:Arial,sans-serif; color:#a8a29e; font-size:6.5pt; letter-spacing:.03em }
-  </style></head><body><article class="sheet"><header><span class="crest">O</span><div class="title-block"><p>Student Talent Recognition Exam</p><h1>${confirmation ? "Registration Acknowledgement" : "Offline Registration Form"}</h1><span>${escapeHtml(exam.title)} &middot; ${escapeHtml(exam.code)}</span></div><div class="regno"><em>${confirmation ? "Registration no." : "Application ID"}</em><b>${confirmation ? escapeHtml(result.registration_no) : "To be generated"}</b></div></header><div class="body">
+  </style></head><body><article class="sheet"><header><img class="crest" src="${window.location.origin}/logo-oshitech-256.png" alt="Oshitech"><div class="title-block"><p>Student Talent Recognition Exam</p><h1>${confirmation ? "Registration Acknowledgement" : "Offline Registration Form"}</h1><span>${escapeHtml(exam.title)} &middot; ${escapeHtml(exam.code)}</span></div><div class="regno"><em>${confirmation ? "Registration no." : "Application ID"}</em><b>${confirmation ? escapeHtml(result.registration_no) : "To be generated"}</b></div></header><div class="body">
   ${confirmation ? `<div class="confirmation"><div><span>Registration number</span><b>${escapeHtml(result.registration_no)}</b></div><div><span>Status</span><b>${escapeHtml(result.status_label)}</b></div><div><span>Roll number</span><b>${escapeHtml(result.roll_no || "To be issued")}</b></div></div>` : `<p class="note">Please fill in block letters. This sheet can be printed and kept for your records. Submit the online form to complete registration.</p>`}
   <section class="student-details"><h2><span class="num">1</span>Student Details</h2><div class="grid">
     ${field("First Name", confirmation ? escapeHtml(result.full_name) : v("first_name"), !confirmation)}
@@ -143,7 +144,7 @@ async function printStreOfflineForm(
     ${field("Address", v("address"), true)}
   </div><div class="photo-slot">${photoDataUrl ? `<img src="${photoDataUrl}" alt="Candidate photo">` : ""}<span>Passport-size photo</span></div></section>
   ${confirmation ? "" : `<section><h2><span class="num">2</span>Interests & Goals</h2><div class="grid">${field("Hobbies & Interests", escapeHtml(interests.join(", ")), true)}${field("Subject Interest", v("subject_interest"), true)}${field("Aim Of Life", v("aim_of_life"), true)}</div></section>`}
-  <section><h2><span class="num">${confirmation ? "2" : "3"}</span>Exam Details</h2><div class="grid">${field("Exam Date (Tentative)", escapeHtml(formatDate(exam.exam_date)))}${field("Reporting / Exam Time", escapeHtml(exam.exam_time || "To Be Announced"))}${field("Registration Closes", escapeHtml(formatDate(exam.last_date)))}${field("Registration Fee", fee)}${field("Venue", escapeHtml(exam.venue || "To Be Announced"), true)}</div></section>
+  <section><h2><span class="num">${confirmation ? "2" : "3"}</span>Exam Details</h2><div class="grid">${field("Exam Date", escapeHtml(streExamDateText(formatDate(exam.exam_date), exam.exam_date_note)))}${field("Reporting / Exam Time", escapeHtml(exam.exam_time || "To Be Announced"))}${field("Registration Closes", escapeHtml(formatDate(exam.last_date)))}${field("Registration Fee", fee)}${field("Venue", escapeHtml(exam.venue || "To Be Announced"), true)}</div></section>
   <section class="declaration"><h3>Candidate declaration</h3><p>I declare that the information provided is true and complete. I agree to follow the examination rules and will bring the required identity proof and admit card to the examination centre.</p><div class="checklist"><div><b></b>Photo attached</div><div><b></b>Details verified</div><div><b></b>Fee / rules accepted</div></div></section>
   <div class="verification"><div><span>Application ID</span><b>${confirmation ? escapeHtml(result.registration_no) : "To be generated"}</b></div><div><span>Exam centre</span><b>${escapeHtml(exam.venue || "To be announced")}</b></div><div><span>Office stamp</span><b></b></div></div>
   <footer><div><span>Student signature</span></div><div><span>Parent / guardian signature</span></div></footer>
@@ -257,7 +258,6 @@ export default function StreRegisterPage() {
     if ((v.aim_of_life ?? "").trim().length < 5) e.aim_of_life = "Please write a few words about your aim in life.";
     if (!/^\d{12}$/.test(v.aadhaar_number ?? "")) e.aadhaar_number = "Aadhaar number must have exactly 12 digits.";
     if (!photo) e.photo = "Upload your photo.";
-    if (!signature) e.signature = "Upload your signature.";
     if (captcha.captcha.length !== 5) e.captcha = "Type the 5 characters shown in the image.";
     else if (!turnstileToken) e.captcha = "Please complete the verification check.";
     return e;
@@ -284,7 +284,7 @@ export default function StreRegisterPage() {
     form.append("captcha", captcha.captcha);
     form.append("turnstile_token", turnstileToken);
     form.append("photo", photo as File);
-    form.append("signature", signature as File);
+    if (signature) form.append("signature", signature);
     try {
       const reg = await api<StrePublicReg>("/stre/register/", { method: "POST", body: form, silent: true });
       setDone(reg);
@@ -354,10 +354,11 @@ export default function StreRegisterPage() {
 
   return (
     <StreShell notices={false} wide>
-      <section className="relative isolate mb-5 overflow-hidden rounded-[28px] bg-[#0e172a] px-5 py-9 text-white sm:px-8 sm:py-11">
+      <section className="light-hero illustrated-hero illustrated-hero--exam relative isolate mb-5 overflow-hidden rounded-[28px] bg-[#0e172a] px-5 py-9 text-white sm:px-8 sm:py-11">
+        <HeroArtwork file="17-dark-stre-exam-registration" />
         <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-indigo-500/30 blur-3xl" />
         <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 left-1/3 h-60 w-60 rounded-full bg-fuchsia-400/15 blur-3xl" />
-        <div className="relative flex flex-wrap items-start justify-between gap-3">
+        <div className="hero-full relative flex flex-wrap items-start justify-between gap-3">
           <span className="inline-flex min-w-0 items-center justify-center gap-1 rounded-md border border-white/20 bg-white/10 px-2 py-1 text-center text-[9px] font-semibold uppercase leading-tight tracking-[.08em] text-indigo-200 sm:gap-2 sm:px-3 sm:text-[10px] sm:tracking-[.16em]"><Icon name="award" size={13} className="shrink-0" />Exam registration only</span>
           {info?.exam && (
             <button type="button" className="no-print inline-flex min-w-0 items-center justify-center gap-1 rounded-md border border-white/25 bg-white/10 px-2 py-2 text-center font-sans text-xs font-medium leading-tight tracking-normal text-white transition hover:bg-white/20 sm:gap-0 sm:px-3 sm:text-sm" onClick={() => void printStreOfflineForm(info.exam, v, interests, undefined, { photo, signature })}><Icon name="download" size={15} className="shrink-0 sm:mr-1.5" />Download offline form</button>
@@ -366,8 +367,8 @@ export default function StreRegisterPage() {
         <h1 className="relative mt-3 max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl">STRE Student Talent Recognition Exam</h1>
         <p className="relative mt-3 max-w-xl text-sm leading-6 text-slate-300 sm:text-base">This registration is only for the talent exam. It does not create a school portal account.</p>
         {info?.exam && (
-          <div className="relative mt-5 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-            {[["Exam date (tentative)", formatDate(info.exam.exam_date)], ["Registration closes", formatDate(info.exam.last_date)], ["Fee", Number(info.exam.fee) > 0 ? `₹${Number(info.exam.fee).toLocaleString("en-IN")}` : "Free"], ["Time", info.exam.exam_time || "To be announced"]].map(([k, val]) => (
+          <div className="hero-full relative mt-5 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+            {[["Exam date", streExamDateText(formatDate(info.exam.exam_date), info.exam.exam_date_note)], ["Registration closes", formatDate(info.exam.last_date)], ["Fee", Number(info.exam.fee) > 0 ? `₹${Number(info.exam.fee).toLocaleString("en-IN")}` : "Free"], ["Time", info.exam.exam_time || "To be announced"]].map(([k, val]) => (
               <div key={k} className="rounded-xl border border-white/15 bg-white/10 px-3 py-2"><span className="block text-[10px] uppercase tracking-wider text-indigo-200">{k}</span><b className="mt-0.5 block">{val}</b></div>
             ))}
           </div>
@@ -518,7 +519,7 @@ export default function StreRegisterPage() {
                   <Err msg={errors.aadhaar_number} />
                 </label>
                 {(["photo", "signature"] as const).map((kind) => (
-                  <label key={kind} className={`stre-upload block text-xs font-semibold text-slate-800 ${errors[kind] ? "has-error" : ""}`}>{kind === "photo" ? "Passport-size photo" : "Signature"}<Req />
+                  <label key={kind} className={`stre-upload block text-sm font-semibold text-slate-800 ${errors[kind] ? "has-error" : ""}`}>{kind === "photo" ? "Passport-size photo" : "Signature (optional)"}{kind === "photo" && <Req />}
                     <span className="mt-1.5 flex items-center gap-3 rounded-xl border border-dashed border-slate-300 p-3">
                       <span className={`grid shrink-0 place-items-center overflow-hidden rounded-lg bg-slate-100 text-slate-400 ${kind === "photo" ? "h-20 w-16" : "h-12 w-28"}`}>
                         {preview[kind] ? <img src={preview[kind]} alt="" className="h-full w-full object-contain" /> : <Icon name={kind === "photo" ? "student" : "layers"} size={20} />}

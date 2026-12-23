@@ -1,4 +1,5 @@
 "use client";
+import HeroArtwork from "@/components/HeroArtwork";
 
 import { useEffect, useState } from "react";
 import Icon from "@/components/Icon";
@@ -52,7 +53,8 @@ export default function StreAdmitCardDownloadPage() {
     return (
       <StreShell support={false} notices={false} wide>
         <section className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-xl shadow-slate-200/70">
-          <div className="relative isolate overflow-hidden bg-gradient-to-br from-[#0e172a] via-[#16213f] to-[#1a1033] px-5 py-9 text-white sm:px-8 sm:py-11">
+          <div className="illustrated-hero relative isolate overflow-hidden bg-gradient-to-br from-[#0e172a] via-[#16213f] to-[#1a1033] px-5 py-9 text-white sm:px-8 sm:py-11">
+            <HeroArtwork file="14-stre-icon-admit-card" />
             <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-amber-400/20 blur-3xl" />
             <p className="relative text-[11px] font-bold uppercase tracking-[.2em] text-amber-200">Student Talent Recognition Exam</p>
             <h1 className="relative mt-3 max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl">Your STRE admit card</h1>

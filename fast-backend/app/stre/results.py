@@ -122,6 +122,9 @@ def result_payload(result: StreResult, reg: StreRegistration, exam: StreExam, ca
         "marks": None if result.marks is None else float(result.marks), "is_absent": result.is_absent,
         "rank": result.rank, "percentile": None if result.percentile is None else float(result.percentile),
         "percentage": result.percentage(exam), "award": result.award(exam),
+        "correct_answers": result.correct_answers, "wrong_answers": result.wrong_answers,
+        "unanswered_answers": result.unanswered_answers,
+        "accuracy": None if result.accuracy is None else float(result.accuracy),
         "candidates": candidate_count,
     }
     if full:

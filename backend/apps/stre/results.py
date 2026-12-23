@@ -116,6 +116,9 @@ def result_payload(res, full=True):
         "exam_title": exam.title, "exam_date": exam.exam_date, "total_marks": exam.total_marks,
         "marks": None if res.marks is None else float(res.marks), "is_absent": res.is_absent,
         "rank": res.rank, "percentile": None if res.percentile is None else float(res.percentile), "percentage": res.percentage, "award": res.award,
+        "correct_answers": res.correct_answers, "wrong_answers": res.wrong_answers,
+        "unanswered_answers": res.unanswered_answers,
+        "accuracy": None if res.accuracy is None else float(res.accuracy),
         "candidates": StreResult.objects.filter(exam=exam, is_absent=False, marks__isnull=False).count(),
     }
     if full:
@@ -179,6 +182,19 @@ class ResultSaveView(_ExamMixin, APIView):
             return Response({"detail": f"{len(errors)} row(s) have problems. Nothing was saved.", "errors": errors}, status=400)
         log_action(request, "stre_results_saved", request.user, {"exam": exam.code, "rows": saved})
         return Response({"saved": saved, "detail": f"Marks saved for {saved} candidate(s)."})
+
+
+class ResultDeleteView(APIView):
+    permission_classes = [IsAuthenticated, IsStreAdmin]
+
+    def delete(self, request, registration_id):
+        result = get_object_or_404(StreResult.objects.select_related("registration", "exam"), registration_id=registration_id)
+        log_action(request, "stre_result_deleted", result.registration, {"exam": result.exam.code, "registration_no": result.registration.registration_no})
+        exam = result.exam
+        with transaction.atomic():
+            result.delete()
+            recompute_ranks(exam)
+        return Response(status=204)
 
 
 def _read_table(upload):

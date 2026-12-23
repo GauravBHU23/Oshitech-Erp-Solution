@@ -47,6 +47,7 @@ _CATEGORY_LABELS = {
     "contact": "Contact / general enquiry",
     "fees": "Fees enquiry",
     "demo": "Book a demo",
+    "project": "Custom ERP / software project",
     "other": "Other",
 }
 

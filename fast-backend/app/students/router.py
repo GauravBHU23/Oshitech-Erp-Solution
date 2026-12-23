@@ -26,7 +26,7 @@ from app.core.security.passwords import hash_password
 from app.core.security.rate_limit import shared_ip_rate_limit
 from app.schools.models import School
 from app.students import bulk_import as bulk
-from app.students.models import IDCard, ParentStudentLink, Student, StudentImportJob, StudentWithdrawal
+from app.students.models import AdmissionDocument, IDCard, ParentStudentLink, Student, StudentCertificate, StudentImportJob, StudentWithdrawal
 from app.students.schemas import (
     IDCardOut,
     IDCardVerifyOut,
@@ -387,12 +387,25 @@ async def destroy_student(
     check_roles(current, ADMIN_ONLY)
     student = await _get_student_or_404(db, current, student_id)
     object_id, school_id = student.id, student.school_id
+    from sqlalchemy import func
+    kept = []
+    for model, one, many in (
+        (StudentCertificate, "student certificate", "student certificates"),
+        (AdmissionDocument, "admission document", "admission documents"),
+        (StudentWithdrawal, "student withdrawal", "student withdrawals"),
+    ):
+        n = int(await db.scalar(select(func.count()).select_from(model).where(model.student_id == student.id)) or 0)
+        if n:
+            kept.append(f"{n} {one if n == 1 else many}")
+    if kept:
+        linked = kept[0] if len(kept) == 1 else ", ".join(kept[:-1]) + " and " + kept[-1]
+        raise ApiError(status.HTTP_400_BAD_REQUEST, f"This record can't be deleted because it is linked to {linked}. These are official records and must be kept.")
     await db.delete(student)
     try:
         await db.flush()
     except Exception:
         await db.rollback()
-        raise ApiError(status.HTTP_400_BAD_REQUEST, "This record is linked to records that must be retained.") from None
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "This record can't be deleted because it is linked to other records that must be kept.") from None
     await log_action(db, request, "delete", user_id=current.user.id, model_name=MODEL_NAME, object_id=object_id, school_id=school_id)
 
 

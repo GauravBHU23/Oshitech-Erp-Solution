@@ -4,11 +4,12 @@ import Link from "next/link";
 import { toast } from "@/lib/toast";
 import { FormEvent, useEffect, useState } from "react";
 import Icon from "@/components/Icon";
-import ThemeToggle from "@/components/ThemeToggle";
 import { ApiError, api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import TurnstileWidget from "@/components/TurnstileWidget";
 import StreCaptcha, { type CaptchaValue } from "@/components/StreCaptcha";
+import SiteHeader from "@/components/SiteHeader";
+import MarketingFooter from "@/components/MarketingFooter";
 
 const categories = [
   ["login", "Login problem"],
@@ -60,12 +61,11 @@ export default function SupportPage() {
   };
 
   return (
-    <main className="support-page min-h-screen bg-slate-50 px-4 py-10 sm:px-6 sm:py-16">
+    <><SiteHeader /><main className="support-page min-h-[70vh] bg-slate-50 px-4 py-10 sm:px-6 sm:py-16">
       <section className="public-info-card [--card-start:198] support-panel mx-auto max-w-2xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl shadow-slate-900/5">
-        <div className="bg-[#172238] px-6 py-7 text-white sm:px-9">
+        <div className="light-hero bg-[#172238] px-6 py-7 text-white sm:px-9">
           <div className="flex items-center justify-between">
             <Link href="/" className="inline-flex items-center gap-2 text-xs font-medium text-slate-300 transition hover:text-white"><Icon name="arrow" className="rotate-180" size={14} />Home</Link>
-            <ThemeToggle />
           </div>
           <p className="mt-6 text-[10px] font-bold uppercase tracking-[.18em] text-cyan-200">Oshitech support</p>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Report a problem or ask a question</h1>
@@ -112,6 +112,6 @@ export default function SupportPage() {
           </form>
         )}
       </section>
-    </main>
+    </main><MarketingFooter /></>
   );
 }

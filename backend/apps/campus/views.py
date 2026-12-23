@@ -707,7 +707,7 @@ class PublicNoticesView(APIView):
 
             exam = current_exam()
             if exam:
-                stre = {"title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "last_date": exam.last_date, "fee": exam.fee}
+                stre = {"title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "exam_date_note": exam.exam_date_note, "last_date": exam.last_date, "fee": exam.fee}
             declared = StreExam.objects.filter(results_published=True).order_by("-results_published_at").first()
             stre_result = declared.title if declared else None
         except Exception:  # noqa: BLE001 — STRE module optional

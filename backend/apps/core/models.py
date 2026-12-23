@@ -111,6 +111,23 @@ class ScheduledReport(TenantModel):
         constraints = [models.UniqueConstraint(fields=["school", "report_type", "recipient_email"], name="uniq_scheduled_report_recipient")]
 
 
+class WebsiteFeedback(BaseModel):
+    """Public website feedback; published entries appear as testimonials. Super Admin can hide or delete."""
+
+    name = models.CharField(max_length=80)
+    designation = models.CharField(max_length=100, blank=True)  # e.g. "Parent, Varanasi"
+    rating = models.PositiveSmallIntegerField()
+    message = models.TextField(max_length=600)
+    is_published = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [models.CheckConstraint(condition=models.Q(rating__gte=1, rating__lte=5), name="website_feedback_rating_1_5")]
+
+    def __str__(self):
+        return f"{self.name} ({self.rating}/5)"
+
+
 class SiteVisitor(models.Model):
     """Anonymous unique website visitors; only a one-way browser key hash is stored."""
 
@@ -193,6 +210,7 @@ class SupportRequest(BaseModel):
         CONTACT = "contact", "Contact / general enquiry"
         FEES = "fees", "Fees enquiry"
         DEMO = "demo", "Book a demo"
+        PROJECT = "project", "Custom ERP / software project"
         OTHER = "other", "Other"
 
     class Status(models.TextChoices):
@@ -254,3 +272,68 @@ class SupportMessage(BaseModel):
 
     class Meta:
         ordering = ["created_at", "id"]
+
+
+def mentor_photo_path(instance, filename):
+    extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else "jpg"
+    if extension not in {"jpg", "jpeg", "png", "gif", "webp"}:
+        extension = "jpg"
+    return f"mentors/{uuid.uuid4().hex}.{extension}"
+
+
+class Mentor(BaseModel):
+    """Platform mentor shown only on the public About page. Managed by the Super Admin, not tied to any school."""
+
+    name = models.CharField(max_length=120)
+    designation = models.CharField(max_length=150, blank=True)
+    organization = models.CharField(max_length=150, blank=True)
+    domain = models.CharField(max_length=150, blank=True)
+    experience_years = models.PositiveSmallIntegerField(default=0)
+    bio = models.TextField(max_length=1200, blank=True)
+    photo = models.FileField(upload_to=mentor_photo_path, blank=True)
+    linkedin_url = models.URLField(blank=True)
+    display_order = models.PositiveSmallIntegerField(default=0)
+    is_published = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["display_order", "name"]
+
+    def __str__(self):
+        return self.name
+
+
+def web_team_photo_path(instance, filename):
+    extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else "jpg"
+    if extension not in {"jpg", "jpeg", "png", "gif", "webp"}:
+        extension = "jpg"
+    return f"web-team/{uuid.uuid4().hex}.{extension}"
+
+
+class WebTeamMember(BaseModel):
+    """A person on the public Web Team page (mentors, developers, designers…). Managed by the Super Admin."""
+
+    class Group(models.TextChoices):
+        MENTOR = "mentor", "Mentors & Guides"
+        LEAD = "lead", "Team Lead"
+        DEVELOPER = "developer", "Developers"
+        DESIGNER = "designer", "Designers"
+        MEMBER = "member", "Team Members"
+
+    name = models.CharField(max_length=120)
+    role = models.CharField(max_length=120, blank=True)
+    group = models.CharField(max_length=20, choices=Group.choices, default=Group.DEVELOPER)
+    organization = models.CharField(max_length=180, blank=True)
+    skills = models.CharField(max_length=300, blank=True)
+    photo = models.FileField(upload_to=web_team_photo_path, blank=True)
+    email = models.EmailField(blank=True)
+    linkedin_url = models.URLField(blank=True)
+    github_url = models.URLField(blank=True)
+    portfolio_url = models.URLField(blank=True)
+    display_order = models.PositiveSmallIntegerField(default=0)
+    is_published = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["display_order", "name"]
+
+    def __str__(self):
+        return self.name

@@ -28,6 +28,13 @@ function Ticket({ t, onSaved }: { t: Row; onSaved: () => void }) {
     }
   };
 
+  const remove = async () => {
+    if (!window.confirm(`Delete support ticket ${t.ticket_no} from ${t.name}? This cannot be undone.`)) return;
+    setBusy(true);
+    try { await api(`/stre/admin/support/${t.id}/`, { method: "DELETE" }); toast.success(`Ticket ${t.ticket_no} deleted.`); onSaved(); }
+    catch { /* toast shown */ } finally { setBusy(false); }
+  };
+
   return (
     <li className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
       <button type="button" className="flex w-full flex-wrap items-start gap-2 text-left" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
@@ -59,6 +66,7 @@ function Ticket({ t, onSaved }: { t: Row; onSaved: () => void }) {
               </select>
               <button className="btn-primary" disabled={busy}>{busy ? <><Spinner className="mr-2" />Saving…</> : "Save & send reply"}</button>
               {t.replied_at && <span className="text-xs text-slate-400">Last reply {formatDate(t.replied_at)}</span>}
+              <button type="button" className="resource-action-btn resource-action-btn--danger ml-auto" disabled={busy} onClick={() => void remove()}><Icon name="trash" size={13} className="mr-1" />Delete ticket</button>
             </div>
           </form>
         </div>

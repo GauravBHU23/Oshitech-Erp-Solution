@@ -5,7 +5,7 @@ export type PublicNotice = {
   id: string; title: string; body: string; category: string; event_date: string | null; end_date: string | null;
   publish_on: string; is_pinned: boolean; school: string; attachment_url?: string | null;
 };
-export type PublicStre = { title: string; code: string; exam_date: string; last_date: string; fee: string } | null;
+export type PublicStre = { title: string; code: string; exam_date: string; exam_date_note?: string; last_date: string; fee: string } | null;
 export type PublicStreNotice = { id: string; title: string; body: string; is_pinned: boolean; publish_on: string; attachment_url?: string | null };
 export type PublicNoticeData = { notices: PublicNotice[]; stre: PublicStre; stre_result?: string | null; stre_notices?: PublicStreNotice[] };
 

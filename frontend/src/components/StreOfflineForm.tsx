@@ -1,8 +1,8 @@
 "use client";
 
-import { streCasteCategoryLabel, streClassLabel, streGenderLabel, streSchoolFieldLabel, streStateLabel, type StrePublicReg } from "@/lib/stre";
+import { streExamDateText, streCasteCategoryLabel, streClassLabel, streGenderLabel, streSchoolFieldLabel, streStateLabel, type StrePublicReg } from "@/lib/stre";
 
-type Exam = { title: string; code: string; exam_date: string; exam_time: string; last_date: string; fee: string; venue: string; instructions: string };
+type Exam = { title: string; code: string; exam_date: string; exam_date_note?: string; exam_time: string; last_date: string; fee: string; venue: string; instructions: string };
 
 function Field({ label, value, wide = false }: { label: string; value?: string; wide?: boolean }) {
   return (
@@ -78,7 +78,7 @@ export default function StreOfflineForm({
       <section>
         <h2>Exam Details</h2>
         <div className="stre-form-grid">
-          <Field label="Exam date (tentative)" value={exam.exam_date} />
+          <Field label="Exam date" value={streExamDateText(exam.exam_date, exam.exam_date_note)} />
           <Field label="Reporting / exam time" value={exam.exam_time || "To be announced"} />
           <Field label="Registration closes" value={exam.last_date} />
           <Field label="Registration fee" value={Number(exam.fee) > 0 ? `Rs. ${Number(exam.fee).toLocaleString("en-IN")}` : "Free"} />

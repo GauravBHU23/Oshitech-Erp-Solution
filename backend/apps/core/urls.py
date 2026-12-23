@@ -24,9 +24,15 @@ from .views import (
     ScheduledReportViewSet,
 )
 from .student_notifications import StudentParentNotificationsView
+from .mentors import MentorAdminViewSet, PublicMentorListView, PublicMentorPhotoView
+from .webteam import PublicWebTeamListView, PublicWebTeamPhotoView, WebTeamAdminViewSet
+from .feedback import PublicWebsiteFeedbackView, WebsiteFeedbackAdminViewSet
 
 router = DefaultRouter()
 router.register("audit-logs", AuditLogViewSet, basename="audit-log")
+router.register("manage/mentors", MentorAdminViewSet, basename="mentor-admin")
+router.register("manage/web-team", WebTeamAdminViewSet, basename="web-team-admin")
+router.register("manage/website-feedback", WebsiteFeedbackAdminViewSet, basename="website-feedback-admin")
 router.register("scheduled-reports", ScheduledReportViewSet, basename="scheduled-report")
 urlpatterns = [
     path("admin-email/", AdminEmailView.as_view(), name="admin-email"),
@@ -34,6 +40,11 @@ urlpatterns = [
     path("notifications/", StudentParentNotificationsView.as_view(), name="student-parent-notifications"),
     path("communication/", CommunicationHubView.as_view(), name="communication-hub"),
     path("communication/<uuid:message_id>/read/", CommunicationReadView.as_view(), name="communication-read"),
+    path("mentors/", PublicMentorListView.as_view(), name="public-mentors"),
+    path("web-team/", PublicWebTeamListView.as_view(), name="public-web-team"),
+    path("web-team/<uuid:member_id>/photo/", PublicWebTeamPhotoView.as_view(), name="public-web-team-photo"),
+    path("website-feedback/", PublicWebsiteFeedbackView.as_view(), name="public-website-feedback"),
+    path("mentors/<uuid:mentor_id>/photo/", PublicMentorPhotoView.as_view(), name="public-mentor-photo"),
     path("public-overview/", PublicSiteOverviewView.as_view(), name="public-overview"),
     path("live-chat/", WebsiteLiveChatStartView.as_view(), name="live-chat-start"),
     path("live-chat/<uuid:request_id>/messages/", WebsiteLiveChatMessagesView.as_view(), name="live-chat-messages"),

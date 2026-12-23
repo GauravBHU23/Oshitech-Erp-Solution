@@ -59,6 +59,25 @@ describe("PortalLoginForm", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps the security code while verification is incomplete and after a successful login", async () => {
+    await act(async () => root.render(<PortalLoginForm portal={PORTALS[3]} />));
+    const submit = () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await act(async () => {
+      const input = container.querySelector<HTMLInputElement>('input[aria-label="Enter the five character security code"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "ABCDE");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { submit(); });
+    expect(loginMock).not.toHaveBeenCalled();
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      Array.from(container.querySelectorAll("button")).find(b => b.textContent?.includes("Complete robot check"))!.click();
+    });
+    await act(async () => { submit(); });
+    expect(loginMock).toHaveBeenCalledTimes(1);
+    expect(apiMock).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the backend's pending-approval message below the sign-in form", async () => {
     const detail = "Your registration is waiting for school admin approval. You can sign in after your school approves it.";
     loginMock.mockRejectedValue(new Error(detail));

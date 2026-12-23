@@ -236,7 +236,7 @@ async def public_notices(db: AsyncSession = Depends(get_db_session)):
 
         exam = await _current_exam(db)
         if exam:
-            stre = {"title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "last_date": exam.last_date, "fee": exam.fee}
+            stre = {"title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "exam_date_note": exam.exam_date_note, "last_date": exam.last_date, "fee": exam.fee}
         declared = (await db.execute(
             select(StreExam).where(StreExam.results_published.is_(True)).order_by(StreExam.results_published_at.desc())
         )).scalars().first()

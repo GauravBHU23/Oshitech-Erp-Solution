@@ -24,7 +24,18 @@ def send_subscription_expiry_reminders():
         recipients = list(sub.school.users.filter(role="school_admin", is_active=True).values_list("email", flat=True))
         if not recipients:
             continue
+        from apps.stre.emails import render as render_email
+
+        html = render_email(
+            brand="erp", preheader=f"Your plan for {sub.school.name} expires in 7 days", badge="Plan reminder", badge_color="#d97706",
+            title="Your plan expires in 7 days", greeting="Hello,",
+            intro=(f"Your Oshitech ERP {sub.plan.title()} plan for {sub.school.name} expires on {sub.expires_at:%d %b %Y}. "
+                   "Renew before expiry to keep all modules available. A 3-day grace period is provided after expiry."),
+            rows=[("School", sub.school.name), ("Plan", sub.plan.title()), ("Expires on", f"{sub.expires_at:%d %b %Y}")],
+            cta=("Renew plan", f"{settings.SITE_URL.rstrip('/')}/plans"),
+        )
         delivered = send_mail(
+            html_message=html,
             subject=f"Oshitech ERP plan expires in 7 days — {sub.school.name}",
             message=(f"Hello,\n\nYour Oshitech ERP {sub.plan.title()} plan for {sub.school.name} expires on {sub.expires_at:%d %b %Y}. "
                      f"Renew before expiry to keep all modules available. A 3-day grace period is provided after expiry.\n\n{settings.SITE_URL}"),

@@ -45,6 +45,7 @@ class StreExamOut(BaseModel):
     title: str
     code: str
     exam_date: date_type
+    exam_date_note: str = ""
     reporting_time: time_type | None
     exam_time: str
     venue: str
@@ -60,6 +61,9 @@ class StreExamOut(BaseModel):
     online_window_start: time_type | None = None
     online_window_end: time_type | None = None
     online_duration_minutes: int = 90
+    online_exam_open: bool = False
+    admit_card_open: bool = False
+    section_time_limits: dict[str, int] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime
     registration_count: int = 0
@@ -71,6 +75,7 @@ class StreExamCreate(BaseModel):
     title: str = Field(default="Student Talent Recognition Exam", max_length=200)
     code: str = Field(max_length=20)
     exam_date: date_type
+    exam_date_note: str = Field(default="Tentative", max_length=60)
     reporting_time: time_type | None = None
     exam_time: str = Field(default="", max_length=60)
     venue: str = ""
@@ -84,6 +89,19 @@ class StreExamCreate(BaseModel):
     online_window_start: time_type | None = None
     online_window_end: time_type | None = None
     online_duration_minutes: int = 90
+    online_exam_open: bool = False
+    admit_card_open: bool = False
+    section_time_limits: dict[str, int] = Field(default_factory=dict)
+
+    @field_validator("section_time_limits")
+    @classmethod
+    def _validate_section_times(cls, value: dict[str, int]) -> dict[str, int]:
+        clean: dict[str, int] = {}
+        for label, minutes in value.items():
+            if not str(label).strip() or isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= 180:
+                raise ValueError("Each section needs a label and a whole-number time from 1 to 180 minutes.")
+            clean[str(label).strip()] = minutes
+        return clean
 
     @field_validator("code")
     @classmethod
@@ -104,6 +122,8 @@ class StreExamCreate(BaseModel):
     def _check_dates(self):
         if self.last_date > self.exam_date:
             raise ValueError("The last date to register must be on or before the exam date.")
+        if sum(self.section_time_limits.values()) > self.online_duration_minutes:
+            raise ValueError("The sum of section times cannot exceed the online exam duration.")
         return self
 
 
@@ -111,6 +131,7 @@ class StreExamUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     code: str | None = Field(default=None, max_length=20)
     exam_date: date_type | None = None
+    exam_date_note: str | None = Field(default=None, max_length=60)
     reporting_time: time_type | None = None
     exam_time: str | None = Field(default=None, max_length=60)
     venue: str | None = None
@@ -124,6 +145,9 @@ class StreExamUpdate(BaseModel):
     online_window_start: time_type | None = None
     online_window_end: time_type | None = None
     online_duration_minutes: int | None = None
+    online_exam_open: bool | None = None
+    admit_card_open: bool | None = None
+    section_time_limits: dict[str, int] | None = None
 
     @field_validator("code")
     @classmethod
@@ -141,6 +165,18 @@ class StreExamUpdate(BaseModel):
         if value is not None and value < 0:
             raise ValueError("Fee cannot be negative.")
         return value
+
+    @field_validator("section_time_limits")
+    @classmethod
+    def _validate_section_time_limits(cls, value: dict[str, int] | None) -> dict[str, int] | None:
+        if value is None:
+            return value
+        clean: dict[str, int] = {}
+        for label, minutes in value.items():
+            if not str(label).strip() or isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= 180:
+                raise ValueError("Each section needs a label and a whole-number time from 1 to 180 minutes.")
+            clean[str(label).strip()] = minutes
+        return clean
 
 
 class StreExamSlotOut(BaseModel):
@@ -808,6 +844,10 @@ class StrePublicResultOut(BaseModel):
     rank: int | None
     percentile: float | None
     percentage: float | None
+    correct_answers: int | None = None
+    wrong_answers: int | None = None
+    unanswered_answers: int | None = None
+    accuracy: float | None = None
     award: str
     candidates: int
     father_name: str | None = None
@@ -841,11 +881,21 @@ class StreQuestionOptionOut(BaseModel):
 
 class StreQuestionCreate(BaseModel):
     exam_id: uuid.UUID
+    subject: str = ""
+    class_band: str = "all"
+    section: str = "General"
     text: str
     marks: Decimal = Decimal("1")
     order: int = 0
     is_active: bool = True
     options: list[StreQuestionOptionIn]
+
+    @field_validator("class_band")
+    @classmethod
+    def _validate_class_band(cls, value: str) -> str:
+        if value not in {"all", "3-5", "6-8", "9-12", "higher"}:
+            raise ValueError("Choose all, 3-5, 6-8, 9-12 or higher.")
+        return value
 
     @field_validator("options")
     @classmethod
@@ -858,11 +908,21 @@ class StreQuestionCreate(BaseModel):
 
 
 class StreQuestionUpdate(BaseModel):
+    subject: str | None = None
+    class_band: str | None = None
+    section: str | None = None
     text: str | None = None
     marks: Decimal | None = None
     order: int | None = None
     is_active: bool | None = None
     options: list[StreQuestionOptionIn] | None = None
+
+    @field_validator("class_band")
+    @classmethod
+    def _validate_class_band(cls, value: str | None) -> str | None:
+        if value is not None and value not in {"all", "3-5", "6-8", "9-12", "higher"}:
+            raise ValueError("Choose all, 3-5, 6-8, 9-12 or higher.")
+        return value
 
     @field_validator("options")
     @classmethod
@@ -879,6 +939,9 @@ class StreQuestionUpdate(BaseModel):
 class StreQuestionOut(BaseModel):
     id: uuid.UUID
     exam_id: uuid.UUID
+    subject: str
+    class_band: str
+    section: str
     text: str
     marks: Decimal
     order: int
@@ -903,6 +966,9 @@ class StreExamQuestionOut(BaseModel):
     or is_correct could leak."""
 
     id: uuid.UUID
+    subject: str
+    section: str
+    section_key: str
     text: str
     marks: Decimal
     options: list[StreExamOptionOut]
@@ -914,9 +980,20 @@ class StreExamStateOut(BaseModel):
     started_at: datetime | None
     ends_at: datetime | None
     remaining_seconds: int | None
+    active_section_key: str | None = None
+    active_section_label: str | None = None
+    section_remaining_seconds: int | None = None
+    section_number: int | None = None
+    section_count: int = 0
+    section_time_limits: dict[str, int] = Field(default_factory=dict)
     questions: list[StreExamQuestionOut]
     score: Decimal | None
+    total_marks: int | None = None
     negative_marking: Decimal
+    correct_answers: int | None = None
+    wrong_answers: int | None = None
+    unanswered_answers: int | None = None
+    accuracy: float | None = None
 
 
 class StreExamAnswerIn(BaseModel):
@@ -933,6 +1010,16 @@ class StreSnapshotOut(BaseModel):
 
 class StreExamTokenIn(BaseModel):
     token: str
+
+
+class StreExamCandidateOut(BaseModel):
+    full_name: str
+    roll_no: str
+    registration_no: str
+    exam_title: str
+    photo_url: str | None
+    signature_url: str | None
+    not_ready_reason: str | None = None
 
 
 class StreFeedbackIn(BaseModel):

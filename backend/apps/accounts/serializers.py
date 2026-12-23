@@ -208,7 +208,9 @@ class SelfProfileUpdateSerializer(serializers.Serializer):
 
 
 class RegistrationRequestCreateSerializer(serializers.Serializer):
-    school_code = serializers.CharField(max_length=20)
+    school_code = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    school_id = serializers.UUIDField(required=False)
+    school_name = serializers.CharField(max_length=200, required=False, allow_blank=True)
     role = serializers.ChoiceField(choices=[Role.STUDENT, Role.TEACHER])
     email = serializers.EmailField()
     email_token = serializers.CharField(write_only=True)
@@ -279,9 +281,13 @@ class RegistrationRequestCreateSerializer(serializers.Serializer):
             attrs["email"], attrs.pop("email_token", ""),
             token_salt=REGISTRATION_EMAIL_TOKEN_SALT,
         )
-        school = School.objects.filter(code__iexact=attrs["school_code"], is_active=True).first()
-        if not school:
-            raise serializers.ValidationError({"school_code": "Enter a valid code for an active school."})
+        if attrs.get("school_id"):
+            school = School.objects.filter(pk=attrs["school_id"], is_active=True).first()
+        else:
+            school = School.objects.filter(code__iexact=attrs.get("school_code", ""), is_active=True).first()
+        custom_school = not attrs.get("school_id") and not attrs.get("school_code") and bool(attrs.get("school_name", "").strip())
+        if not school and not custom_school:
+            raise serializers.ValidationError({"school_id": "Type your school name or select your school from the list."})
         if User.objects.filter(email__iexact=attrs["email"]).exists():
             raise serializers.ValidationError({"email": "An account with this email already exists."})
         if RegistrationRequest.objects.filter(email=attrs["email"], status=RegistrationRequest.Status.PENDING).exists():
@@ -317,8 +323,10 @@ class RegistrationRequestCreateSerializer(serializers.Serializer):
             if missing:
                 raise serializers.ValidationError({name: "This field is required." for name in missing})
             courses = Course.objects.filter(pk__in=attrs.get("course_ids", []), school=school, is_active=True)
-            if not attrs.get("course_ids") or courses.count() != len(set(attrs["course_ids"])):
+            if school and (not attrs.get("course_ids") or courses.count() != len(set(attrs["course_ids"]))):
                 raise serializers.ValidationError({"course_ids": "Select at least one active course from this school."})
+            if not school and attrs.get("course_ids"):
+                raise serializers.ValidationError({"course_ids": "Choose courses after your school is linked."})
             details = {"qualification": attrs["qualification"].strip(), "experience": attrs["experience"], "gender": attrs["gender"], "caste_category": attrs["caste_category"], "state_code": attrs["state_code"], "course_ids": [str(course.pk) for course in courses], "course_names": [course.name for course in courses]}
             details.update(date_of_birth=attrs["date_of_birth"].isoformat(), teaching_subjects=attrs["teaching_subjects"])
             details.update(
@@ -327,6 +335,8 @@ class RegistrationRequestCreateSerializer(serializers.Serializer):
                 has_qualification_certificate=bool(attrs.get("qualification_certificate")),
             )
         attrs["school"] = school
+        if custom_school:
+            details["school_name"] = attrs["school_name"].strip()
         attrs["details"] = details
         return attrs
 
@@ -346,7 +356,7 @@ class RegistrationRequestCreateSerializer(serializers.Serializer):
 
 
 class RegistrationRequestReadSerializer(serializers.ModelSerializer):
-    school_name = serializers.CharField(source="school.name", read_only=True)
+    school_name = serializers.SerializerMethodField()
     profile_photo = serializers.SerializerMethodField()
 
     class Meta:
@@ -356,6 +366,9 @@ class RegistrationRequestReadSerializer(serializers.ModelSerializer):
 
     def get_profile_photo(self, obj):
         return f"/api/v1/auth/registration-photos/{obj.pk}/" if obj.profile_photo else None
+
+    def get_school_name(self, obj):
+        return obj.school.name if obj.school_id else obj.details.get("school_name", "School pending")
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

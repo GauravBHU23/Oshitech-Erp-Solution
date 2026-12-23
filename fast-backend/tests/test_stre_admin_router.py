@@ -19,13 +19,16 @@ class RouteRegistrationTests(unittest.TestCase):
             "/admin/exam-slots/", "/admin/exam-slots/{slot_id}/",
             "/admin/questions/", "/admin/questions/{question_id}/",
             "/admin/questions/import-template/", "/admin/questions/import/",
-            "/admin/registrations/", "/admin/registrations/{reg_id}/",
+            "/admin/registrations/", "/admin/registrations/attendance/", "/admin/registrations/attendance/pdf/", "/admin/registrations/{reg_id}/",
+            "/admin/online-monitor/", "/admin/online-monitor/{reg_id}/resolve/",
+            "/admin/registrations/{reg_id}/attendance/",
             "/admin/registrations/{reg_id}/snapshots/",
             "/admin/registrations/{reg_id}/snapshots/{snapshot_id}/",
             "/admin/registrations/{reg_id}/mark-paid/", "/admin/registrations/{reg_id}/check-payment/",
             "/admin/registrations/sync-payments/", "/admin/registrations/{reg_id}/cancel/",
             "/admin/registrations/{reg_id}/issue-admit-card/", "/admin/registrations/{reg_id}/send-admit-card/",
             "/admin/registrations/generate-admit-cards/", "/admin/registrations/send-pending-admit-cards/",
+            "/admin/registrations/bulk-set-login/", "/admin/exams/{exam_id}/clear-data/",
             "/admin/registrations/{reg_id}/file/{kind}/", "/admin/registrations/stats/", "/admin/registrations/export/",
             "/admin/dashboard/", "/admin/email/", "/admin/bulk-email/",
             "/admin/email-logs/", "/admin/email-logs/summary/", "/admin/email-logs/{log_id}/",
@@ -39,8 +42,10 @@ class RouteRegistrationTests(unittest.TestCase):
         from app.main import app
         from app.stre.admin_router import router as stre_admin_router
 
-        wrapper_routers = [w.original_router for w in app.routes if getattr(w, "original_router", None) is not None]
-        self.assertIn(stre_admin_router, wrapper_routers)
+        from tests.route_paths import route_paths
+        paths = set(route_paths(app))
+        self.assertIn("/api/v1/stre/admin/questions/", paths)
+        self.assertIn("/api/v1/stre/admin/online-monitor/", paths)
 
     def test_no_literal_path_is_shadowed_by_a_parameterized_route(self):
         """Regression test for the exact bug class found in the campus app's
@@ -61,6 +66,8 @@ class RouteRegistrationTests(unittest.TestCase):
             ("POST", "/api/v1/stre/admin/registrations/generate-admit-cards/"),
             ("POST", "/api/v1/stre/admin/registrations/send-pending-admit-cards/"),
             ("GET", "/api/v1/stre/admin/registrations/stats/"),
+            ("GET", "/api/v1/stre/admin/registrations/attendance/"),
+            ("GET", "/api/v1/stre/admin/registrations/attendance/pdf/?exam=5a71c4c1-8d5f-4ae1-90cf-0ee98c04a422"),
             ("GET", "/api/v1/stre/admin/registrations/export/"),
             ("GET", "/api/v1/stre/admin/support/counts/"),
         ]

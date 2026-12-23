@@ -71,6 +71,26 @@ class StreExamSerializer(serializers.ModelSerializer):
         fee = attrs.get("fee", getattr(self.instance, "fee", 0))
         if fee is not None and fee < 0:
             errors["fee"] = "Fee cannot be negative."
+        limits = attrs.get("section_time_limits", getattr(self.instance, "section_time_limits", {})) or {}
+        duration = attrs.get("online_duration_minutes", getattr(self.instance, "online_duration_minutes", 90))
+        if not isinstance(limits, dict):
+            errors["section_time_limits"] = "Enter section times as a JSON object of section labels and minutes."
+        else:
+            clean_limits = {}
+            for label, minutes in limits.items():
+                try:
+                    value = int(minutes)
+                except (TypeError, ValueError):
+                    errors["section_time_limits"] = "Each section time must be a whole number of minutes."
+                    break
+                if not str(label).strip() or isinstance(minutes, bool) or value < 1 or value > 180:
+                    errors["section_time_limits"] = "Each section needs a label and a time from 1 to 180 minutes."
+                    break
+                clean_limits[str(label).strip()] = value
+            if not errors and sum(clean_limits.values()) > duration:
+                errors["section_time_limits"] = "The sum of section times cannot exceed the online exam duration."
+            if not errors:
+                attrs["section_time_limits"] = clean_limits
         if errors:
             raise serializers.ValidationError(errors)
         return attrs
@@ -99,10 +119,12 @@ class StreQuestionSerializer(serializers.ModelSerializer):
     options in one request."""
 
     options = StreQuestionOptionSerializer(many=True)
+    exam = serializers.PrimaryKeyRelatedField(read_only=True)
+    exam_id = serializers.PrimaryKeyRelatedField(source="exam", queryset=StreExam.objects.all(), write_only=True)
 
     class Meta:
         model = StreQuestion
-        fields = ["id", "exam", "text", "marks", "order", "is_active", "options", "created_at"]
+        fields = ["id", "exam", "exam_id", "subject", "class_band", "section", "text", "marks", "order", "is_active", "options", "created_at"]
         read_only_fields = ["id", "created_at"]
 
     def validate_options(self, value):
@@ -202,7 +224,7 @@ class StreRegistrationCreateSerializer(serializers.Serializer):
     aim_of_life = serializers.CharField(max_length=1000)
     aadhaar_number = serializers.RegexField(r"^\d{12}$", error_messages={"invalid": "Aadhaar number must have exactly 12 digits."})
     photo = serializers.FileField()
-    signature = serializers.FileField()
+    signature = serializers.FileField(required=False)
     slot = serializers.PrimaryKeyRelatedField(queryset=StreExamSlot.objects.filter(is_active=True), required=False, allow_null=True, default=None)
     email_token = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
     exam_mode = serializers.ChoiceField(choices=EXAM_MODE_CHOICES, required=False, default="offline")
@@ -553,6 +575,9 @@ class StreExamQuestionOutSerializer(serializers.Serializer):
     here, or is_correct could leak."""
 
     id = serializers.UUIDField()
+    subject = serializers.CharField(allow_blank=True)
+    section = serializers.CharField()
+    section_key = serializers.CharField()
     text = serializers.CharField()
     marks = serializers.DecimalField(max_digits=5, decimal_places=2)
     options = StreExamOptionOutSerializer(many=True)
@@ -581,11 +606,32 @@ class StreSnapshotUploadSerializer(serializers.Serializer):
         return value
 
 
+class StreExamCandidateSerializer(serializers.Serializer):
+    full_name = serializers.CharField()
+    roll_no = serializers.CharField()
+    registration_no = serializers.CharField()
+    exam_title = serializers.CharField()
+    photo_url = serializers.CharField(allow_null=True)
+    signature_url = serializers.CharField(allow_null=True)
+    not_ready_reason = serializers.CharField(allow_null=True)
+
+
 class StreExamStateSerializer(serializers.Serializer):
     status = serializers.CharField()
     started_at = serializers.DateTimeField(allow_null=True)
     ends_at = serializers.DateTimeField(allow_null=True)
     remaining_seconds = serializers.IntegerField(allow_null=True)
+    active_section_key = serializers.CharField(allow_null=True)
+    active_section_label = serializers.CharField(allow_null=True)
+    section_remaining_seconds = serializers.IntegerField(allow_null=True)
+    section_number = serializers.IntegerField(allow_null=True)
+    section_count = serializers.IntegerField()
+    section_time_limits = serializers.DictField(child=serializers.IntegerField())
     questions = StreExamQuestionOutSerializer(many=True)
     score = serializers.DecimalField(max_digits=6, decimal_places=2, allow_null=True)
+    total_marks = serializers.IntegerField(required=False)
     negative_marking = serializers.DecimalField(max_digits=4, decimal_places=2)
+    correct_answers = serializers.IntegerField(required=False)
+    wrong_answers = serializers.IntegerField(required=False)
+    unanswered_answers = serializers.IntegerField(required=False)
+    accuracy = serializers.FloatField(required=False)

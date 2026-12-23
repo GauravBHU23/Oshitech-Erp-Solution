@@ -1,4 +1,5 @@
 "use client";
+import HeroArtwork from "@/components/HeroArtwork";
 import Link from "next/link";
 import { PHONE_HINT, PHONE_PATTERN } from "@/lib/validation";
 import { toast } from "@/lib/toast";
@@ -24,9 +25,9 @@ const CATEGORIES = [
 
 // Deployment ke hisaab se .env.local me set karein; khali ho to card nahi dikhta.
 const CONTACT = {
-  email: process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "",
+  email: "admin@oshitech.in",
   phone: process.env.NEXT_PUBLIC_CONTACT_PHONE ?? "",
-  address: process.env.NEXT_PUBLIC_CONTACT_ADDRESS ?? "",
+  address: "5th Floor, AIC BHU, Varanasi, Uttar Pradesh 221005",
   hours: process.env.NEXT_PUBLIC_CONTACT_HOURS ?? "Monday – Saturday, 9:00 AM – 5:00 PM",
 };
 
@@ -70,19 +71,21 @@ export default function ContactPage() {
   const cards = [
     CONTACT.phone && { icon: "bell", label: "Call us", value: CONTACT.phone, href: `tel:${CONTACT.phone.replace(/\s/g, "")}`, tone: "bg-indigo-50 text-indigo-700" },
     CONTACT.email && { icon: "external", label: "Email", value: CONTACT.email, href: `mailto:${CONTACT.email}`, tone: "bg-emerald-50 text-emerald-700" },
-    CONTACT.address && { icon: "school", label: "Visit", value: CONTACT.address, href: "", tone: "bg-sky-50 text-sky-700" },
+    { icon: "school", label: "Office", value: CONTACT.address, href: "", tone: "bg-sky-50 text-sky-700" },
+    { icon: "school", label: "Residential address", value: "Seer Goverdhan Pur, BHU, Varanasi, Uttar Pradesh 221005", href: "", tone: "bg-violet-50 text-violet-700" },
     { icon: "clock", label: "Office hours", value: CONTACT.hours, href: "", tone: "bg-amber-50 text-amber-700" },
   ].filter(Boolean) as { icon: string; label: string; value: string; href: string; tone: string }[];
 
   return (
     <main className="home-page contact-page min-h-screen bg-white text-slate-900">
       <SiteHeader />
-      <section className="relative isolate overflow-hidden bg-[#0e172a] px-4 py-12 text-white sm:px-8 sm:py-16">
+      <section className="light-hero relative isolate overflow-hidden bg-[#0e172a] px-4 py-12 text-white sm:px-8 sm:py-16">
         <div className="absolute -right-24 -top-24 -z-10 h-80 w-80 rounded-full bg-indigo-500/30 blur-3xl" />
-        <div className="mx-auto max-w-7xl">
+        <div className="illustrated-hero illustrated-hero--contact mx-auto max-w-7xl">
+          <HeroArtwork file="20-dark-contact-support" />
           <p className="text-[11px] font-bold uppercase tracking-[.2em] text-indigo-200">Contact us</p>
           <h1 className="mt-3 max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl">Need help with student registration, fees or your account?</h1>
-          <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300 sm:text-base">Send us a message. If you add your school code, your enquiry goes straight to that school&apos;s office.</p>
+          <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300 sm:text-base">Send us a message and our team will get back to you. Add your school code if you know it, and your enquiry goes straight to that school&apos;s office.</p>
         </div>
       </section>
 
@@ -91,17 +94,17 @@ export default function ContactPage() {
           {cards.map((card) => {
             const body = (
               <>
-                <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${card.tone}`}><Icon name={card.icon} size={18} /></span>
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-indigo-50 text-indigo-600"><Icon name={card.icon} size={18} /></span>
                 <span className="min-w-0"><span className="block text-xs font-semibold uppercase tracking-wide text-slate-400">{card.label}</span><span className="mt-1 block break-words text-sm font-medium text-slate-800">{card.value}</span></span>
               </>
             );
             return card.href ? (
-              <a key={card.label} href={card.href} className="public-info-card [--card-start:188] flex items-center gap-4 rounded-2xl border border-slate-200 p-4 shadow-sm transition hover:border-indigo-200">{body}</a>
+              <a key={card.label} href={card.href} className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-indigo-200">{body}</a>
             ) : (
-              <div key={card.label} className="public-info-card [--card-start:188] flex items-center gap-4 rounded-2xl border border-slate-200 p-4 shadow-sm">{body}</div>
+              <div key={card.label} className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">{body}</div>
             );
           })}
-          <div className="public-info-card [--card-start:312] rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-6 text-slate-600">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm text-sm leading-6 text-slate-600">
             <b className="block text-slate-800">Already a student or staff member?</b>
             Sign in to your portal for results, fees, attendance and your ID card. Forgot your password? Ask your school office to reset it.
             <div className="mt-3 flex flex-wrap gap-2">
@@ -113,7 +116,7 @@ export default function ContactPage() {
           <CampusMap />
         </div>
 
-        <div className="public-info-card [--card-start:80] rounded-3xl border border-slate-200 bg-white p-5 shadow-xl shadow-slate-900/5 sm:p-8">
+        <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xl shadow-slate-900/5 sm:p-8">
           {done ? (
             <div role="status" className="py-8 text-center">
               <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-emerald-50 text-emerald-700"><Icon name="check" size={26} /></div>
@@ -125,6 +128,7 @@ export default function ContactPage() {
           ) : (
             <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
               <h2 className="text-lg font-semibold text-slate-900 sm:col-span-2">Send a message</h2>
+              <Link href="/custom-erp" className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 hover:border-amber-300 sm:col-span-2"><Icon name="settings" size={18} className="shrink-0" /><span><b>Want an ERP or software built for your work?</b> Use the project enquiry form instead.</span><Icon name="arrow" size={15} className="ml-auto shrink-0" /></Link>
               <label className="block text-sm"><span className="mb-1 block font-medium text-slate-600">Your name <span className="text-red-500">*</span></span><input className="input" required maxLength={150} autoComplete="name" value={form.name} onChange={set("name")} /></label>
               <label className="block text-sm"><span className="mb-1 block font-medium text-slate-600">Email <span className="text-red-500">*</span></span><input className="input" type="email" required autoComplete="email" disabled={!!user} value={form.email} onChange={set("email")} /></label>
               <label className="block text-sm"><span className="mb-1 block font-medium text-slate-600">Phone</span><input className="input" type="tel" inputMode="tel" maxLength={14} autoComplete="tel" pattern={PHONE_PATTERN} title={PHONE_HINT} placeholder="9876543210" value={form.phone} onChange={set("phone")} /></label>

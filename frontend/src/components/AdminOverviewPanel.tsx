@@ -62,28 +62,24 @@ export default function AdminOverviewPanel({ platformAdmin = false }: { platform
       <article className="rounded-2xl border border-emerald-100 bg-emerald-50/70 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Fees collected</p><p className="mt-2 text-2xl font-semibold text-emerald-950">₹{Number(overview.analytics.fees.collected).toLocaleString("en-IN")}</p><p className="mt-1 text-xs text-emerald-800">of ₹{Number(overview.analytics.fees.invoiced).toLocaleString("en-IN")} invoiced</p></article>
       <article className="rounded-2xl border border-amber-100 bg-amber-50/70 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-amber-700">Average marks</p><p className="mt-2 text-2xl font-semibold text-amber-950">{overview.analytics.results.average_marks ?? "—"}</p><p className="mt-1 text-xs text-amber-800">Across published student results</p></article>
     </section>}
-    <div className="grid gap-4 xl:grid-cols-3">
-      {platformAdmin && <article className="portal-admin-card rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-        <div className="flex items-center justify-between"><div><p className="text-xs font-medium text-slate-500">Active schools</p><p className="mt-1 text-3xl font-semibold text-slate-900">{overview.school_count.toLocaleString()}</p></div><span className="grid h-11 w-11 place-items-center rounded-xl bg-indigo-50 text-indigo-700"><Icon name="school" /></span></div>
-        <Link href="/manage/schools" className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800">View schools <Icon name="arrow" size={13} /></Link>
-      </article>}
-      <article className="portal-admin-card rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <article className="portal-admin-card flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
         <div className="flex items-center justify-between"><div><p className="text-xs font-medium text-slate-500">Registered students</p><p className="mt-1 text-3xl font-semibold text-slate-900">{overview.students.total.toLocaleString()}</p></div><span className="grid h-11 w-11 place-items-center rounded-xl bg-emerald-50 text-emerald-700"><Icon name="student" /></span></div>
         <div className="mt-5 grid grid-cols-2 gap-2">{stat("Boys", overview.students.boys)}{stat("Girls", overview.students.girls)}{stat("Active", overview.students.active, "text-emerald-700")}{stat("Inactive", overview.students.inactive, "text-amber-700")}</div>
         <p className="mt-3 text-[11px] leading-5 text-slate-500">Inactive students need classroom placement and profile activation before they can sign in.</p>
         <p className="mt-3 text-[11px] text-slate-400">Other: {overview.students.other} · Not specified: {overview.students.unspecified}</p>
-        <Link href="/manage/students" className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800">View all students <Icon name="arrow" size={13} /></Link>
+        <Link href="/manage/students" className="mt-auto inline-flex items-center gap-1 pt-4 text-xs font-semibold text-indigo-600 hover:text-indigo-800">View all students <Icon name="arrow" size={13} /></Link>
       </article>
-      <article className="portal-admin-card rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+      <article className="portal-admin-card flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
         <div className="flex items-center justify-between"><div><p className="text-xs font-medium text-slate-500">Registered teachers</p><p className="mt-1 text-3xl font-semibold text-slate-900">{overview.teachers.total.toLocaleString()}</p></div><span className="grid h-11 w-11 place-items-center rounded-xl bg-sky-50 text-sky-700"><Icon name="teacher" /></span></div>
         <div className="mt-5 grid grid-cols-2 gap-2">{stat("Active", overview.teachers.active, "text-emerald-700")}{stat("Inactive", overview.teachers.inactive, "text-amber-700")}</div>
         <p className="mt-3 text-[11px] leading-5 text-slate-500">Inactive teachers need teaching assignments and profile activation before they can sign in.</p>
         <div className="mt-3 rounded-xl bg-indigo-50 px-3 py-2.5 text-xs text-indigo-800">Teacher applications pending <strong className="float-right">{overview.pending_registrations.teachers}</strong></div>
-        <Link href="/manage/teachers" className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800">View all teachers <Icon name="arrow" size={13} /></Link>
+        <Link href="/manage/teachers" className="mt-auto inline-flex items-center gap-1 pt-4 text-xs font-semibold text-indigo-600 hover:text-indigo-800">View all teachers <Icon name="arrow" size={13} /></Link>
       </article>
-      <article className="portal-admin-card rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+      <article className="portal-admin-card flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
         <p className="text-xs font-medium text-slate-500">School activity</p><div className="mt-4 grid grid-cols-2 gap-2">{stat("Academic years", overview.academics.academic_years)}{stat("Courses", overview.academics.courses)}{stat("Classrooms", overview.academics.classrooms)}{stat("Exams", overview.academics.exams)}{stat("Admit cards", overview.academics.admit_cards)}{stat("Published results", overview.academics.published_results)}</div>
-        <div className="mt-3 rounded-xl bg-amber-50 px-3 py-2.5 text-xs text-amber-800"><span>Applications waiting: {overview.pending_registrations.total}</span><span className="mt-1 block text-[10px]">Students {overview.pending_registrations.students} · Teachers {overview.pending_registrations.teachers}</span></div>
+        <div className="mt-auto pt-3"><div className="rounded-xl bg-amber-50 px-3 py-2.5 text-xs text-amber-800"><span>Applications waiting: {overview.pending_registrations.total}</span><span className="mt-1 block text-[10px]">Students {overview.pending_registrations.students} · Teachers {overview.pending_registrations.teachers}</span></div></div>
       </article>
     </div>
   </section>;

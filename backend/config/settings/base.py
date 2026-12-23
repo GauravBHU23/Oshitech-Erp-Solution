@@ -84,6 +84,7 @@ MIDDLEWARE = [
     # before this) is being retired in favor of waitress, which doesn't serve static
     # files on its own.
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    "apps.core.error_middleware.RequestIdMiddleware",
     "apps.core.middleware.NoStoreApiMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -202,6 +203,7 @@ REST_FRAMEWORK = {
         "stre_public_notices": "60/min",
         "stre_captcha": "60/min",
         "login": "10/min",
+        "admin_login_otp": "20/min",
         "login_captcha": "60/min",
         "logout": "60/min",
         "csrf_bootstrap": "120/min",
@@ -210,17 +212,25 @@ REST_FRAMEWORK = {
         "registration_create": "60/min",
         "verify": "30/min",
         "support": "10/hour",
+        "website_feedback": "5/hour",
         "live_chat_message": "30/min",
         "admin_email": "10/hour",
         "stre": "150/hour",
+        "stre_exam": "60/min",
+        "stre_submit": "10/min",
         "stre_webhook": "600/hour",
         # OTP endpoints are a classic bot/abuse target (email bombing, code brute-forcing)
         # and get their own tight budgets, separate from general STRE browsing traffic.
         "stre_otp_send": "5/hour",
+        # Recovery resends are already spaced by the OTP service's 60 second
+        # cooldown. Allow a few retries per address while keeping email abuse
+        # bounded; this scope is separate from registration OTP sends.
+        "stre_recovery_otp_send_v2": "10/hour",
         "stre_otp_verify": "10/min",
         # Candidate login (registration no. + DOB password) is a credential-guessing
         # target — same tight budget as the staff `login` scope.
         "stre_candidate_login": "10/min",
+        "stre_reset_confirm": "10/min",
         "registration_otp_send": "5/hour",
         "registration_otp_verify": "10/min",
     },
@@ -287,6 +297,8 @@ RELEASE_VERSION = (env("RELEASE_VERSION", "local") or "local").strip()[:80]
 
 # ---------- Celery ----------
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", "redis://localhost:6379/0")
+if os.name == "nt" and CELERY_BROKER_URL.startswith(("redis://localhost:", "redis://127.0.0.1:")):
+    CELERY_BROKER_TRANSPORT = "config.redis_compat:Transport"
 CELERY_RESULT_BACKEND = env("CELERY_RESULT_BACKEND", "redis://localhost:6379/1")
 CELERY_BEAT_SCHEDULE = {
     "stre-payment-sync-every-two-minutes": {

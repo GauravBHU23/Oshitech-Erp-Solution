@@ -1,4 +1,5 @@
 "use client";
+import HeroArtwork from "@/components/HeroArtwork";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, NGROK_SKIP_BROWSER_WARNING_HEADERS } from "@/lib/api";
@@ -170,12 +171,13 @@ export default function StreStatusPage() {
   return (
     <StreShell support={false} notices={false} wide>
       <section className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-xl shadow-slate-200/70">
-        <div className="relative isolate overflow-hidden bg-gradient-to-br from-[#171231] via-[#241b45] to-[#1a1033] px-5 py-9 text-white sm:px-8 sm:py-11">
+        <div className="illustrated-hero relative isolate overflow-hidden bg-gradient-to-br from-[#171231] via-[#241b45] to-[#1a1033] px-5 py-9 text-white sm:px-8 sm:py-11">
+          <HeroArtwork file="13-stre-icon-check-status" />
           <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-violet-500/25 blur-3xl" />
           <p className="relative text-[11px] font-bold uppercase tracking-[.2em] text-violet-200">Student Talent Recognition Exam</p>
           <h1 className="relative mt-3 max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl">Track your STRE registration</h1>
           <p className="relative mt-3 max-w-xl text-sm leading-6 text-slate-300 sm:text-base">Check your status, payment confirmation, and admit-card updates using your registration number and mobile number.</p>
-          <div className="relative mt-6 grid grid-cols-3 gap-2 text-xs sm:max-w-md">
+          <div className="hero-full relative mt-6 grid grid-cols-3 gap-2 text-xs sm:max-w-md">
             <div className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5 text-center"><Icon name="check" size={16} className="mx-auto text-violet-200" /><p className="mt-1 font-semibold">Status</p></div>
             <div className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5 text-center"><Icon name="wallet" size={16} className="mx-auto text-violet-200" /><p className="mt-1 font-semibold">Payment</p></div>
             <div className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5 text-center"><Icon name="ticket" size={16} className="mx-auto text-violet-200" /><p className="mt-1 font-semibold">Admit card</p></div>

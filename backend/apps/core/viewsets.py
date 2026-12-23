@@ -84,5 +84,6 @@ class TenantModelViewSet(viewsets.ModelViewSet):
         log_action(self.request, "delete", instance)
         try:
             instance.delete()
-        except ProtectedError:
-            raise ValidationError("This record is linked to records that must be retained.") from None
+        except ProtectedError as exc:
+            from apps.core.protected import protected_delete_message
+            raise ValidationError({"detail": protected_delete_message(exc.protected_objects)}) from None

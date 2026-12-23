@@ -172,3 +172,48 @@ class CommunicationRecipient(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("accounts_user.id", ondelete="CASCADE"))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class Mentor(Base, BaseModel):
+    """Mirrors Django's core.Mentor — About-page mentors managed by the Super Admin."""
+    __tablename__ = "core_mentor"
+
+    name: Mapped[str] = mapped_column(String(120))
+    designation: Mapped[str] = mapped_column(String(150), default="")
+    organization: Mapped[str] = mapped_column(String(150), default="")
+    domain: Mapped[str] = mapped_column(String(150), default="")
+    experience_years: Mapped[int] = mapped_column(SmallInteger, default=0)
+    bio: Mapped[str] = mapped_column(Text, default="")
+    photo: Mapped[str] = mapped_column(String(100), default="")
+    linkedin_url: Mapped[str] = mapped_column(String(200), default="")
+    display_order: Mapped[int] = mapped_column(SmallInteger, default=0)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class WebTeamMember(Base, BaseModel):
+    """Mirrors Django's core.WebTeamMember — public Web Team page, managed by the Super Admin."""
+    __tablename__ = "core_webteammember"
+
+    name: Mapped[str] = mapped_column(String(120))
+    role: Mapped[str] = mapped_column(String(120), default="")
+    group: Mapped[str] = mapped_column(String(20), default="developer")
+    organization: Mapped[str] = mapped_column(String(180), default="")
+    skills: Mapped[str] = mapped_column(String(300), default="")
+    photo: Mapped[str] = mapped_column(String(100), default="")
+    email: Mapped[str] = mapped_column(String(254), default="")
+    linkedin_url: Mapped[str] = mapped_column(String(200), default="")
+    github_url: Mapped[str] = mapped_column(String(200), default="")
+    portfolio_url: Mapped[str] = mapped_column(String(200), default="")
+    display_order: Mapped[int] = mapped_column(SmallInteger, default=0)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class WebsiteFeedback(Base, BaseModel):
+    """Mirrors Django's core.WebsiteFeedback — public website feedback shown as testimonials."""
+    __tablename__ = "core_websitefeedback"
+
+    name: Mapped[str] = mapped_column(String(80))
+    designation: Mapped[str] = mapped_column(String(100), default="")
+    rating: Mapped[int] = mapped_column(SmallInteger)
+    message: Mapped[str] = mapped_column(Text)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=True)

@@ -49,7 +49,7 @@ class RegistrationRequest(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    school_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("schools_school.id"))
+    school_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("schools_school.id"), nullable=True)
     role: Mapped[str] = mapped_column(String(20))
     email: Mapped[str] = mapped_column(String(254))
     first_name: Mapped[str] = mapped_column(String(150))
@@ -112,3 +112,24 @@ class BlacklistedToken(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     blacklisted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     token_id: Mapped[int] = mapped_column(ForeignKey("token_blacklist_outstandingtoken.id"), unique=True)
+
+
+class AdminLoginRecord(Base):
+    """Mirrors Django's accounts.AdminLoginRecord — one successful admin-portal sign-in."""
+    __tablename__ = "accounts_adminloginrecord"
+
+    id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("accounts_user.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    ip_address: Mapped[str | None] = mapped_column(String(39), nullable=True)
+    user_agent: Mapped[str] = mapped_column(String(400), default="")
+    browser: Mapped[str] = mapped_column(String(60), default="")
+    os: Mapped[str] = mapped_column(String(60), default="")
+    device: Mapped[str] = mapped_column(String(20), default="")
+    city: Mapped[str] = mapped_column(String(80), default="")
+    region: Mapped[str] = mapped_column(String(80), default="")
+    country: Mapped[str] = mapped_column(String(80), default="")
+
+    @property
+    def location(self) -> str:
+        return ", ".join(part for part in (self.city, self.region, self.country) if part)

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
+import AnimatedCount from "@/components/AnimatedCount";
 import { api } from "@/lib/api";
 
 type Overview = { schools: number; students: number; teachers: number; stre_registrations: number };
@@ -82,13 +83,13 @@ export default function PublicOverview() {
               return (
               <article
                 key={metric.key}
-                className={`community-stat ${metric.tone} relative isolate flex flex-col justify-between gap-4 overflow-hidden rounded-2xl border p-4 sm:gap-6 sm:p-6 motion-safe:transition-transform motion-safe:hover:-translate-y-1`}
+                className={`community-stat ${metric.tone} relative isolate flex flex-col justify-between gap-3 overflow-hidden rounded-2xl border p-4 sm:p-5 motion-safe:transition-transform motion-safe:hover:-translate-y-1`}
               >
                 <h3 className="text-xs font-semibold leading-5 sm:text-[15px]">{metric.label}</h3>
                 <div className="flex items-end justify-between gap-1">
                   <strong className="text-3xl leading-none font-bold tracking-tight tabular-nums sm:text-[2.625rem]"
                     style={count ? { fontSize: `min(2.625rem, 28cqw, ${100 / count.length}cqw)` } : undefined}>
-                    {count ?? <span className="inline-block h-8 w-12 animate-pulse rounded-md bg-slate-200" aria-label="Loading" />}
+                    {overview ? <AnimatedCount value={overview[metric.key]} /> : <span className="inline-block h-8 w-12 animate-pulse rounded-md bg-slate-200" aria-label="Loading" />}
                   </strong>
                   <svg aria-hidden="true" viewBox="0 0 98 84" className="w-[36%] max-w-20 shrink-0 sm:-mb-1 sm:-mt-4" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
                     {illustrations[metric.key]}

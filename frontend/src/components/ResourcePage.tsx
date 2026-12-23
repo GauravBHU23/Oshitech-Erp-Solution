@@ -77,7 +77,7 @@ function initialValues(fields: Field[], row: Row | null): Values {
         continue;
       }
       const raw = f.fromUser ? row.user?.[f.name] : row[f.name];
-      v[f.name] = f.type === "file" || f.type === "pdf" ? "" : f.type === "checkbox" ? !!raw : raw ?? "";
+      v[f.name] = f.type === "file" || f.type === "pdf" ? "" : f.type === "checkbox" ? !!raw : f.type === "json" ? JSON.stringify(raw ?? {}, null, 2) : raw ?? "";
     } else {
       v[f.name] = f.default ?? (f.type === "checkbox" ? false : "");
     }
@@ -96,7 +96,10 @@ function buildPayload(fields: Field[], values: Values, editing: boolean): Values
       continue;
     }
     if (f.type === "checkbox") p[f.name] = !!v;
-    else if (v === "" || v === undefined) {
+    else if (f.type === "json") {
+      try { p[f.name] = JSON.parse(v || "{}"); }
+      catch { throw new Error(`${f.label}: enter a valid JSON object.`); }
+    } else if (v === "" || v === undefined) {
       if (f.required || f.type === "text" || f.type === "textarea" || f.type === "email" || !f.type) {
         if (!(editing && f.type === "password")) p[f.name] = "";
       } else p[f.name] = null; // optional date/number/select khali = null
@@ -177,7 +180,7 @@ function FieldInput({
             </option>
           ))}
         </select>
-      ) : f.type === "textarea" ? (
+      ) : f.type === "textarea" || f.type === "json" ? (
         <textarea className="input" rows={3} value={value ?? ""} required={f.required} maxLength={5000} onChange={(e) => onChange(e.target.value)} {...aria} />
       ) : isPhone ? (
         <input
@@ -210,6 +213,7 @@ function FieldInput({
         />
       )}
       {!error && isPhone && <span className="mt-1 block text-[11px] text-slate-400">{landline ? "Mobile or landline with STD code" : "10-digit mobile number"}</span>}
+      {f.help && <span className="mt-1 block text-[11px] leading-4 text-slate-500">{f.help}</span>}
       {message}
     </label>
   );

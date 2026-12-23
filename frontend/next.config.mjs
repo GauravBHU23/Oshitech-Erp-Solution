@@ -23,7 +23,7 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://sdk.cashfree.com https://challenges.cloudflare.com",
   "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://*.cashfree.com https://*.ingest.sentry.io",
-  "frame-src https://api.razorpay.com https://checkout.razorpay.com https://*.cashfree.com https://challenges.cloudflare.com",
+  "frame-src https://api.razorpay.com https://checkout.razorpay.com https://*.cashfree.com https://challenges.cloudflare.com https://www.google.com https://maps.google.com",
   "worker-src 'self'",
   "manifest-src 'self'",
   "frame-ancestors 'none'",

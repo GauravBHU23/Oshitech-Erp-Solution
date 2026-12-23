@@ -174,3 +174,9 @@ export function loadCashfree(): Promise<boolean> {
     document.body.appendChild(script);
   });
 }
+
+/** Exam date with the admin's note, e.g. "31 Jan 2027 (Tentative)". Blank note → just the date. */
+export function streExamDateText(formattedDate: string, note?: string | null) {
+  const clean = (note ?? "").trim();
+  return clean ? `${formattedDate} (${clean})` : formattedDate;
+}

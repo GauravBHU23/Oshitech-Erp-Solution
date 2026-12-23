@@ -279,7 +279,7 @@ export default function LiveChatWidget() {
           aria-label="Live chat"
           className="fixed bottom-24 right-4 z-[90] flex h-[min(34rem,calc(100dvh-8rem))] w-[calc(100vw-2rem)] max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/20 sm:right-6"
         >
-          <header className="flex items-center justify-between bg-[#20274a] px-4 py-3.5 text-white">
+          <header className="light-hero flex items-center justify-between bg-indigo-600 px-4 py-3.5 text-white">
             <div className="flex items-center gap-3">
               <span className="grid h-10 w-10 place-items-center rounded-full bg-white/15" aria-hidden="true">
                 <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -392,7 +392,7 @@ export default function LiveChatWidget() {
         <button
           type="button"
           onClick={openChat}
-          className="fixed bottom-24 right-6 z-[90] grid h-12 w-12 place-items-center rounded-full bg-[#20274a] text-white shadow-lg shadow-indigo-950/25 transition hover:scale-105 hover:bg-indigo-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-800"
+          className="fixed bottom-24 right-6 z-[90] grid h-12 w-12 place-items-center rounded-full bg-indigo-600 text-white shadow-lg shadow-indigo-950/25 transition hover:scale-105 hover:bg-indigo-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-800"
           aria-label="Open live chat"
           title="Chat with our support team"
         >

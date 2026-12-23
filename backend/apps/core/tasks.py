@@ -42,9 +42,17 @@ def send_pending_student_parent_notification_emails():
             f"Open your Oshitech portal: {url}\n"
         )
         try:
+            from apps.stre.emails import render as render_email
+
+            html = render_email(
+                brand="erp", preheader=notification.title, badge="Notification", badge_color="#4f46e5",
+                title=notification.title, greeting=f"Hello {notification.user.first_name or 'there'},",
+                intro=notification.body or notification.title, cta=("Open your Oshitech portal", url),
+            )
             sent = send_mail(
                 subject=f"Oshitech: {notification.title}",
                 message=message,
+                html_message=html,
                 from_email=settings.DEFAULT_FROM_EMAIL,
                 recipient_list=[notification.user.email],
                 fail_silently=False,

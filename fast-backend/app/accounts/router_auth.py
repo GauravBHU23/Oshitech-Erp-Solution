@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.accounts import service
 from app.accounts.admin_mfa import verify_admin_factor
+from app.accounts.admin_login_otp import record_signin as record_admin_signin, requires_email_otp, serialize_record as serialize_login_record, start_challenge as start_admin_email_otp
 from app.accounts.models import RegistrationRequest, User
 from app.accounts.schemas import LoginIn, LoginOut, MeOut, MobileTokensOut, PasswordChangeIn, SessionInfoOut, UserOut
 from app.config import Settings, get_settings
@@ -109,9 +110,11 @@ async def login(
     existing = await service.get_user_by_email(db, email)
     invalid_credentials = ApiError(status.HTTP_401_UNAUTHORIZED, "Invalid email or password.")
 
-    if existing and payload.portal_role and existing.role != payload.portal_role:
-        await record_security_event(db, request, SECURITY_EVENT_LOGIN_FAILURE, email=email, user=existing, details={"reason": "portal_role_mismatch"})
-        raise invalid_credentials
+    if payload.portal_role and (existing is None or existing.role != payload.portal_role):
+        # Same reply for unknown and other-portal emails (never names the other portal) — mirrors Django.
+        from app.accounts.password_reset import no_account_message
+        await record_security_event(db, request, SECURITY_EVENT_LOGIN_FAILURE, email=email, user=existing, details={"reason": "portal_role_mismatch" if existing else "unknown_email"})
+        raise ApiError(status.HTTP_401_UNAUTHORIZED, no_account_message(payload.portal_role))
     if existing and service.is_locked(existing):
         await record_security_event(db, request, SECURITY_EVENT_ACCOUNT_LOCKED, email=email, user=existing, details={"reason": "already_locked"})
         raise ApiError(status.HTTP_423_LOCKED, "This account is temporarily locked. Please try again later.")
@@ -159,13 +162,26 @@ async def login(
             await record_security_event(db, request, SECURITY_EVENT_ACCOUNT_LOCKED, email=email, user=user, details={"reason": "mfa_failure_threshold"})
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"detail": "Enter a valid authenticator or recovery code.", "code": "admin_mfa_required"})
 
+    if requires_email_otp(user):
+        # Admin portal: password is right, now the emailed code is the second step.
+        return await start_admin_email_otp(request, user, settings)
     await service.reset_failed_logins(db, user)
+    return await complete_login(db, request, response, user, settings)
+
+
+async def complete_login(db: AsyncSession, request: Request, response: Response, user: User, settings: Settings):
+    """Issue the session after every check has passed (password, authenticator, email OTP)."""
     # Match Django: one active login per account across both API backends.
     await service.revoke_all_user_tokens(db, user)
     access, refresh, refresh_payload = await service.issue_session(db, user)
     _set_cookies(response, settings, access, refresh)
     tokens = MobileTokensOut(access=access, refresh=refresh) if _is_mobile_client(request) else None
-    return LoginOut(user=UserOut.model_validate(user), session=SessionInfoOut(**service.session_info(settings, refresh_payload)), tokens=tokens)
+    out = LoginOut(user=UserOut.model_validate(user), session=SessionInfoOut(**service.session_info(settings, refresh_payload)), tokens=tokens)
+    if requires_email_otp(user):
+        _record, previous = await record_admin_signin(db, request, user, settings)
+        await db.commit()
+        out.last_sign_in = serialize_login_record(previous)
+    return out
 
 
 @router.post("/refresh/")

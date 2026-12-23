@@ -98,6 +98,71 @@ export default function StreRegistrationsPage() {
   const act = (reg: Row, path: string, body: Record<string, unknown> = {}) =>
     api<Row>(`/stre/admin/registrations/${reg.id}/${path}/`, { method: "POST", body }).then((updated) => { if (selected?.id === reg.id) setSelected(updated); return updated; });
 
+  const toggleExamPortal = async () => {
+    const current = exams.find((x) => String(x.id) === exam);
+    if (!current) { toast.error("Please select an exam first."); return; }
+    const open = !current.online_exam_open;
+    if (!window.confirm(open
+      ? `Open the online exam portal for ${current.title}? Signed-in candidates can start the exam (within the exam date and time window).`
+      : `Close the online exam portal for ${current.title}? Candidates can still sign in, but nobody can start the exam. Candidates already writing the exam are not interrupted.`)) return;
+    setBusy("exam-portal");
+    try {
+      const updated = await api<Row>(`/stre/admin/exams/${exam}/`, { method: "PATCH", body: { online_exam_open: open } });
+      setExams((list) => list.map((x) => (String(x.id) === exam ? { ...x, online_exam_open: updated.online_exam_open } : x)));
+      toast.success(open ? "Online exam portal is now OPEN." : "Online exam portal is now CLOSED.");
+    } catch { /* api() shows the error toast */ } finally {
+      setBusy("");
+    }
+  };
+
+  const toggleAdmitCard = async () => {
+    const current = exams.find((x) => String(x.id) === exam);
+    if (!current) { toast.error("Please select an exam first."); return; }
+    const open = !current.admit_card_open;
+    if (!window.confirm(open
+      ? `Show the Admit Card link on the website for ${current.title}? It appears in the STRE menu, home page and About page.`
+      : `Hide the Admit Card link from the website for ${current.title}? It disappears from the menu, home page and About page.`)) return;
+    setBusy("admit-card");
+    try {
+      const updated = await api<Row>(`/stre/admin/exams/${exam}/`, { method: "PATCH", body: { admit_card_open: open } });
+      setExams((list) => list.map((x) => (String(x.id) === exam ? { ...x, admit_card_open: updated.admit_card_open } : x)));
+      toast.success(open ? "Admit Card link is now SHOWN on the website." : "Admit Card link is now HIDDEN from the website.");
+    } catch { /* api() shows the error toast */ } finally {
+      setBusy("");
+    }
+  };
+
+  const clearExamData = async () => {
+    const current = exams.find((x) => String(x.id) === exam);
+    if (!current) { toast.error("Please select an exam first."); return; }
+    const code = String(current.code);
+    const typed = window.prompt(`Clear ALL data for ${current.title} (${code})?\n\nThis permanently deletes every registration of this exam, with their payments record, admit cards, attendance, online exam answers, proctoring snapshots, results, feedback and support tickets. The exam itself, its slots and its question bank are kept.\n\nThis cannot be undone. Type the exam code ${code} to confirm:`);
+    if (typed === null) return;
+    if (typed.trim().toUpperCase() !== code.toUpperCase()) { toast.error(`Not cleared — you must type ${code}.`); return; }
+    setBusy("clear-exam");
+    try {
+      const res = await api<{ detail: string }>(`/stre/admin/exams/${exam}/clear-data/`, { method: "POST", body: { confirm: typed.trim() } });
+      toast.success(res.detail);
+      setSelected(null);
+      await load();
+    } catch { /* api() shows the error toast */ } finally {
+      setBusy("");
+    }
+  };
+
+  const bulkAction = async (key: string, path: string, body: Record<string, unknown>, confirmText: string) => {
+    if (!exam) { toast.error("Please select an exam first."); return; }
+    if (!window.confirm(confirmText)) return;
+    setBusy(key);
+    try {
+      const res = await api<{ detail: string }>(`/stre/admin/registrations/${path}/`, { method: "POST", body: { exam, ...body } });
+      toast.success(res.detail);
+      await load();
+    } catch { /* api() shows the error toast */ } finally {
+      setBusy("");
+    }
+  };
+
   const exportCsv = async () => {
     setBusy("export");
     try {
@@ -154,9 +219,73 @@ export default function StreRegistrationsPage() {
             Auto payment check ON{stats.last_payment_check ? ` · last ${new Date(stats.last_payment_check).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}` : ""}
           </span>
         )}
+        <button className="btn-ghost" disabled={!!busy} onClick={() => bulkAction("issue-all", "generate-admit-cards", { send: true }, "Issue admit cards for ALL paid candidates of this exam who don't have one yet, and email them? This may take a while.")}>{busy === "issue-all" ? <Spinner /> : <><Icon name="idcard" size={15} className="mr-2" />Issue all admit cards</>}</button>
         <button className="btn-ghost" disabled={!!busy} onClick={exportCsv}>{busy === "export" ? <Spinner /> : <><Icon name="download" size={15} className="mr-2" />Export Excel</>}</button>
         </div>
       </div>
+
+      {(() => {
+        const eligible = Number(stats?.login_eligible ?? 0);
+        const enabled = Number(stats?.login_enabled ?? 0);
+        const loginOn = eligible > 0 && enabled === eligible;
+        const loginPartial = enabled > 0 && !loginOn;
+        const current = exams.find((x) => String(x.id) === exam);
+        const portalOpen = !!current?.online_exam_open;
+        const admitOpen = !!current?.admit_card_open;
+        const Toggle = ({ on, disabled, loading, label, onClick }: { on: boolean; disabled: boolean; loading: boolean; label: string; onClick: () => void }) => (
+          <button type="button" disabled={disabled} onClick={onClick} className={`${on ? "btn-ghost" : "btn-primary"} shrink-0 whitespace-nowrap !py-2 text-xs`}>
+            {loading ? <Spinner /> : `Turn ${on ? "off" : "on"} ${label}`}
+          </button>
+        );
+        const Pill = ({ on, text }: { on: boolean; text: string }) => (
+          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${on ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>{text}</span>
+        );
+        return (
+          <section className="rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+            <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3">
+              <Icon name="shield" size={15} className="text-indigo-600" />
+              <h2 className="text-sm font-semibold text-slate-900">Exam access</h2>
+              <span className="text-xs text-slate-400">· separate switches for {current ? String(current.code) : "the selected exam"}</span>
+            </div>
+            <div className="grid divide-y divide-slate-100 md:grid-cols-3 md:divide-x md:divide-y-0">
+              <div className="flex items-start gap-4 p-5">
+                <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${loginOn || loginPartial ? "bg-emerald-50 text-emerald-600" : "bg-slate-100 text-slate-500"}`}><Icon name={loginOn || loginPartial ? "key" : "lock"} size={18} /></span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-slate-900">Candidate login</p>
+                    <Pill on={loginOn || loginPartial} text={eligible === 0 ? "No candidates" : loginOn ? "On" : loginPartial ? `On · ${enabled}/${eligible}` : "Off"} />
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">Lets paid candidates sign in. While off, the login page shows &ldquo;portal not open yet&rdquo;.</p>
+                </div>
+                <Toggle on={loginOn} disabled={!!busy || eligible === 0} loading={busy === "login-on" || busy === "login-off"} label="login"
+                  onClick={() => bulkAction(loginOn ? "login-off" : "login-on", "bulk-set-login", { enabled: !loginOn }, loginOn ? "Turn OFF candidate login for everyone in this exam?" : "Turn ON candidate login for all paid candidates of this exam?")} />
+              </div>
+              <div className="flex items-start gap-4 p-5">
+                <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${portalOpen ? "bg-emerald-50 text-emerald-600" : "bg-slate-100 text-slate-500"}`}><Icon name="exam" size={18} /></span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-slate-900">Online exam portal</p>
+                    <Pill on={portalOpen} text={portalOpen ? "Open" : "Closed"} />
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">Lets signed-in candidates start the exam, on the exam date and inside its time window.</p>
+                </div>
+                <Toggle on={portalOpen} disabled={!!busy || !current} loading={busy === "exam-portal"} label="exam portal" onClick={() => void toggleExamPortal()} />
+              </div>
+              <div className="flex items-start gap-4 p-5">
+                <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${admitOpen ? "bg-emerald-50 text-emerald-600" : "bg-slate-100 text-slate-500"}`}><Icon name="idcard" size={18} /></span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-slate-900">Admit card link</p>
+                    <Pill on={admitOpen} text={admitOpen ? "Shown" : "Hidden"} />
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">Shows &ldquo;Admit Card&rdquo; in the website menu, home page and About page.</p>
+                </div>
+                <Toggle on={admitOpen} disabled={!!busy || !current} loading={busy === "admit-card"} label="admit card" onClick={() => void toggleAdmitCard()} />
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       <StreEmailCenter exam={exam} paidCount={by.paid ?? 0} onChanged={load} />
 
@@ -229,6 +358,20 @@ export default function StreRegistrationsPage() {
 
       {data && data.count > 25 && (
         <div className="flex items-center justify-between text-sm"><span className="text-slate-500">Page {page} of {pages}</span><div className="flex gap-2"><button className="btn-ghost" disabled={!data.previous} onClick={() => setPage((p) => p - 1)}>Previous</button><button className="btn-ghost" disabled={!data.next} onClick={() => setPage((p) => p + 1)}>Next</button></div></div>
+      )}
+
+      {exam && (
+        <section className="mt-4 flex flex-wrap items-center gap-4 rounded-2xl border border-dashed border-red-200 bg-white p-5">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-red-50 text-red-600"><Icon name="trash" size={18} /></span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] font-bold uppercase tracking-[.14em] text-red-500">Danger zone</p>
+            <p className="text-sm font-semibold text-slate-900">Clear all data for this exam</p>
+            <p className="mt-0.5 text-xs leading-5 text-slate-500">Start fresh before the next exam. Deletes every registration with its attendance, answers, snapshots, results, feedback and support tickets. The exam, slots and question bank stay.</p>
+          </div>
+          <button className="resource-action-btn resource-action-btn--danger" disabled={!!busy} onClick={() => void clearExamData()}>
+            {busy === "clear-exam" ? <Spinner /> : "Clear all exam data"}
+          </button>
+        </section>
       )}
 
       {selected && (

@@ -127,6 +127,7 @@ async def create_teacher(
 async def public_teacher_directory(
     request: Request,
     params: PageParams = Depends(),
+    role: str = "",
     db: AsyncSession = Depends(get_db_session),
 ):
     """Matches PublicTeacherDirectoryView — AllowAny, no auth, 12/page."""
@@ -135,6 +136,8 @@ async def public_teacher_directory(
     rating_avg = func.avg(TeacherRating.rating)
     rating_count = func.count(func.distinct(TeacherRating.id))
     base_filters = (Teacher.is_active.is_(True), Teacher.is_public.is_(True), User.is_active.is_(True), School.is_active.is_(True))
+    if role == "teacher":
+        base_filters = (*base_filters, Teacher.is_mentor.is_(False))
 
     count_stmt = (
         select(func.count(Teacher.id))

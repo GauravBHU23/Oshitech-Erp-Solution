@@ -4,6 +4,8 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import Icon from "@/components/Icon";
 import { NGROK_SKIP_BROWSER_WARNING_HEADERS } from "@/lib/api";
+import SiteHeader from "@/components/SiteHeader";
+import MarketingFooter from "@/components/MarketingFooter";
 
 type Verification = {
   found: boolean;
@@ -30,13 +32,13 @@ export default function VerifyIdPage() {
   const reason = result?.status === "revoked" ? "This card has been revoked by the school." : "This card has expired or the holder is no longer active.";
 
   return (
-    <main className="verify-page relative flex min-h-screen items-center justify-center overflow-hidden bg-[#f6f7fb] px-5 py-12">
+    <><SiteHeader /><main className="verify-page relative flex min-h-[70vh] items-center justify-center overflow-hidden bg-[#f6f7fb] px-5 py-12">
       <div className="absolute -left-36 -top-40 h-[420px] w-[420px] rounded-full bg-indigo-200/40 blur-3xl" />
       <div className="absolute -bottom-40 -right-32 h-[420px] w-[420px] rounded-full bg-sky-100/80 blur-3xl" />
       
       <section className="verify-panel relative w-full max-w-md animate-rise-in rounded-[28px] border border-white bg-white/95 p-7 text-center shadow-xl shadow-slate-200/70 sm:p-9">
         <Link href="/" className="mx-auto inline-flex items-center gap-2">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-[#20274a] text-sm font-bold text-white">O</span>
+          <img src="/logo-oshitech-96.png" alt="Oshitech" className="h-9 w-9 shrink-0 rounded-full bg-white object-contain" />
           <span className="text-sm font-semibold text-slate-800">Oshitech <span className="font-normal text-slate-400">ERP</span></span>
         </Link>
         {loading ? (
@@ -73,6 +75,6 @@ export default function VerifyIdPage() {
         )}
         <p className="mt-7 border-t border-slate-100 pt-5 text-xs text-slate-400">Oshitech Education ERP <span className="px-1">·</span> Secure ID verification</p>
       </section>
-    </main>
+    </main><MarketingFooter /></>
   );
 }

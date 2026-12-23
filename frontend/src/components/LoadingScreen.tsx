@@ -4,7 +4,7 @@ export default function LoadingScreen() {
       <div className="absolute -left-32 -top-40 h-96 w-96 rounded-full bg-indigo-200/40 blur-3xl" />
       <div className="absolute -bottom-40 -right-28 h-96 w-96 rounded-full bg-sky-100/70 blur-3xl" />
       <section className="relative w-full max-w-md animate-rise-in rounded-[28px] border border-white bg-white/90 p-7 text-center shadow-xl shadow-slate-200/70 backdrop-blur sm:p-9">
-        <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[#20274a] text-2xl font-bold text-white shadow-lg shadow-indigo-200">O</div>
+        <img src="/logo-oshitech-96.png" alt="Oshitech" className="h-14 w-14 mx-auto shrink-0 rounded-full bg-white object-contain shadow-md" />
         <p className="mt-5 text-xs font-semibold uppercase tracking-[.2em] text-indigo-600">Oshitech Education ERP</p>
         <h1 className="mt-2 text-xl font-semibold tracking-tight text-slate-900">Getting your workspace ready</h1>
         <p className="mt-2 text-sm text-slate-500">Securely connecting to your school portal…</p>

@@ -50,16 +50,29 @@ describe("API requests", () => {
     );
   });
 
-  it("uses Retry-After when reporting a rate limit", async () => {
+  it("bounds registration uploads and never automatically repeats a timed-out submission", async () => {
+    document.cookie = "csrftoken=test; path=/";
+    const fetchMock = vi.fn().mockRejectedValue(Object.assign(new Error(), { name: "TimeoutError" }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await expect(api("/stre/register/", { method: "POST", body: new FormData(), silent: true }))
+        .rejects.toThrow("could not confirm submission");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][1].signal).toBeDefined();
+    } finally {
+      document.cookie = "csrftoken=; Max-Age=0; path=/";
+    }
+  });
+
+  it("reports a long Retry-After without sending an early retry", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response('{"detail":"Request was throttled."}', { status: 429, headers: { "Retry-After": "42" } }))
       .mockResolvedValueOnce(new Response('{"detail":"Request was throttled."}', { status: 429, headers: { "Retry-After": "42" } }));
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(api("/stre/public/")).rejects.toMatchObject({
       status: 429, retryAfterSeconds: 42, message: "We're seeing unusually high traffic right now. Please wait a moment and try again.",
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("shares the STRE details request and lets users retry after an error", async () => {

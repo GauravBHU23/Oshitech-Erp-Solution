@@ -3,18 +3,24 @@ import Image from "next/image";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth";
 import Icon from "@/components/Icon";
+import { isStreLinkVisible, useStreVisibility } from "@/lib/streVisibility";
 import MarketingFooter from "@/components/MarketingFooter";
 import SiteHeader from "@/components/SiteHeader";
 import PublicNoticeBoard from "@/components/PublicNoticeBoard";
+import WebsiteTestimonials from "@/components/WebsiteTestimonials";
 import PublicTicker from "@/components/PublicTicker";
 import PublicOverview from "@/components/PublicOverview";
 import WhatsAppFloatingButton from "@/components/WhatsAppFloatingButton";
 import LiveChatWidget from "@/components/LiveChatWidget";
 import { shortDate, usePublicNotices } from "@/lib/publicNotices";
+import { streExamDateText } from "@/lib/stre";
 
 
 export default function Home() {
   const { user } = useAuth();
+  const streVisibility = useStreVisibility();
+  const streServiceCount = 1 + Number(streVisibility.admitCard) + Number(streVisibility.result);
+  const streServiceCols = streServiceCount === 3 ? "md:grid-cols-3" : streServiceCount === 2 ? "md:grid-cols-2" : "";
   const noticeData = usePublicNotices();
   return <main className="home-page home-landing overflow-hidden bg-white text-slate-900">
     <SiteHeader />
@@ -30,7 +36,7 @@ export default function Home() {
           <h1 className="mx-auto mt-4 max-w-4xl text-[32px] font-semibold leading-[1.1] tracking-[-.04em] text-slate-900 sm:mt-6 sm:text-5xl lg:text-[50px] xl:text-[56px]">Every part of your school, <span className="home-hero__highlight bg-gradient-to-r from-indigo-700 via-sky-700 to-cyan-800 bg-clip-text text-transparent">working together.</span></h1>
           <p className="home-hero__description mx-auto mt-6 max-w-2xl text-sm leading-7 text-slate-700 sm:text-base">Bring academic setup, people, classes and examinations into one connected ERP. Give administrators, teachers and students a portal built around what they need to do.</p>
           <div className="mt-8 flex flex-wrap items-center justify-center lg:justify-start gap-3">
-            <Link href={user ? "/dashboard" : "/login"} className="home-hero__primary inline-flex items-center gap-2 rounded-xl bg-[#20274a] px-5 py-3 text-sm font-semibold text-white shadow-lg transition hover:-translate-y-0.5 hover:bg-indigo-700">{user ? "Go to your workspace" : "Sign in to your portal"}<Icon name="arrow" size={17} /></Link>
+            <Link href={user ? "/dashboard" : "/login"} className="home-hero__primary inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-lg transition hover:-translate-y-0.5 hover:bg-indigo-700">{user ? "Go to your workspace" : "Sign in to your portal"}<Icon name="arrow" size={17} /></Link>
             <a href="#get-started" className="home-hero__secondary rounded-xl border border-slate-300 bg-white/45 px-5 py-3 text-sm font-medium text-slate-700 backdrop-blur-sm transition hover:bg-white/75">Explore the platform</a>
           </div>
           <div className="home-hero__proof mt-8 flex flex-wrap justify-center lg:justify-start gap-x-5 gap-y-2 text-[11px] text-slate-700">
@@ -43,13 +49,13 @@ export default function Home() {
       </div>
     </section>
 
-    <section id="get-started" aria-label="Get started" className="mx-auto max-w-7xl scroll-mt-32 px-4 pt-10 sm:px-8 sm:pt-14">
+    <section id="get-started" aria-label="Get started" className="mx-auto max-w-[84rem] scroll-mt-32 px-4 pt-10 sm:px-8 sm:pt-14">
       <div className="grid gap-5 md:grid-cols-3">
         {[
-          { title: "Teacher", image: "02-role-teacher", href: "/register/teacher", action: "Apply as a teacher", tone: "bg-indigo-600", description: "Apply with your school code, subjects and qualifications." },
-          { title: "Student", image: "03-role-student", href: "/register/student", action: "Register as a student", tone: "bg-emerald-600", description: "Use your school code to submit a student application." },
+          { title: "Teacher", image: "02-role-teacher", href: "/register/teacher", action: "Apply as a teacher", tone: "bg-indigo-600", description: "Find your school by name, then add your subjects and qualifications." },
+          { title: "Student", image: "03-role-student", href: "/register/student", action: "Register as a student", tone: "bg-emerald-600", description: "Find your school by name and submit a student application." },
           { title: "STRE Exam", image: "04-role-stre-exam", href: "/stre", action: noticeData?.stre ? "Register for STRE" : "Explore STRE", tone: "bg-violet-600",
-            description: noticeData?.stre ? `Exam on ${shortDate(noticeData.stre.exam_date)} (tentative) · Registration closes ${shortDate(noticeData.stre.last_date)} · ${Number(noticeData.stre.fee) > 0 ? "₹" + Number(noticeData.stre.fee).toLocaleString("en-IN") : "Free"}` : "Student Talent Recognition Exam for Class 3 through post-graduation." },
+            description: noticeData?.stre ? `Exam on ${streExamDateText(shortDate(noticeData.stre.exam_date), noticeData.stre.exam_date_note)} · Registration closes ${shortDate(noticeData.stre.last_date)} · ${Number(noticeData.stre.fee) > 0 ? "₹" + Number(noticeData.stre.fee).toLocaleString("en-IN") : "Free"}` : "Student Talent Recognition Exam for Class 3 through post-graduation." },
         ].map((role) => (
           <Link key={role.href} href={role.href} className="public-info-card group flex flex-col overflow-hidden rounded-2xl border border-slate-200 shadow-sm transition-shadow first:[--card-hue:233] nth-2:[--card-hue:168] last:[--card-hue:42] hover:shadow-lg">
             <Image src={`/oshitech/${role.image}.svg`} alt="" width={800} height={600} className="aspect-[3/2] w-full object-cover" />
@@ -61,11 +67,28 @@ export default function Home() {
           </Link>
         ))}
       </div>
-      <nav aria-label="STRE exam services" className="mt-5 flex flex-wrap items-center justify-center gap-x-6 gap-y-3 rounded-2xl border border-slate-200 px-4 py-4 text-sm font-semibold">
-        <span className="text-slate-700">Already registered for STRE?</span>
-        <Link className="text-indigo-700 hover:underline" href="/stre/status">Check status</Link>
-        <Link className="text-indigo-700 hover:underline" href="/stre/admit-card">Admit card</Link>
-        <Link className="text-indigo-700 hover:underline" href="/stre/result">Results</Link>
+      <nav aria-labelledby="stre-services" className="mt-10">
+        <h2 id="stre-services" className="mb-5 text-center text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">Already registered for STRE?</h2>
+        <div className={`grid gap-5 ${streServiceCols}`}>
+          {[
+            { title: "Check status", image: "13-stre-icon-check-status", href: "/stre/status", action: "Track application", tone: "bg-blue-700", description: "Check your registration and payment status." },
+            { title: "Admit card", image: "14-stre-icon-admit-card", href: "/stre/admit-card", action: "Get admit card", tone: "bg-violet-700", description: "Download your admit card and review exam details." },
+            { title: "Results", image: "15-stre-icon-results", href: "/stre/result", action: "View results", tone: "bg-orange-700", description: "View your score once results are published." },
+          ].filter((service) => isStreLinkVisible(service.href, streVisibility)).map((service) => (
+            <Link key={service.href} href={service.href} className={`public-info-card group flex flex-col rounded-2xl border border-slate-200 p-5 shadow-sm transition-shadow ${streServiceCount === 1 ? "sm:flex-row sm:items-center sm:gap-6 sm:p-6" : ""} first:[--card-hue:207] [&:nth-child(2)]:[--card-hue:258] last:[--card-hue:35] hover:shadow-lg`}>
+              <div className={`mb-5 flex items-center gap-4 ${streServiceCount === 1 ? "sm:mb-0 sm:flex-1" : "md:flex-col md:items-start lg:flex-row lg:items-center"}`}>
+                <Image src={`/oshitech/${service.image}.svg`} width={80} height={80} alt="" className="w-16 shrink-0 xl:w-20" />
+                <div>
+                  <h3 className="text-xl font-semibold tracking-tight text-slate-900">{service.title}</h3>
+                  <p className="mt-1 text-sm leading-6 text-slate-600">{service.description}</p>
+                </div>
+              </div>
+              <span className={`mt-auto flex items-center justify-between gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-white ${service.tone} ${streServiceCount === 1 ? "sm:mt-0 sm:min-w-56 sm:shrink-0" : ""}`}>
+                {service.action}<Icon name="arrow" size={16} className="transition-transform group-hover:translate-x-1" />
+              </span>
+            </Link>
+          ))}
+        </div>
       </nav>
     </section>
 
@@ -93,6 +116,8 @@ export default function Home() {
         ))}
       </div>
     </div></section>
+
+    <WebsiteTestimonials />
 
     <section className="px-4 py-10 sm:px-8 sm:py-14">
       <div className="relative isolate mx-auto max-w-7xl overflow-hidden rounded-[28px] bg-[#3c328f] text-white md:grid md:items-center">

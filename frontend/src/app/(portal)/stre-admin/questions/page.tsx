@@ -8,7 +8,8 @@ import Modal from "@/components/Modal";
 import Spinner from "@/components/Spinner";
 
 type Option = { id?: string; text: string; is_correct: boolean; order: number };
-type Question = Row & { id: string; text: string; marks: string | number; order: number; is_active: boolean; options: Option[] };
+type Question = Row & { id: string; subject: string; class_band: string; section: string; text: string; marks: string | number; order: number; is_active: boolean; options: Option[] };
+type QuestionPayload = { subject: string; class_band: string; section: string; text: string; marks: string; order: string; is_active: boolean; options: Option[] };
 
 function emptyOptions(): Option[] {
   return [
@@ -21,7 +22,10 @@ function emptyOptions(): Option[] {
 
 function QuestionForm({
   initial, onSave, onCancel, busy,
-}: { initial?: Question; onSave: (data: { text: string; marks: string; order: string; is_active: boolean; options: Option[] }) => void; onCancel: () => void; busy: boolean }) {
+}: { initial?: Question; onSave: (data: QuestionPayload) => void; onCancel: () => void; busy: boolean }) {
+  const [subject, setSubject] = useState(initial?.subject ?? "");
+  const [classBand, setClassBand] = useState(initial?.class_band ?? "all");
+  const [section, setSection] = useState(initial?.section ?? "General");
   const [text, setText] = useState(initial?.text ?? "");
   const [marks, setMarks] = useState(String(initial?.marks ?? "1"));
   const [order, setOrder] = useState(String(initial?.order ?? "0"));
@@ -42,7 +46,7 @@ function QuestionForm({
     if (cleanOptions.some((o) => o.is_correct && !o.text)) return setError("The correct option cannot be blank.");
     if (cleanOptions.filter((o) => o.is_correct).length !== 1) return setError("Mark exactly one option as correct.");
     setError("");
-    onSave({ text: text.trim(), marks, order, is_active: isActive, options: cleanOptions.filter((o) => o.text) });
+    onSave({ subject: subject.trim(), class_band: classBand, section: section.trim() || "General", text: text.trim(), marks, order, is_active: isActive, options: cleanOptions.filter((o) => o.text) });
   };
 
   return (
@@ -51,6 +55,17 @@ function QuestionForm({
       <label className="block text-xs font-semibold text-slate-800">Question text<span className="text-red-500"> *</span>
         <textarea className="input mt-1.5" rows={2} value={text} onChange={(e) => setText(e.target.value)} />
       </label>
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block text-xs font-semibold text-slate-800">Subject (blank = all candidates)
+          <input className="input mt-1.5" maxLength={100} placeholder="e.g. Mathematics" value={subject} onChange={(e) => setSubject(e.target.value)} />
+        </label>
+        <label className="block text-xs font-semibold text-slate-800">Class band
+          <select className="input mt-1.5" value={classBand} onChange={(e) => setClassBand(e.target.value)}><option value="all">All classes</option><option value="3-5">Classes 3–5</option><option value="6-8">Classes 6–8</option><option value="9-12">Classes 9–12</option><option value="higher">Graduation / post-graduation</option></select>
+        </label>
+        <label className="block text-xs font-semibold text-slate-800">Section
+          <input className="input mt-1.5" maxLength={100} placeholder="e.g. Algebra" value={section} onChange={(e) => setSection(e.target.value)} />
+        </label>
+      </div>
       <div className="grid grid-cols-2 gap-3">
         <label className="block text-xs font-semibold text-slate-800">Marks
           <input className="input mt-1.5" type="number" step="0.5" min="0" value={marks} onChange={(e) => setMarks(e.target.value)} />
@@ -89,6 +104,10 @@ export default function StreQuestionsPage() {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Question | null>(null);
   const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importCheck, setImportCheck] = useState<{ total: number; valid: number; invalid: number; errors: string[]; preview: { question: string; subject?: string; class_band?: string; section?: string }[] } | null>(null);
 
   useEffect(() => {
     api<Paginated<Row>>("/stre/admin/exams/?page_size=200").then((d) => { setExams(d.results); if (d.results[0]) setExam(d.results[0].id); }).catch(() => {});
@@ -106,7 +125,7 @@ export default function StreQuestionsPage() {
   }, [exam]);
   useEffect(() => { void load(); }, [load]);
 
-  const save = async (payload: { text: string; marks: string; order: string; is_active: boolean; options: Option[] }) => {
+  const save = async (payload: QuestionPayload) => {
     setBusy(true);
     try {
       if (editing) {
@@ -126,6 +145,19 @@ export default function StreQuestionsPage() {
     }
   };
 
+  const runImport = async (dryRun: boolean) => {
+    if (!exam || !importFile) return;
+    setImportBusy(true);
+    try {
+      const form = new FormData();
+      form.set("exam", exam); form.set("file", importFile); form.set("dry_run", String(dryRun));
+      const result = await api<{ total: number; valid: number; invalid: number; errors: string[]; preview: { question: string; subject?: string; class_band?: string; section?: string }[]; imported?: number }>("/stre/admin/questions/import/", { method: "POST", body: form });
+      if (dryRun) setImportCheck(result);
+      else { toast.success(`${result.imported ?? 0} questions imported.`); setImporting(false); setImportFile(null); setImportCheck(null); await load(); }
+    } catch (e) { toast.error(e instanceof ApiError ? e.message : "Could not import questions."); }
+    finally { setImportBusy(false); }
+  };
+
   const remove = async (q: Question) => {
     if (!window.confirm(`Delete this question? "${q.text.slice(0, 60)}"`)) return;
     try {
@@ -137,7 +169,12 @@ export default function StreQuestionsPage() {
     }
   };
 
-  const totalMarks = data?.results.reduce((sum, q) => sum + Number(q.marks || 0), 0) ?? 0;
+  const bandSummary = Object.entries((data?.results ?? []).reduce<Record<string, { count: number; marks: number }>>((summary, question) => {
+    const band = question.class_band || "all";
+    const current = summary[band] ?? { count: 0, marks: 0 };
+    summary[band] = { count: current.count + 1, marks: current.marks + Number(question.marks || 0) };
+    return summary;
+  }, {}));
 
   return (
     <div className="space-y-5">
@@ -147,7 +184,10 @@ export default function StreQuestionsPage() {
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">Online Exam Question Bank</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">MCQ questions for the online exam. Candidates see them shuffled, with options shuffled too.</p>
         </div>
-        <button type="button" onClick={() => setAdding(true)} disabled={!exam} className="btn-primary"><Icon name="plus" size={16} className="mr-2" />Add question</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setImporting(true)} disabled={!exam} className="btn-ghost"><Icon name="download" size={16} className="mr-2" />Bulk upload</button>
+          <button type="button" onClick={() => setAdding(true)} disabled={!exam} className="btn-primary"><Icon name="plus" size={16} className="mr-2" />Add question</button>
+        </div>
       </div>
 
       {exams.length === 0 && <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No exam has been created yet. Go to <b>Exams & Fees</b> to create the exam, set the fee and open registration.</p>}
@@ -158,7 +198,7 @@ export default function StreQuestionsPage() {
             {exams.map((e) => <option key={e.id} value={e.id}>{e.title} ({e.code})</option>)}
           </select>
         </label>
-        {data && <p className="text-sm text-slate-500">{data.results.length} question{data.results.length === 1 ? "" : "s"} — {totalMarks} total marks</p>}
+        {data && <div className="flex flex-wrap gap-2 text-xs text-slate-600">{bandSummary.map(([band, summary]) => <span key={band} className="rounded-full bg-slate-100 px-3 py-1.5">{band === "all" ? "All classes" : band === "higher" ? "Graduation / PG" : `Classes ${band}`} · {summary.count} questions · {summary.marks} marks</span>)}</div>}
       </div>
 
       {!data ? (
@@ -171,6 +211,7 @@ export default function StreQuestionsPage() {
             <div key={q.id} className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
+                  <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-indigo-600">{q.subject || "All subjects"} · {q.class_band || "All classes"} · {q.section || "General"}</p>
                   <p className="text-sm font-medium text-slate-900">{i + 1}. {q.text}</p>
                   <p className="mt-1 text-xs text-slate-500">{q.marks} mark{Number(q.marks) === 1 ? "" : "s"} {!q.is_active && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-500">Inactive</span>}</p>
                   <ul className="mt-2 space-y-1">
@@ -192,6 +233,26 @@ export default function StreQuestionsPage() {
       {(adding || editing) && (
         <Modal title={editing ? "Edit question" : "Add question"} onClose={() => { setAdding(false); setEditing(null); }}>
           <QuestionForm key={editing?.id ?? "new"} initial={editing ?? undefined} busy={busy} onCancel={() => { setAdding(false); setEditing(null); }} onSave={save} />
+        </Modal>
+      )}
+      {importing && (
+        <Modal title="Bulk upload questions" onClose={() => { setImporting(false); setImportCheck(null); setImportFile(null); }}>
+          <div className="space-y-4 text-sm text-slate-700">
+            <p>Use one workbook for multiple subjects, class bands and sections. Leave <b>Subject</b> blank for shared questions and <b>Class Band</b> blank for all classes. Class bands: 3-5, 6-8, 9-12, higher. Each candidate gets their matching band. Required columns: Question, Option A–D, Correct Option (A–D). Section and Marks are optional.</p>
+            <a className="btn-ghost inline-flex" href={`/api/v1/stre/admin/questions/import-template/?exam=${exam}`}><Icon name="download" size={15} className="mr-2" />Download Excel template</a>
+            <label className="block text-xs font-semibold">Question workbook (.xlsx or .csv)
+              <input className="input mt-1.5" type="file" accept=".xlsx,.csv" onChange={(e) => { setImportFile(e.target.files?.[0] ?? null); setImportCheck(null); }} />
+            </label>
+            {importCheck && <div className={`rounded-xl border p-3 ${importCheck.invalid ? "border-amber-200 bg-amber-50" : "border-emerald-200 bg-emerald-50"}`}>
+              <p className="font-semibold">Preview: {importCheck.valid} valid of {importCheck.total} rows</p>
+              {importCheck.errors.length > 0 && <ul className="mt-2 max-h-32 list-disc overflow-auto pl-5 text-xs">{importCheck.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+              <ul className="mt-2 max-h-28 overflow-auto text-xs">{importCheck.preview.map((q, i) => <li key={i}>{q.subject || "All subjects"} · {q.class_band || "All classes"} · {q.section || "General"}: {q.question}</li>)}</ul>
+            </div>}
+            <div className="flex justify-end gap-2">
+              {importCheck && importCheck.valid > 0 && importCheck.invalid === 0 && <button type="button" disabled={importBusy} className="btn-primary" onClick={() => void runImport(false)}>{importBusy ? <Spinner /> : "Import all questions"}</button>}
+              <button type="button" disabled={!importFile || importBusy} className="btn-ghost" onClick={() => void runImport(true)}>{importBusy ? <Spinner /> : "Validate file"}</button>
+            </div>
+          </div>
         </Modal>
       )}
     </div>

@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import Icon from "@/components/Icon";
-import ThemeToggle from "@/components/ThemeToggle";
 import { api } from "@/lib/api";
+import SiteHeader from "@/components/SiteHeader";
+import MarketingFooter from "@/components/MarketingFooter";
 
 type TicketStatus = {
   id: string;
@@ -48,12 +49,11 @@ export default function SupportTicketTrackingPage() {
     dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata",
   }).format(new Date(value)) : "—";
 
-  return <main className="support-page min-h-screen bg-slate-50 px-4 py-10 sm:px-6 sm:py-16">
+  return <><SiteHeader /><main className="support-page min-h-[70vh] bg-slate-50 px-4 py-10 sm:px-6 sm:py-16">
     <section className="support-panel mx-auto max-w-2xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl shadow-slate-900/5">
-      <div className="bg-[#172238] px-6 py-7 text-white sm:px-9">
+      <div className="light-hero bg-[#172238] px-6 py-7 text-white sm:px-9">
         <div className="flex items-center justify-between">
           <Link href="/support" className="inline-flex items-center gap-2 text-xs font-medium text-slate-300 transition hover:text-white"><Icon name="arrow" className="rotate-180" size={14} />Support</Link>
-          <ThemeToggle />
         </div>
         <p className="mt-6 text-[10px] font-bold uppercase tracking-[.18em] text-cyan-200">Oshitech support</p>
         <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Track your request</h1>
@@ -75,5 +75,5 @@ export default function SupportTicketTrackingPage() {
         </> : null}
       </div>
     </section>
-  </main>;
+  </main><MarketingFooter /></>;
 }

@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { QRCodeSVG } from "qrcode.react";
+import PasswordInput from "@/components/PasswordInput";
 
 export default function AdminMfaSettings() {
   const { user } = useAuth();
@@ -67,13 +68,13 @@ export default function AdminMfaSettings() {
     <h2 className="font-semibold">Two-factor authentication</h2>
     {enabled === true && <p className="text-sm">Your authenticator is enabled.</p>}
     {enabled === false && <form onSubmit={(event) => void setup(event)} className="space-y-3">
-      <label className="block text-sm">Current password<input className="input mt-1" type="password" name="password" autoComplete="current-password" required /></label>
+      <label className="block text-sm">Current password<span className="block mt-1"><PasswordInput className="input" name="password" autoComplete="current-password" required /></span></label>
       {secret && <><p className="text-sm">Scan this QR code in Google Authenticator or Microsoft Authenticator. If scanning is unavailable, enter the setup key manually.</p><div className="inline-flex rounded-xl border border-slate-200 bg-white p-3"><QRCodeSVG value={qrValue} size={180} includeMargin aria-label="Authenticator setup QR code" /></div><code className="block break-all select-all text-sm">{secret}</code><label className="block text-sm">Authenticator code<input className="input mt-1" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required /></label></>}
       <button className="btn-primary" disabled={busy}>{secret ? "Enable two-factor authentication" : "Set up authenticator"}</button>
       {secret && <button type="button" className="btn-ghost ml-2" disabled={busy} onClick={() => setSecret("")}>Start over</button>}
     </form>}
     {!!codes.length && <div className="space-y-2"><p className="text-sm">Save these one-time recovery codes somewhere private. They are shown only now.</p><ul className="grid gap-1 font-mono text-sm sm:grid-cols-2">{codes.map((code) => <li key={code} className="select-all">{code}</li>)}</ul><button className="btn-ghost" onClick={() => setCodes([])}>I saved my recovery codes</button></div>}
-    {enabled === true && <div className="space-y-3 border-t border-slate-200 pt-4"><p className="text-sm text-slate-600">Lost your authenticator or used your recovery codes? Verify your password to manage 2FA.</p><input className="input" type="password" placeholder="Current password" autoComplete="current-password" value={managePassword} onChange={(event) => setManagePassword(event.target.value)} /><div className="flex flex-wrap gap-2"><form onSubmit={(event) => void regenerate(event)}><button className="btn-ghost" disabled={busy || !managePassword}>Regenerate recovery codes</button></form><form onSubmit={(event) => void disable(event)}><button className="rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50" disabled={busy || !managePassword}>Disable 2FA</button></form></div></div>}
+    {enabled === true && <div className="space-y-3 border-t border-slate-200 pt-4"><p className="text-sm text-slate-600">Lost your authenticator or used your recovery codes? Verify your password to manage 2FA.</p><PasswordInput className="input" placeholder="Current password" autoComplete="current-password" value={managePassword} onChange={(event) => setManagePassword(event.target.value)} /><div className="flex flex-wrap gap-2"><form onSubmit={(event) => void regenerate(event)}><button className="btn-ghost" disabled={busy || !managePassword}>Regenerate recovery codes</button></form><form onSubmit={(event) => void disable(event)}><button className="rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50" disabled={busy || !managePassword}>Disable 2FA</button></form></div></div>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
   </section>;
 }

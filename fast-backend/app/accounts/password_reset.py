@@ -25,6 +25,7 @@ from app.accounts.schemas import (
 from app.accounts.service import revoke_all_user_tokens
 from app.config import Settings, get_settings
 from app.core.audit import log_action
+from app.core.emails import logo_cell
 from app.core.deps import get_db_session
 from app.core.errors import ApiError
 from app.core.security.captcha import CaptchaError, check_captcha_and_turnstile
@@ -40,13 +41,23 @@ OTP_MINUTES = 10
 RESEND_SECONDS = 60
 MAX_PER_HOUR = 5
 MAX_ATTEMPTS = 5
-SENT = "If this email matches an account for this sign-in, a 6-digit code has been sent. Check your inbox (and Spam)."
-# Reset links stay scoped to the portal the user selected. Mismatches return
-# the same generic response as unknown emails so they reveal no account role.
+SENT = "A 6-digit code has been sent to your email. Check your inbox (and Spam)."
+# Mirrors Django: unknown and other-portal emails get the SAME "no account in
+# this portal" reply, which never names the portal that owns the address.
 PORTAL_ROLES = {
     "student": "student", "teacher": "teacher", "school-admin": "school_admin", "admin": "school_admin",
     "super-admin": "super_admin", "exam-controller": "exam_controller", "stre-admin": "stre_admin",
+    "accounts": "accountant", "parent": "parent",
 }
+PORTAL_LABELS = {
+    "student": "Student", "teacher": "Teacher", "school_admin": "School Admin", "super_admin": "Super Admin",
+    "exam_controller": "Exam Controller", "stre_admin": "STRE Exam", "accountant": "Accounts", "parent": "Parent",
+}
+
+
+def no_account_message(role):
+    label = PORTAL_LABELS.get(role)
+    return f"No account is linked to this email in the {label} portal. Use the portal for your account type." if label else "No account is linked to this email in this portal."
 ROLE_LABELS = {
     "super_admin": "Super Admin", "school_admin": "School Admin", "accountant": "Accounts Staff",
     "teacher": "Teacher", "student": "Student", "parent": "Parent",
@@ -79,7 +90,7 @@ def _email_html(name: str, code: str, account_email: str, portal_label: str) -> 
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="bg" style="background:#eef1f8"><tr><td align="center" style="padding:28px 12px">
 <table role="presentation" width="560" cellpadding="0" cellspacing="0" class="c" style="width:560px;max-width:560px;background:#fff;border-radius:22px;overflow:hidden;box-shadow:0 12px 40px rgba(15,23,42,.1)">
 <tr><td bgcolor="#172238" class="p" style="background:#172238;background-image:linear-gradient(135deg,#172238,#26386e);padding:26px 32px">
-<table role="presentation" cellpadding="0" cellspacing="0"><tr><td width="42" height="42" align="center" bgcolor="#6366f1" style="border-radius:12px;font:800 20px/42px {font};color:#fff">O</td>
+<table role="presentation" cellpadding="0" cellspacing="0"><tr>{logo_cell(42)}
 <td style="padding-left:12px"><div style="font:700 15px/20px {font};color:#fff">Oshitech</div><div style="font:500 10px/14px {font};letter-spacing:.18em;text-transform:uppercase;color:#94a3b8">Education ERP</div></td></tr></table></td></tr>
 <tr><td class="p" style="padding:30px 32px 8px"><h1 class="t" style="margin:0;font:700 24px/30px {font};color:#0f172a">Reset your password</h1>
 <p class="m" style="margin:14px 0 0;font:400 15px/24px {font};color:#334155">Hello {escape(name)},</p>
@@ -152,10 +163,8 @@ async def password_reset_request(
 
     user = (await db.execute(select(User).where(func.lower(User.email) == email))).scalar_one_or_none()
     role = PORTAL_ROLES.get(payload.portal.strip())
-    # A different-role account is treated exactly like an unknown address;
-    # never identify which other portal owns that email.
     if user is None or not user.is_active or role is None or user.role != role:
-        return accepted
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"email": no_account_message(role)})
 
     now = datetime.now(timezone.utc)
     recent = (

@@ -21,7 +21,7 @@ from app.core.deps import get_db_session
 from app.core.errors import ApiError
 from app.core.security.captcha import CaptchaError, check_captcha_and_turnstile
 from app.core.security.jwt import ALGORITHM
-from app.core.security.rate_limit import shared_ip_rate_limit
+from app.core.security.rate_limit import shared_school_limit
 from app.stre.models import StreExam, StreRegistration
 from app.stre.schemas import StreCandidateLoginIn, StreCandidateLoginOut, StreCandidateMeOut
 
@@ -79,14 +79,14 @@ async def get_current_candidate(
     if reg is None:
         raise ApiError(status.HTTP_401_UNAUTHORIZED, "Invalid session.")
     if not reg.login_enabled:
-        raise ApiError(status.HTTP_401_UNAUTHORIZED, "Portal login has been disabled for this registration. Contact the exam cell.")
+        raise ApiError(status.HTTP_401_UNAUTHORIZED, "The exam portal has been closed by the admin for this registration. Contact the STRE exam cell if you believe this is a mistake.")
     return reg
 
 
 @router.post(
     "/login/",
     response_model=StreCandidateLoginOut,
-    dependencies=[Depends(shared_ip_rate_limit(scope="stre_candidate_login", limit=10, window_seconds=60))],
+    dependencies=[Depends(shared_school_limit("stre_candidate_login", "registration_no", 10, 120))],
 )
 async def candidate_login(
     body: StreCandidateLoginIn,
@@ -116,7 +116,7 @@ async def candidate_login(
         )
         raise ApiError(status.HTTP_401_UNAUTHORIZED, "Invalid registration number or password.")
     if not reg.login_enabled:
-        raise ApiError(status.HTTP_403_FORBIDDEN, "Portal login is not enabled for this registration. Contact the exam cell.")
+        raise ApiError(status.HTTP_403_FORBIDDEN, {"detail": "The exam portal has not been opened by the admin yet. Please check back closer to your exam date, or contact the STRE exam cell if you believe this is a mistake.", "code": "portal_not_open"})
 
     token = _issue_token(reg, settings)
     _set_candidate_cookie(response, token, settings)

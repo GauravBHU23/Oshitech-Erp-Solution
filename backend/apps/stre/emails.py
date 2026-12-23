@@ -31,13 +31,30 @@ def _rows_html(rows):
     return "".join(out)
 
 
-def render(*, preheader, badge, badge_color, title, greeting, intro, highlight_label=None, highlight_value=None, rows=(), cta=None, note=None, custom_html=""):
-    """Ek hi premium layout sab STRE emails ke liye."""
+def logo_url():
+    return f"{getattr(settings, 'SITE_URL', 'https://oshitech.in').rstrip('/')}/logo-oshitech-256.png"
+
+
+def logo_cell(size=44):
+    """The Oshitech round logo on a white disc — used in every email header."""
+    return (f"<td width='{size}' height='{size}' align='center' bgcolor='#ffffff' style='width:{size}px;height:{size}px;border-radius:50%;background:#ffffff'>"
+            f"<img src='{escape(logo_url())}' width='{size - 6}' height='{size - 6}' alt='Oshitech' style='display:block;width:{size - 6}px;height:{size - 6}px;border:0;border-radius:50%'></td>")
+
+
+def render(*, preheader, badge, badge_color, title, greeting, intro, highlight_label=None, highlight_value=None, rows=(), cta=None, note=None, custom_html="", brand="stre"):
+    """Ek hi premium layout sab emails ke liye. brand="stre" for STRE mails, "erp" for Oshitech ERP mails."""
+    erp = brand == "erp"
+    brand_name = "Oshitech Education ERP" if erp else BRAND
+    head_title, head_sub = ("Oshitech", "Education ERP") if erp else ("STRE", "Student Talent Recognition Exam")
+    footer_reason = ("You received this email because of activity on your Oshitech account. Never share codes or links from this email with anyone."
+                     if erp else "You received this email because you registered for STRE. Please do not share your registration links with anyone.")
+    copyright_line = "&copy; Oshitech Education ERP" if erp else f"&copy; {BRAND} · Powered by Oshitech Education ERP"
+    intro_text = " ".join(str(part) for part in intro) if isinstance(intro, (list, tuple)) else str(intro)
     highlight = ""
     if highlight_value:
         highlight = (
             "<tr><td style='padding:0 32px 8px' class='px'>"
-            "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:#f5f3ff;border:1px solid #e0e7ff;border-radius:16px'>"
+            "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' class='hlbox' style='background:#f5f3ff;border:1px solid #e0e7ff;border-radius:16px'>"
             f"<tr><td align='center' style='padding:20px 16px'><div style='font:700 11px/14px Segoe UI,Roboto,Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#6d28d9'>{escape(highlight_label or '')}</div>"
             f"<div class='hl' style='margin-top:6px;font:800 30px/36px Segoe UI,Roboto,Arial,sans-serif;letter-spacing:.04em;color:#1e1b4b'>{escape(str(highlight_value))}</div></td></tr></table></td></tr>"
         )
@@ -94,6 +111,7 @@ def render(*, preheader, badge, badge_color, title, greeting, intro, highlight_l
     .container,.card{{background:#111c30!important}}
     .title,.row-value,.hl{{color:#f1f5f9!important}}
     .text,.row-label{{color:#cbd5e1!important}}
+    .hlbox{{background:#1e1b4b!important;border-color:#3730a3!important}}
   }}
 </style>
 </head>
@@ -106,8 +124,8 @@ def render(*, preheader, badge, badge_color, title, greeting, intro, highlight_l
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
         <td class="head-brand" style="vertical-align:middle">
           <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-            <td width="44" height="44" align="center" bgcolor="#ffffff" style="width:44px;height:44px;border-radius:12px;background:#ffffff;font:800 20px/44px Segoe UI,Roboto,Arial,sans-serif;color:#4338ca">S</td>
-            <td style="padding-left:12px"><div style="font:700 15px/20px Segoe UI,Roboto,Arial,sans-serif;color:#ffffff">STRE</div><div style="font:500 11px/16px Segoe UI,Roboto,Arial,sans-serif;color:#c7d2fe;letter-spacing:.06em">Student Talent Recognition Exam</div></td>
+            {logo_cell(44)}
+            <td style="padding-left:12px"><div style="font:700 15px/20px Segoe UI,Roboto,Arial,sans-serif;color:#ffffff">{head_title}</div><div style="font:500 11px/16px Segoe UI,Roboto,Arial,sans-serif;color:#c7d2fe;letter-spacing:.06em">{head_sub}</div></td>
           </tr></table>
         </td>
         <td class="head-badge" align="right" style="vertical-align:middle"><span style="display:inline-block;padding:6px 12px;border-radius:999px;background:{badge_color};font:700 11px/14px Segoe UI,Roboto,Arial,sans-serif;color:#ffffff;letter-spacing:.04em">{escape(badge)}</span></td>
@@ -116,17 +134,17 @@ def render(*, preheader, badge, badge_color, title, greeting, intro, highlight_l
     <tr><td class="card px" style="padding:30px 32px 10px">
       <h1 class="title" style="margin:0;font:700 26px/32px Segoe UI,Roboto,Arial,sans-serif;color:#0f172a">{escape(title)}</h1>
       <p class="text" style="margin:14px 0 0;font:400 15px/24px Segoe UI,Roboto,Arial,sans-serif;color:#334155">{escape(greeting)}</p>
-      <p class="text" style="margin:8px 0 18px;font:400 15px/24px Segoe UI,Roboto,Arial,sans-serif;color:#334155">{escape(intro)}</p>
+      <p class="text" style="margin:8px 0 18px;font:400 15px/24px Segoe UI,Roboto,Arial,sans-serif;color:#334155">{escape(intro_text)}</p>
     </td></tr>
     {highlight}{custom_html}{details}{button}{note_html}
     <tr><td class="px" style="padding:28px 32px 30px">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #eef0f6"><tr><td style="padding-top:18px;font:400 12px/19px Segoe UI,Roboto,Arial,sans-serif;color:#94a3b8">
-        Regards,<br><b style="color:#475569">{BRAND}</b><br>
-        You received this email because you registered for STRE. Please do not share your registration links with anyone.
+        Regards,<br><b style="color:#475569">{brand_name}</b><br>
+        {footer_reason}
       </td></tr></table>
     </td></tr>
   </table>
-  <div style="padding:16px 8px 0;font:400 11px/16px Segoe UI,Roboto,Arial,sans-serif;color:#94a3b8">&copy; {BRAND} · Powered by Oshitech Education ERP</div>
+  <div style="padding:16px 8px 0;font:400 11px/16px Segoe UI,Roboto,Arial,sans-serif;color:#94a3b8">{copyright_line}</div>
 </td></tr>
 </table>
 </body>
@@ -506,6 +524,7 @@ def send_otp(email, code, purpose="STRE registration"):
         [f"Your Oshitech ERP verification code is {code}.", f"It verifies your {purpose} email address.", "It is valid for 10 minutes. Do not share it with anyone."]
     )
     html = render(
+        brand="stre" if is_stre else "erp",
         preheader=f"Your {product} verification code is {code}",
         badge="Email verification", badge_color="#7c3aed",
         title="Verify your email", greeting="Hello,",

@@ -3,9 +3,47 @@
 @tailwind utilities;
 
 html { scroll-behavior: smooth; color-scheme: light; }
+.illustrated-hero[class] { display: grid; grid-template-columns: minmax(0, 1fr) 76px; column-gap: 12px; align-items: start; padding: 20px; }
+.illustrated-hero > .inline-flex { justify-self: start; width: fit-content; }
+.illustrated-hero > h1, .illustrated-hero > p { margin-top: 6px; }
+.illustrated-hero > .hero-full { margin-top: 12px; }
+.illustrated-hero > .hero-full:first-of-type { margin-top: 0; }
+.illustrated-hero > :not(.hero-artwork) { grid-column: 1; min-width: 0; }
+.illustrated-hero > p { grid-column: 1 / -1; }
+.illustrated-hero > .hero-full { grid-column: 1 / -1; }
+.illustrated-hero .hero-artwork { grid-column: 2; grid-row: 1 / span 2; width: 76px; height: 80px; margin: 0; align-self: center; }
+.illustrated-hero--exam .hero-artwork { grid-row: 2; }
+.illustrated-hero > h1 { font-size: clamp(1.45rem, 4vw, 2.25rem); line-height: 1.2; }
+.hero-artwork { width: 160px; height: 140px; margin: 0 auto; }
+@media (min-width: 768px) {
+  .illustrated-hero[class] { grid-template-columns: minmax(0, 1fr) 150px; column-gap: 24px; padding: 24px; }
+  .illustrated-hero > p { grid-column: 1; }
+  .illustrated-hero .hero-artwork { grid-row: 1 / span 3; width: 150px; height: 108px; }
+  .illustrated-hero--exam .hero-artwork { grid-row: 2 / span 2; }
+  .illustrated-hero--contact .hero-artwork { height: 108px; }
+}
+.illustrated-hero--contact[class] { padding: 0; }
+.contact-page > section:first-of-type { padding-block: 24px; }
+.illustrated-hero > .hero-full > div { padding: 8px 10px; }
+.illustrated-hero > .hero-full > div p { margin-top: 0; line-height: 1.4; }
+.illustrated-hero > a { margin-top: 10px; min-height: 32px; }
+.portal-art-light { display: block; }
+.portal-art-dark { display: none; }
+html[data-theme="dark"] .portal-art-light { display: none; }
+html[data-theme="dark"] .portal-art-dark { display: block; }
 html[data-theme="dark"] { color-scheme: dark; }
-body { @apply bg-[#f6f7fb] text-slate-800 antialiased; }
+body { @apply bg-[#f6f7fb] text-slate-800 antialiased; font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Noto Sans", Arial, sans-serif; font-size: 16px; line-height: 1.6; }
+.home-page :where(h1, h2, h3), .stre-page :where(h1, h2, h3) { text-wrap: balance; }
+.home-page :where(p, li), .stre-page :where(p, li) { line-height: 1.65; }
 ::selection { @apply bg-indigo-100 text-indigo-900; }
+.marketing-footer__compact ul:not(.social-icons) { margin-top: .75rem; }
+.marketing-footer__compact ul:not(.social-icons) li + li { margin-top: .45rem; }
+.marketing-footer__compact ul:not(.social-icons) li a { display: inline-block; padding-block: .1rem; font-size: .8125rem; line-height: 1.45; }
+.marketing-footer .marketing-footer__visitors .visitor-count-card { display: inline-flex; align-items: center; gap: .5rem; padding: .5rem .75rem; border: 1px solid #dfe5f2; background: #fff; box-shadow: none; }
+.marketing-footer__visitors .visitor-count-card__icon { width: 1.75rem; height: 1.75rem; }
+.marketing-footer__visitors .visitor-count-card > span:last-child { display: flex; align-items: center; gap: .5rem; }
+.marketing-footer__visitors .visitor-count-card > span:last-child > span { margin-top: 0; line-height: 1.4; }
+html[data-theme="dark"] .marketing-footer .marketing-footer__visitors .visitor-count-card { background: #172238; border-color: #334155; }
 :where(a, button, input, select, textarea):focus-visible { outline: 3px solid rgb(99 102 241 / 55%); outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
@@ -204,6 +242,14 @@ button:active:not(:disabled) { transform: translateY(0) scale(.97); transition-d
   .registration-approval-slip .registration-approval-decision { margin-top: 4mm !important; }
   .registration-approval-slip .registration-slip-footer { margin-top: 3mm !important; }
   .registration-slip-card { overflow: visible !important; border: 0 !important; box-shadow: none !important; }
+  /* One A4 page: remove (not just hide) everything except the slip and the boxes that hold it,
+     otherwise the invisible header/hero/success box still take space and push the slip to page 2. */
+  body:has(.registration-approval-slip) :not(:has(.registration-approval-slip)):not(.registration-approval-slip):not(.registration-approval-slip *) { display: none !important; }
+  body:has(.registration-approval-slip) :has(.registration-approval-slip) {
+    margin: 0 !important; padding: 0 !important; min-height: 0 !important; background: #fff !important;
+    border: 0 !important; box-shadow: none !important; transform: none !important;
+  }
+  .registration-slip-page .registration-approval-slip { break-inside: avoid; page-break-inside: avoid; zoom: 0.85; }
 }
 
 html[data-theme="dark"] body { background: #0b1220; color: #e2e8f0; }
@@ -1344,15 +1390,18 @@ html[data-theme="dark"] .public-info-card .text-fuchsia-700 { color: #f0abfc; }
 .public-info-card:nth-child(24n + 23) { --card-index: 22; }
 .public-info-card:nth-child(24n + 24) { --card-index: 23; }
 
+/* One calm look everywhere: white cards, slate border, indigo accent on hover (no rainbow tints). */
 html:not([data-theme="dark"]) .public-info-card {
-  background-color: hsl(var(--card-hue) 82% var(--card-light, 95%)) !important;
-  border-color: hsl(var(--card-hue) 48% 88%);
+  background-color: #fff !important;
+  border-color: rgb(226 232 240);
 }
+html:not([data-theme="dark"]) .public-info-card:is(a, button, details):hover { border-color: rgb(199 210 254); }
+html:not([data-theme="dark"]) .public-info-card .public-info-card { background-color: rgb(238 242 255) !important; border-color: rgb(224 231 255); }
 html:not([data-theme="dark"]) .public-info-card .text-slate-500,
 html:not([data-theme="dark"]) .public-info-card .text-slate-400 { color: #475569; }
 html[data-theme="dark"] .public-info-card {
-  background-color: hsl(var(--card-hue) 35% 18%) !important;
-  border-color: hsl(var(--card-hue) 28% 30%);
+  background-color: rgb(15 23 42) !important;
+  border-color: rgb(51 65 85);
 }
 
 /* STRE: email OTP + captcha (dark mode) */
@@ -1480,3 +1529,74 @@ html[data-theme="dark"] [class~="bg-white"][class*="text-[#"]:hover { background
 
 html:not([data-theme="dark"]) .teacher-directory-empty { background-color: #f0fdfa; }
 html:not([data-theme="dark"]) .marketing-footer__notice { background-color: #fffbeb; }
+
+/* Light/dark illustration pairs */
+.art-dark { display: none; }
+html[data-theme="dark"] .art-light { display: none; }
+html[data-theme="dark"] .art-dark { display: block; }
+
+/* Dark hero cards turn light in light mode (contact, registrations, STRE). Dark mode keeps the navy look. */
+html:not([data-theme="dark"]) :is(.light-hero, .illustrated-hero) {
+  background: linear-gradient(135deg, #e0e7ff 0%, #ede9fe 50%, #e0f2fe 100%) !important;
+  color: #0f172a !important;
+  border: 1px solid rgb(199 210 254);
+}
+html:not([data-theme="dark"]) :is(.light-hero, .illustrated-hero) :is(.text-white, h1, h2):not([class*="bg-indigo-"], [class*="bg-emerald-"], [class*="bg-violet-"], [class*="bg-blue-"], [class*="bg-rose-"], [class*="bg-amber-"], [class*="bg-slate-9"], [class*="bg-gradient-"]) { color: #0f172a !important; }
+html:not([data-theme="dark"]) :is(.light-hero, .illustrated-hero) :is(.text-slate-200, .text-slate-300, .text-slate-400, .text-white\/70, .text-white\/80, .text-white\/60) { color: #475569 !important; }
+html:not([data-theme="dark"]) :is(.light-hero, .illustrated-hero) :is(.text-indigo-100, .text-indigo-200, .text-indigo-300, .text-emerald-100, .text-emerald-200, .text-emerald-300, .text-violet-100, .text-violet-200, .text-violet-300, .text-sky-200, .text-sky-300, .text-cyan-200, .text-cyan-300) { color: #4338ca !important; }
+html:not([data-theme="dark"]) :is(.light-hero, .illustrated-hero) [class*="bg-white/"] { background-color: rgb(255 255 255 / 85%) !important; }
+html:not([data-theme="dark"]) :is(.light-hero, .illustrated-hero) [class*="border-white/"], html:not([data-theme="dark"]) :is(.light-hero, .illustrated-hero) [class*="border-indigo-200/"] { border-color: rgb(199 210 254) !important; }
+html:not([data-theme="dark"]) :is(.light-hero, .illustrated-hero) [class*="blur-3xl"] { opacity: .35; }
+html:not([data-theme="dark"]) :is(.light-hero, .illustrated-hero) [class*="bg-[#1c2942]"] { background-color: #fff !important; border-color: rgb(199 210 254) !important; }
+html:not([data-theme="dark"]) :is(.light-hero, .illustrated-hero) [class*="bg-[#1c2942]"]:hover { background-color: #eef2ff !important; }
+html:not([data-theme="dark"]) :is(.light-hero, .illustrated-hero) .text-slate-300 svg { color: #4f46e5; }
+html:not([data-theme="dark"]) .light-hero .illustrated-hero { background: none !important; border: 0 !important; }
+html:not([data-theme="dark"]) :is(.light-hero, .illustrated-hero) :is(.btn-primary, .btn-primary *, [class*="bg-indigo-6"], [class*="bg-indigo-6"] *, [class*="bg-emerald-6"], [class*="bg-emerald-6"] *, [class*="bg-violet-6"], [class*="bg-violet-6"] *) { color: #fff !important; }
+
+/* Premium teacher card — dark theme */
+html[data-theme="dark"] .teacher-premium-card { background: #0f172a; border-color: rgb(51 65 85); }
+html[data-theme="dark"] .teacher-premium-card > div:first-child { background-image: linear-gradient(135deg, #1e1b4b, #172554 55%, #0c4a6e); }
+html[data-theme="dark"] .teacher-premium-card [class*="ring-white"] { --tw-ring-color: #0f172a; }
+html[data-theme="dark"] .teacher-premium-card :is(h3, .text-slate-900, .text-slate-700) { color: #f1f5f9; }
+html[data-theme="dark"] .teacher-premium-card :is(.text-slate-600, .text-slate-500) { color: #94a3b8; }
+html[data-theme="dark"] .teacher-premium-card .bg-slate-50 { background: #1e293b; --tw-ring-color: rgb(51 65 85); }
+html[data-theme="dark"] .teacher-premium-card [class*="from-slate-50"] { background-image: none; background: #111c33; --tw-ring-color: rgb(51 65 85); }
+html[data-theme="dark"] .teacher-premium-card .bg-white, html[data-theme="dark"] .teacher-premium-card [class*="bg-white/"] { background: #1e293b; color: #c7d2fe; --tw-ring-color: rgb(67 56 202 / .5); }
+html[data-theme="dark"] .stre-about-nav { background: rgb(2 6 23 / 85%); border-color: rgb(30 41 59); }
+html[data-theme="dark"] .stre-about-nav a { background: #0f172a; border-color: rgb(51 65 85); color: #e2e8f0; }
+html[data-theme="dark"] .stre-about-nav a span { background: #1e1b4b; color: #a5b4fc; }
+
+/* About page: every section lines up with the 1184px gallery/hero width */
+.about-page :is(.max-w-7xl, .max-w-6xl) { max-width: 1184px; }
+/* Demo page: tighter product preview */
+.demo-compact .home-preview > .grid { min-height: 0 !important; }
+@media (min-width: 640px) {
+  .demo-compact #home-preview-panel { padding: 1rem 1.25rem; }
+  .demo-compact .home-preview__card { padding: .75rem !important; }
+  .demo-compact .home-preview__card h3, .demo-compact .home-preview__card > div:nth-child(2) { margin-top: .5rem; }
+  .demo-compact .home-preview__workflow { padding: .75rem !important; }
+}
+
+/* Website testimonials: auto-scrolling marquee, pauses on hover/focus */
+@keyframes testimonial-scroll { from { transform: translateX(0); } to { transform: translateX(calc(-50% - .5rem)); } }
+.testimonial-marquee__track--animate { animation: testimonial-scroll linear infinite; }
+.testimonial-marquee:hover .testimonial-marquee__track--animate,
+.testimonial-marquee:focus-within .testimonial-marquee__track--animate { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .testimonial-marquee { overflow-x: auto; }
+  .testimonial-marquee__track--animate { animation: none; }
+}
+html[data-theme="dark"] .testimonial-card { background: #0f172a; border-color: rgb(51 65 85); }
+html[data-theme="dark"] .testimonial-card :is(.text-slate-700, .text-slate-900) { color: #e2e8f0; }
+html[data-theme="dark"] .testimonial-card .border-slate-100 { border-color: rgb(30 41 59); }
+html[data-theme="dark"] .testimonial-card .bg-indigo-50 { background: #1e1b4b; color: #c7d2fe; }
+
+/* Short public pages: keep the footer at the bottom of the screen instead of floating up with blank space below. */
+:is(body, body *):has(> .marketing-footer) { min-height: 100dvh; display: flex; flex-direction: column; }
+:is(body, body *):has(> .marketing-footer) > .marketing-footer { margin-top: auto; }
+
+/* Mobile menu sections (Product, Teacher…) as tappable cards — dark theme */
+html[data-theme="dark"] .site-mobile-menu .mobile-menu-section { background-color: #15213a !important; border-color: rgb(148 163 184 / 20%) !important; }
+html[data-theme="dark"] .site-mobile-menu .mobile-menu-section > summary .text-slate-800 { color: #f1f5f9 !important; }
+html[data-theme="dark"] .site-mobile-menu .mobile-menu-section > div { background-color: #111c30 !important; border-color: rgb(148 163 184 / 15%) !important; }
+html[data-theme="dark"] .site-mobile-menu .mobile-menu-section > summary.bg-indigo-600 { color: #fff !important; }

@@ -6,6 +6,7 @@ import Icon from "@/components/Icon";
 export type StreResultData = {
   roll_no: string; registration_no: string; full_name: string; exam_title: string; exam_date: string; total_marks: number;
   marks: number | null; is_absent: boolean; rank: number | null; percentage: number | null; award: string; candidates: number;
+  correct_answers?: number | null; wrong_answers?: number | null; unanswered_answers?: number | null; accuracy?: number | null;
   father_name?: string; school_name?: string; class_level?: string; subject?: string; certificate_code?: string; published_at?: string;
 };
 
@@ -32,6 +33,9 @@ export default function ResultCard({ r }: { r: StreResultData }) {
             ))}
           </div>
         )}
+        {!r.is_absent && r.correct_answers != null && <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[["Correct", r.correct_answers], ["Wrong", r.wrong_answers ?? 0], ["Unanswered", r.unanswered_answers ?? 0], ["Accuracy", r.accuracy != null ? `${r.accuracy}%` : "—"]].map(([label, value]) => <div key={String(label)} className="rounded-xl border border-indigo-100 bg-indigo-50/60 p-3"><p className="text-[10px] font-semibold uppercase tracking-wide text-indigo-700">{label}</p><p className="mt-1 text-lg font-bold text-slate-900">{value}</p></div>)}
+        </div>}
         {r.award && (
           <div className={`flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center ${merit ? "border-amber-200 bg-amber-50" : "border-indigo-200 bg-indigo-50"}`}>
             <span className={`grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-white ${merit ? "bg-amber-500" : "bg-indigo-600"}`}><Icon name="award" size={24} /></span>

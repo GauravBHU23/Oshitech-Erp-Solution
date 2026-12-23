@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { shortDate, usePublicNotices } from "@/lib/publicNotices";
 import Icon from "@/components/Icon";
 import NoticeNewBadge from "@/components/NoticeNewBadge";
+import { streExamDateText } from "@/lib/stre";
 
 const capitalizeWords = (text: string) =>
   text.replace(/(^|[^\p{L}\p{M}]+)(\p{L})/gu, (_match, separator: string, letter: string) => `${separator}${letter.toLocaleUpperCase("en-IN")}`);
@@ -14,8 +15,8 @@ export default function PublicTicker() {
   const viewportRef = useRef<HTMLDivElement>(null);
   const groupRef = useRef<HTMLDivElement>(null);
   const [animation, setAnimation] = useState({ shift: "-100vw", duration: "20s" });
-  const items: { key: string; text: string; href: string; publishOn?: string }[] = [];
-  if (data?.stre) items.push({ key: "stre", text: `STRE registration open — exam ${shortDate(data.stre.exam_date)}, last date ${shortDate(data.stre.last_date)}. Register now →`, href: "/stre" });
+  const items: { key: string; text: string; href: string; publishOn?: string; isNew?: boolean }[] = [];
+  if (data?.stre) items.push({ key: "stre", text: `STRE registration open — exam ${streExamDateText(shortDate(data.stre.exam_date), data.stre.exam_date_note)}, last date ${shortDate(data.stre.last_date)}. Register now →`, href: "/stre", isNew: true });
   (data?.stre_notices ?? []).forEach((n) => items.push({ key: `stre-${n.id}`, text: `STRE: ${n.is_pinned ? "📌 " : ""}${n.title} →`, href: "/stre", publishOn: n.publish_on }));
   (data?.notices ?? []).forEach((n) => items.push({ key: n.id, text: `${n.is_pinned ? "📌 " : ""}${n.title}${n.event_date ? ` (${shortDate(n.event_date)})` : ""} — ${n.school}`, href: "/notices", publishOn: n.publish_on }));
   // Don't show temporary copy while the API is loading; it gets replaced by
@@ -29,7 +30,7 @@ export default function PublicTicker() {
     return true;
   });
   const extraAnnouncements = [
-    { key: "reg", text: "Student & teacher applications are open for schools on Oshitech ERP →", href: "/register/student" },
+    { key: "reg", text: "Student & teacher applications are open for schools on Oshitech ERP →", href: "/register/student", isNew: true },
     { key: "stre-status", text: "STRE Student Talent Recognition Exam: check registration & admit card status →", href: "/stre/status" },
   ];
   if (data) {
@@ -73,7 +74,7 @@ export default function PublicTicker() {
           <div className="public-ticker__group" ref={groupRef}>
             {uniqueItems.map((item) => (
               <Link key={item.key} href={item.href} className="public-ticker__item">
-                <span className="public-ticker__dot" /><NoticeNewBadge publishOn={item.publishOn} />{capitalizeWords(item.text)}
+                <span className="public-ticker__dot" /><NoticeNewBadge publishOn={item.publishOn} force={item.isNew} />{capitalizeWords(item.text)}
               </Link>
             ))}
           </div>

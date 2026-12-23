@@ -102,6 +102,22 @@ async def result_save(request: Request, current: AuthenticatedUser = Depends(get
     return {"saved": saved, "detail": f"Marks saved for {saved} candidate(s)."}
 
 
+@router.delete("/admin/results/{registration_id}/", status_code=status.HTTP_204_NO_CONTENT)
+async def result_delete(request: Request, registration_id: uuid.UUID, current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session)):
+    _require_admin(current)
+    result = (await db.execute(select(StreResult).where(StreResult.registration_id == registration_id))).scalar_one_or_none()
+    if result is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "Not found.")
+    reg = await db.get(StreRegistration, registration_id)
+    exam = await db.get(StreExam, result.exam_id)
+    await log_action(db, request, "stre_result_deleted", user_id=current.user.id, model_name="StreRegistration", object_id=registration_id,
+                     changes={"exam": exam.code if exam else "", "registration_no": reg.registration_no if reg else ""})
+    await db.delete(result)
+    await db.flush()
+    if exam is not None:
+        await recompute_ranks(db, exam)
+
+
 def _read_table(filename: str, raw: bytes) -> list[list]:
     name = (filename or "").lower()
     if len(raw) > 5 * 1024 * 1024:

@@ -2,6 +2,7 @@ import csv
 import datetime
 import logging
 import re
+from io import BytesIO
 
 from django.conf import settings
 from django.core.cache import cache
@@ -22,15 +23,16 @@ from apps.accounts.authentication import OptionalCookieJWTAuthentication
 
 from apps.core.audit import get_client_ip, log_action
 from apps.core.roles import Role
-from apps.core.throttles import AtomicScopedRateThrottle
+from apps.core.throttles import SharedNetworkThrottle, AtomicScopedRateThrottle
 
 from . import emails, payments, question_import, security
-from .pdf import create_admit_card_pdf, create_question_paper_pdf, create_registration_pdf
+from .pdf import create_admit_card_pdf, create_attendance_sheet_pdf, create_question_paper_pdf, create_registration_pdf
 from .models import (
     StreEmailLog,
     StreExam,
     StreExamAnswer,
     StreExamSession,
+    StreExamAttendance,
     StreProctorSnapshot,
     StreExamSlot,
     StreFeedback,
@@ -38,6 +40,7 @@ from .models import (
     StreQuestion,
     StreQuestionOption,
     StreRegistration,
+    StreResult,
     StreSubject,
     StreSupportTicket,
     class_level_label,
@@ -46,6 +49,7 @@ from .serializers import (
     StreSnapshotUploadSerializer,
     INTEREST_OPTIONS,
     StreEmailLogSerializer,
+    StreExamCandidateSerializer,
     StreExamStateSerializer,
     StreFeedbackAdminSerializer,
     StreFeedbackSerializer,
@@ -88,13 +92,14 @@ class CashfreeWebhookThrottle(AtomicScopedRateThrottle):
     scope = "stre_webhook"
 
 
-class StreOtpSendThrottle(AtomicScopedRateThrottle):
+class StreOtpSendThrottle(SharedNetworkThrottle):
     """Own (tight) budget, separate from the general `stre` scope — an OTP-send endpoint
     is a classic email-bombing target and must not share headroom with ordinary browsing."""
     scope = "stre_otp_send"
+    network_rate = "60/hour"
 
 
-class StreOtpVerifyThrottle(AtomicScopedRateThrottle):
+class StreOtpVerifyThrottle(SharedNetworkThrottle):
     """Own (tight) budget — guards against brute-forcing the 6-digit OTP code by request
     volume, on top of security.verify_otp()'s own per-code OTP_MAX_ATTEMPTS limit."""
     scope = "stre_otp_verify"
@@ -200,8 +205,24 @@ class PublicInfoView(APIView):
         return Response({
             **data,
             "results_published": StreExam.objects.filter(results_published=True).exists(),
+            **self._live_switches(),
             "payment": self._payment_data(),
         })
+
+    @staticmethod
+    def _live_switches():
+        """Admin switches read live (not cached) so the public menu hides/shows them at once."""
+        exam = current_exam()
+        if exam is None:
+            return {"candidate_login_open": False, "admit_card_open": False}
+        regs = StreRegistration.objects.filter(exam=exam)
+        return {
+            "candidate_login_open": regs.filter(
+                login_enabled=True,
+                status__in=[StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED],
+            ).exists(),
+            "admit_card_open": exam.admit_card_open,
+        }
 
     @staticmethod
     def _cached_payload():
@@ -211,7 +232,7 @@ class PublicInfoView(APIView):
         )
         return {
             "exam": None if exam is None else {
-                "title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "exam_time": exam.exam_time,
+                "title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "exam_date_note": exam.exam_date_note, "exam_time": exam.exam_time,
                 "last_date": exam.last_date, "fee": exam.fee, "venue": exam.venue, "instructions": exam.instructions,
                 "online_window_start": exam.online_window_start, "online_window_end": exam.online_window_end,
             },
@@ -257,7 +278,15 @@ class RegisterView(APIView):
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
             reg = serializer.save()
-        emails.send_registration_received(reg)
+            entry = StreEmailLog.objects.create(
+                registration=reg, kind=StreEmailLog.Kind.REGISTRATION, to_email=reg.email,
+            )
+        if getattr(settings, "STRE_EMAIL_SYNC", False):
+            run_email_job([entry.pk])
+        else:
+            # The candidate's application is valid even if the broker is down.
+            # run_email_job records failed dispatches for the admin to retry.
+            transaction.on_commit(lambda: run_email_job([entry.pk]), robust=True)
         if reg.is_paid:  # free exam: paid status aur roll number only
             after_payment(reg, send_receipt=False)
             reg.refresh_from_db()
@@ -513,7 +542,7 @@ class AdmitCardView(APIView):
             "school_name": reg.school_name, "address": reg.address, "class_level": reg.class_level,
             "aadhaar_last4": reg.aadhaar_last4, "issued_at": reg.admit_card_issued_at,
             "exam": {
-                "title": exam.title, "code": exam.code, "exam_date": exam.exam_date,
+                "title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "exam_date_note": exam.exam_date_note,
                 "exam_time": (slot.slot_time if slot else "") or exam.exam_time,
                 "reporting_time": (slot.reporting_time if slot else None) or exam.reporting_time,
                 "venue": (slot.venue if slot else "") or exam.venue, "instructions": exam.instructions,
@@ -559,8 +588,12 @@ class QuestionPaperDownloadView(APIView):
         if reg.status not in self.PAID_STATUSES:
             raise ValidationError({"detail": "Your payment has not been confirmed yet. Please complete payment first."})
         exam = reg.exam
+        from django.db.models import Q
+        band = exam_engine.class_band_for_level(reg.class_level)
         questions = list(
             StreQuestion.objects.filter(exam=exam, is_active=True)
+            .filter(Q(subject="") | Q(subject__iexact=reg.subject.strip()))
+            .filter(Q(class_band="all") | Q(class_band=band))
             .prefetch_related("options")
             .order_by("order", "created_at")
         )
@@ -641,7 +674,29 @@ class StreExamViewSet(viewsets.ModelViewSet):
         try:
             instance.delete()
         except ProtectedError as exc:
-            raise ValidationError({"detail": "This exam has registrations and cannot be deleted. Close registration instead."}) from exc
+            raise ValidationError({"detail": "This exam has registrations and cannot be deleted. Use \"Clear all exam data\" first."}) from exc
+
+    @action(detail=True, methods=["post"], url_path="clear-data")
+    def clear_data(self, request, pk=None):
+        exam = self.get_object()
+        if str(request.data.get("confirm", "")).strip().upper() != exam.code.upper():
+            raise ValidationError({"detail": f"Type the exam code {exam.code} to confirm."})
+        regs = StreRegistration.objects.filter(exam=exam)
+        files = [f for reg in regs for f in (reg.photo, reg.signature) if f]
+        files.extend(row.image for row in StreProctorSnapshot.objects.filter(session__registration__exam=exam) if row.image)
+        with transaction.atomic():
+            tickets = StreSupportTicket.objects.filter(registration__exam=exam).delete()[0]
+            counts = {"registrations": regs.count(), "support_tickets": tickets}
+            regs.delete()
+            StreResult.objects.filter(exam=exam).delete()
+        for f in files:
+            try:
+                f.delete(save=False)
+            except Exception:  # noqa: BLE001
+                pass
+        log_action(request, "stre_exam_data_cleared", exam, counts)
+        cache.delete("stre-public-info")
+        return Response({"detail": f"Cleared {counts['registrations']} registrations and {counts['support_tickets']} support tickets for {exam.code}.", **counts})
 
 
 class StreSubjectViewSet(viewsets.ModelViewSet):
@@ -667,7 +722,7 @@ class StreQuestionAdminViewSet(viewsets.ModelViewSet):
     serializer_class = StreQuestionSerializer
     permission_classes = [IsAuthenticated, IsStreAdmin]
     pagination_class = StrePagination
-    filterset_fields = ["exam", "is_active"]
+    filterset_fields = ["exam", "is_active", "subject", "section"]
 
     @action(detail=False, methods=["get"], url_path="import-template")
     def import_template(self, request):
@@ -694,17 +749,28 @@ class StreQuestionAdminViewSet(viewsets.ModelViewSet):
             return Response({
                 "total": len(rows), "valid": len(valid), "invalid": len(errors),
                 "errors": errors[:300],
-                "preview": [{"question": r["question"], "options": r["options"], "correct": r["correct"], "marks": str(r["marks"])} for r in valid[:15]],
+                "preview": [{"question": r["question"], "subject": r.get("subject", ""), "class_band": r.get("class_band", "all"), "section": r.get("section", "General"), "options": r["options"], "correct": r["correct"], "marks": str(r["marks"])} for r in valid[:15]],
             })
         imported = question_import.import_rows(exam, valid)
         log_action(request, "stre_questions_imported", request.user, {"exam": exam.code, "rows": imported, "file": upload.name})
         return Response({"imported": imported, "detail": f"{imported} question(s) imported."})
 
 
+class ExamTrafficThrottle(SharedNetworkThrottle):
+    field = "token"
+    scope = "stre_exam"
+    network_rate = "6000/min"
+
+
+class ExamSubmitThrottle(ExamTrafficThrottle):
+    scope = "stre_submit"
+    network_rate = "1000/min"
+
+
 class ExamSystemCheckView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [StreThrottle]
+    throttle_classes = [ExamTrafficThrottle]
 
     def post(self, request):
         reg = _by_token(request.data.get("token", ""))
@@ -712,14 +778,104 @@ class ExamSystemCheckView(APIView):
         return Response(StreExamStateSerializer(exam_engine.session_state(session)).data)
 
 
+class ExamHeartbeatView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ExamTrafficThrottle]
+
+    def post(self, request):
+        reg = _by_token(request.data.get("token", ""))
+        session = exam_engine.record_exam_ping(reg)
+        return Response({"status": session.status, "last_seen_at": session.last_seen_at})
+
+
+class ExamIssueReportView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ExamTrafficThrottle]
+
+    def post(self, request):
+        reg = _by_token(request.data.get("token", ""))
+        session = exam_engine.report_exam_issue(reg, str(request.data.get("note", "")))
+        return Response({"detail": "Your issue was sent to the exam cell.", "reported_at": session.issue_reported_at})
+
+
+class StreOnlineMonitorView(APIView):
+    permission_classes = [IsAuthenticated, IsStreAdmin]
+    throttle_classes = [StreThrottle]
+
+    def get(self, request):
+        now = timezone.now()
+        qs = StreRegistration.objects.filter(exam_mode="online").exclude(status=StreRegistration.Status.CANCELLED).select_related("exam", "slot", "exam_session").prefetch_related("exam_session__answers")
+        exam_id = request.query_params.get("exam")
+        if exam_id:
+            qs = qs.filter(exam_id=exam_id)
+        result = []
+        question_counts = {}
+        counts = {"total": 0, "not_entered": 0, "opened": 0, "system_check": 0, "in_progress": 0, "active": 0, "disconnected": 0, "expired": 0, "submitted": 0, "issues": 0}
+        for reg in qs.order_by("registration_no"):
+            session = getattr(reg, "exam_session", None)
+            issue_open = bool(session and session.issue_reported_at and not session.issue_resolved_at)
+            if session is None:
+                state = "not_entered"
+            elif session.status in (StreExamSession.Status.SUBMITTED, StreExamSession.Status.AUTO_SUBMITTED):
+                state = "submitted"
+            elif session.status == StreExamSession.Status.IN_PROGRESS:
+                if session.ends_at and session.ends_at <= now:
+                    state = "expired"
+                else:
+                    state = "active" if session.last_seen_at and now - session.last_seen_at <= datetime.timedelta(seconds=90) else "disconnected"
+                counts["in_progress"] += 1
+            elif session.system_check_passed_at:
+                state = "system_check"
+            else:
+                state = "opened"
+            counts["total"] += 1
+            counts[state] += 1
+            counts["issues"] += int(issue_open)
+            answers = session.answers.all() if session else []
+            answered = sum(bool(a.selected_option_id) for a in answers)
+            from django.db.models import Q
+            band = exam_engine.class_band_for_level(reg.class_level)
+            question_key = (reg.exam_id, reg.subject.casefold(), band)
+            if question_key not in question_counts:
+                question_counts[question_key] = reg.exam.questions.filter(is_active=True).filter(
+                    Q(subject="") | Q(subject__iexact=reg.subject.strip())
+                ).filter(Q(class_band="all") | Q(class_band=band)).count()
+            total_questions = question_counts[question_key]
+            result.append({"id": str(reg.pk), "exam_id": str(reg.exam_id), "registration_no": reg.registration_no,
+                           "roll_no": reg.roll_no, "name": reg.full_name, "mobile": reg.mobile, "email": reg.email,
+                           "school_name": reg.school_name, "class_level": reg.class_level, "slot": reg.slot.label if reg.slot else "",
+                           "registration_status": reg.status, "exam_state": state, "session_status": session.status if session else "",
+                           "opened_at": session.created_at if session else None, "system_check_at": session.system_check_passed_at if session else None,
+                           "started_at": session.started_at if session else None, "last_seen_at": session.last_seen_at if session else None,
+                           "submitted_at": session.submitted_at if session else None, "answered": answered, "total_questions": total_questions,
+                           "issue_note": session.issue_note if issue_open else "", "issue_reported_at": session.issue_reported_at if issue_open else None})
+        return Response({"counts": counts, "results": result})
+
+
+class StreOnlineIssueResolveView(APIView):
+    permission_classes = [IsAuthenticated, IsStreAdmin]
+    throttle_classes = [StreThrottle]
+
+    def post(self, request, registration_id):
+        session = get_object_or_404(StreExamSession.objects.select_related("registration"), registration_id=registration_id)
+        if not session.issue_reported_at or session.issue_resolved_at:
+            raise ValidationError({"detail": "There is no open issue for this candidate."})
+        session.issue_resolved_at = timezone.now()
+        session.save(update_fields=["issue_resolved_at", "updated_at"])
+        log_action(request, "stre_exam_issue_resolved", session.registration, {"registration_no": session.registration.registration_no})
+        return Response({"detail": "Issue marked as resolved."})
+
+
 class SnapshotThrottle(StreThrottle):
     # Keep image traffic out of the shared budget used by answers and submission.
-    # Allow a school network of up to 50 candidates. Each session is also paced below.
+    # Allow 500 candidates at two snapshots per minute, plus retry headroom.
     def get_cache_key(self, request, view):
         return super().get_cache_key(request, view) + "_snapshot"
 
     def get_rate(self):
-        return "7500/hour"
+        return "75000/hour"
 
 
 class ExamSnapshotUploadView(APIView):
@@ -752,12 +908,40 @@ class ExamSnapshotUploadView(APIView):
         return Response({"detail": "ok"})
 
 
+class ExamCandidateProfileView(APIView):
+    """Candidate data-confirmation step (before the exam pattern/instructions screens):
+    name, roll no., photo and signature, resolved from the same access_token as the
+    exam itself — no session needs to exist yet. Reuses the existing token+kind file
+    route (CandidateFileView) for the actual photo/signature bytes."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ExamTrafficThrottle]
+
+    def post(self, request):
+        reg = _by_token(request.data.get("token", ""))
+        not_ready_reason = None
+        try:
+            exam_engine.ensure_eligible(reg)
+        except ValidationError as exc:
+            detail = exc.detail
+            not_ready_reason = str(detail.get("detail", detail) if isinstance(detail, dict) else detail)
+        data = {
+            "full_name": reg.full_name, "roll_no": reg.roll_no or "", "registration_no": reg.registration_no,
+            "exam_title": reg.exam.title,
+            "photo_url": f"/api/v1/stre/files/{reg.access_token}/photo/" if reg.photo else None,
+            "signature_url": f"/api/v1/stre/files/{reg.access_token}/signature/" if reg.signature else None,
+            "not_ready_reason": not_ready_reason,
+        }
+        return Response(StreExamCandidateSerializer(data).data)
+
+
 class ExamSessionStartView(APIView):
     """Candidate apna access_token se online exam start (ya resume) karta hai."""
 
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [StreThrottle]
+    throttle_classes = [ExamTrafficThrottle]
 
     def post(self, request):
         reg = _by_token(request.data.get("token", ""))
@@ -768,7 +952,7 @@ class ExamSessionStartView(APIView):
 class ExamSessionStateView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [StreThrottle]
+    throttle_classes = [ExamTrafficThrottle]
 
     def post(self, request):
         reg = _by_token(request.data.get("token", ""))
@@ -783,7 +967,7 @@ class ExamAnswerSaveView(APIView):
 
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [StreThrottle]
+    throttle_classes = [ExamTrafficThrottle]
 
     def post(self, request):
         reg = _by_token(request.data.get("token", ""))
@@ -798,12 +982,26 @@ class ExamAnswerSaveView(APIView):
         return Response(StreExamStateSerializer(exam_engine.session_state(session)).data)
 
 
+class ExamAdvanceSectionView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ExamTrafficThrottle]
+
+    def post(self, request):
+        reg = _by_token(request.data.get("token", ""))
+        session = getattr(reg, "exam_session", None)
+        if session is None:
+            raise ValidationError({"detail": "Exam has not been started yet."})
+        session = exam_engine.advance_section(session)
+        return Response(StreExamStateSerializer(exam_engine.session_state(session)).data)
+
+
 class ExamSubmitView(APIView):
     """Candidate khud submit kare (time khatam hone se pehle)."""
 
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = [StreThrottle]
+    throttle_classes = [ExamSubmitThrottle]
 
     def post(self, request):
         reg = _by_token(request.data.get("token", ""))
@@ -924,6 +1122,88 @@ class StreRegistrationAdminViewSet(viewsets.ReadOnlyModelViewSet):
             except Exception:  # noqa: BLE001
                 pass
         return Response(status=204)
+
+    @action(detail=False, methods=["get"], url_path="attendance")
+    def attendance(self, request):
+        """One sheet for every application; online presence comes from exam start."""
+        qs = StreRegistration.objects.select_related("exam", "slot", "attendance", "exam_session")
+        exam_id = request.query_params.get("exam")
+        if exam_id:
+            qs = qs.filter(exam_id=exam_id)
+        mode = request.query_params.get("mode", "")
+        if mode in ("online", "offline"):
+            qs = qs.filter(exam_mode=mode)
+        rows = []
+        counts = {"total": 0, "eligible": 0, "online": 0, "offline": 0, "present": 0, "absent": 0, "pending": 0, "cancelled": 0, "paid": 0}
+        for reg in qs.order_by("exam__exam_date", "registration_no"):
+            session = getattr(reg, "exam_session", None)
+            mark = getattr(reg, "attendance", None)
+            online_started = bool(session and session.started_at)
+            state = "present" if online_started else (mark.status if mark else "pending")
+            if online_started:
+                marked_at = session.started_at
+                source = "online"
+            else:
+                marked_at = mark.marked_at if mark else None
+                source = mark.source if mark else ""
+            counts["total"] += 1
+            counts[reg.exam_mode] += 1
+            counts[state] += 1
+            counts["cancelled"] += int(reg.status == StreRegistration.Status.CANCELLED)
+            counts["paid"] += int(reg.is_paid)
+            counts["eligible"] += int(reg.is_paid and reg.status != StreRegistration.Status.CANCELLED)
+            rows.append({"id": str(reg.id), "exam_id": str(reg.exam_id), "exam": reg.exam.title,
+                         "registration_no": reg.registration_no, "roll_no": reg.roll_no,
+                         "name": reg.full_name, "school_name": reg.school_name, "class_level": reg.class_level,
+                         "subject": reg.subject, "exam_mode": reg.exam_mode, "slot": reg.slot.label if reg.slot else "",
+                         "registration_status": reg.status, "attendance": state, "attendance_source": source,
+                         "marked_at": marked_at, "session_status": session.status if session else "not_started"})
+        return Response({"counts": counts, "results": rows})
+
+    @action(detail=False, methods=["get"], url_path="attendance/pdf")
+    def attendance_pdf(self, request):
+        exam_id = request.query_params.get("exam")
+        if not exam_id:
+            raise ValidationError({"exam": "Select an exam first."})
+        exam = get_object_or_404(StreExam, pk=exam_id)
+        mode = request.query_params.get("mode", "all")
+        if mode not in ("all", "online", "offline"):
+            raise ValidationError({"mode": "Choose all, online, or offline."})
+        data = self.attendance(request).data
+        content = create_attendance_sheet_pdf(exam, data["results"], data["counts"], mode)
+        filename = f"{exam.code.lower()}-{mode}-attendance.pdf"
+        return FileResponse(BytesIO(content), as_attachment=True, filename=filename, content_type="application/pdf")
+
+    @action(detail=True, methods=["post"], url_path="attendance")
+    def mark_attendance(self, request, pk=None):
+        reg = self.get_object()
+        state = str(request.data.get("status", "")).lower()
+        if state not in (StreExamAttendance.Status.PRESENT, StreExamAttendance.Status.ABSENT):
+            raise ValidationError({"status": "Choose present or absent."})
+        mark, _ = StreExamAttendance.objects.update_or_create(
+            registration=reg,
+            defaults={"status": state, "source": StreExamAttendance.Source.ADMIN,
+                      "note": str(request.data.get("note", ""))[:200], "marked_at": timezone.now()},
+        )
+        log_action(request, "stre_exam_attendance_marked", reg, {"status": state, "exam_mode": reg.exam_mode})
+        return Response({"id": str(reg.id), "attendance": mark.status, "attendance_source": mark.source, "marked_at": mark.marked_at})
+
+    @mark_attendance.mapping.delete
+    def clear_attendance(self, request, pk=None):
+        reg = self.get_object()
+        snapshots = [row.image for row in StreProctorSnapshot.objects.filter(session__registration=reg) if row.image]
+        with transaction.atomic():
+            marks = StreExamAttendance.objects.filter(registration=reg).delete()[0]
+            sessions = StreExamSession.objects.filter(registration=reg).delete()[0] if reg.exam_mode == "online" else 0
+        if not (marks or sessions):
+            raise ValidationError({"detail": "There is no attendance or online exam session to clear."})
+        for f in snapshots:
+            try:
+                f.delete(save=False)
+            except Exception:  # noqa: BLE001
+                pass
+        log_action(request, "stre_exam_attendance_cleared", reg, {"registration_no": reg.registration_no, "online_session_reset": bool(sessions)})
+        return Response(status=204)
     pagination_class = StrePagination
     filterset_fields = ["exam", "status", "subject"]
     search_fields = ["registration_no", "roll_no", "first_name", "last_name", "email", "mobile", "father_name", "payment_reference"]
@@ -1035,6 +1315,19 @@ class StreRegistrationAdminViewSet(viewsets.ReadOnlyModelViewSet):
         sent = sum(1 for reg in regs if _send_admit(reg))
         return Response({"emailed": sent, "detail": f"{sent} admit cards emailed."})
 
+    @action(detail=False, methods=["post"], url_path="bulk-set-login")
+    def bulk_set_login(self, request):
+        exam = get_object_or_404(StreExam, pk=request.data.get("exam"))
+        enabled = str(request.data.get("enabled", "true")).lower() in ("1", "true", "yes")
+        regs = StreRegistration.objects.filter(
+            exam=exam,
+            status__in=[StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED],
+        ).exclude(login_enabled=enabled)
+        updated = regs.update(login_enabled=enabled)
+        log_action(request, "stre_bulk_login_enabled" if enabled else "stre_bulk_login_disabled", exam, {"updated": updated})
+        verb = "enabled" if enabled else "disabled"
+        return Response({"updated": updated, "detail": f"Candidate portal login {verb} for {updated} candidate{'s' if updated != 1 else ''}."})
+
     @action(detail=True, methods=["get"])
     def snapshots(self, request, pk=None):
         reg = self.get_object()
@@ -1081,8 +1374,12 @@ class StreRegistrationAdminViewSet(viewsets.ReadOnlyModelViewSet):
         by_status["payment_pending"] = unpaid_qs.count()
         email_failed = StreEmailLog.objects.filter(registration__in=qs, status=StreEmailLog.Status.FAILED).count()
         total = qs.exclude(status=StreRegistration.Status.PAYMENT_PENDING).count()
+        login_eligible_qs = qs.filter(status__in=[StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED])
+        login_eligible = login_eligible_qs.count()
+        login_enabled = login_eligible_qs.filter(login_enabled=True).count()
         return Response({"total": total, "by_status": by_status, "collected": collected, "payment_failed": failed, "email_failed": email_failed,
-                         "auto_sync": payments.cashfree_enabled(), "last_payment_check": cache.get("stre-auto-sync-last")})
+                         "auto_sync": payments.cashfree_enabled(), "last_payment_check": cache.get("stre-auto-sync-last"),
+                         "login_eligible": login_eligible, "login_enabled": login_enabled})
 
     @action(detail=False, methods=["get"])
     def export(self, request):
@@ -1309,9 +1606,10 @@ class StreEmailLogViewSet(viewsets.ReadOnlyModelViewSet):
         return Response({"queued": len(ids), "detail": f"Resending {len(ids)} failed emails."})
 
 
-class StreFeedbackAdminViewSet(viewsets.ReadOnlyModelViewSet):
-    """Candidates ka exam-feedback — admin sirf dekh sakta hai, edit/delete nahi."""
+class StreFeedbackAdminViewSet(viewsets.ModelViewSet):
+    """Candidates ka exam-feedback — admin dekh aur delete kar sakta hai, edit nahi."""
 
+    http_method_names = ["get", "delete", "head", "options"]
     queryset = StreFeedback.objects.select_related("registration", "registration__exam")
     serializer_class = StreFeedbackAdminSerializer
     permission_classes = [IsAuthenticated, IsStreAdmin]
@@ -1319,6 +1617,10 @@ class StreFeedbackAdminViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_fields = ["registration__exam", "rating", "design_rating"]
     search_fields = ["registration__registration_no", "registration__roll_no", "registration__first_name", "registration__last_name"]
     ordering = ["-submitted_at"]
+
+    def perform_destroy(self, instance):
+        log_action(self.request, "stre_feedback_deleted", instance.registration, {"registration_no": instance.registration.registration_no})
+        instance.delete()
 
 
 # ---------------------------------------------------------------- support + notices

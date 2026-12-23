@@ -5,6 +5,7 @@ import { useAuth } from "@/lib/auth";
 import Icon from "@/components/Icon";
 import Spinner from "@/components/Spinner";
 import type { Paginated } from "@/lib/types";
+import PasswordInput from "@/components/PasswordInput";
 
 type Student = { id: string; user: { first_name: string; last_name: string }; roll_no: string; admission_no: string; class_level: string; classroom_name?: string; is_active: boolean };
 type LinkRow = { id: string; is_active: boolean; parent: { id: string; name: string; email: string; phone: string }; student: { id: string; name: string; roll_no: string; admission_no: string; class_level: string; classroom: string } };
@@ -65,7 +66,7 @@ export default function ParentAccessPage() {
       <label className="block text-sm"><span className="mb-1.5 block font-medium text-slate-700">Last name</span><input className="input" autoComplete="family-name" value={form.last_name} onChange={(e) => setForm({ ...form, last_name: e.target.value })} /></label>
       <label className="block text-sm"><span className="mb-1.5 block font-medium text-slate-700">Parent email *</span><input className="input" type="email" required autoComplete="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
       <label className="block text-sm"><span className="mb-1.5 block font-medium text-slate-700">Phone number *</span><input className="input" type="tel" required autoComplete="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
-      <label className="block text-sm sm:col-span-2"><span className="mb-1.5 block font-medium text-slate-700">Temporary password <span className="font-normal text-slate-400">(required only for a new parent account)</span></span><input className="input" type="password" autoComplete="new-password" minLength={10} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /><span className="mt-1 block text-xs text-slate-500">For an existing parent account in this school, leave this blank.</span></label>
+      <label className="block text-sm sm:col-span-2"><span className="mb-1.5 block font-medium text-slate-700">Temporary password <span className="font-normal text-slate-400">(required only for a new parent account)</span></span><PasswordInput className="input" autoComplete="new-password" minLength={10} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /><span className="mt-1 block text-xs text-slate-500">For an existing parent account in this school, leave this blank.</span></label>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 sm:col-span-2">{error}</p>}{notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800 sm:col-span-2">{notice}</p>}
       <div className="sm:col-span-2"><button className="btn-primary inline-flex items-center gap-2" disabled={busy || !students.length}>{busy && <Spinner />}<Icon name="userPlus" size={16} />Link parent to student</button>{!loading && !students.length && <p className="mt-2 text-xs text-amber-700">No active students are available to link.</p>}</div>
     </form>

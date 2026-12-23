@@ -17,3 +17,4 @@ logs/
 
 # Redis runtime snapshots
 *.rdb
+.pytest-tmp/

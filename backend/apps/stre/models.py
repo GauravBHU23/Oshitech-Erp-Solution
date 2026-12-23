@@ -31,6 +31,7 @@ class StreExam(models.Model):
     title = models.CharField(max_length=200, default="Student Talent Recognition Exam")
     code = models.CharField(max_length=20, unique=True, help_text="Short code used in registration numbers, e.g. STRE26")
     exam_date = models.DateField()
+    exam_date_note = models.CharField(max_length=60, blank=True, default="Tentative", help_text="Shown next to the exam date, e.g. Tentative or Confirmed. Leave blank to show only the date.")
     reporting_time = models.TimeField(null=True, blank=True)
     exam_time = models.CharField(max_length=60, blank=True, help_text="e.g. 10:00 AM – 12:00 PM")
     venue = models.TextField(blank=True)
@@ -51,6 +52,9 @@ class StreExam(models.Model):
     online_window_start = models.TimeField(null=True, blank=True, help_text="e.g. 09:00 — candidates can start the online exam any time after this")
     online_window_end = models.TimeField(null=True, blank=True, help_text="e.g. 18:00 — candidates must start the online exam before this")
     online_duration_minutes = models.PositiveSmallIntegerField(default=90, help_text="Fixed duration given to each candidate once they start")
+    online_exam_open = models.BooleanField(default=False, help_text="Admin switch: signed-in candidates can start the online exam only while this is on")
+    admit_card_open = models.BooleanField(default=False, help_text="Admin switch: the public Admit Card link is shown on the website only while this is on")
+    section_time_limits = models.JSONField(default=dict, blank=True, help_text="Optional per-section time limits in minutes, keyed by exact section label; the sum must not exceed the online duration")
     negative_marking = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal("0"), help_text="Marks deducted per wrong answer in the online exam (0 = no negative marking)")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -218,16 +222,29 @@ class StreRegistration(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.registration_no:
-            # Lock the parent exam so two simultaneous registrations cannot
-            # reserve the same next number before the unique constraint runs.
-            with transaction.atomic():
-                exam = StreExam.objects.select_for_update().get(pk=self.exam_id)
-                last = StreRegistration.objects.filter(exam_id=self.exam_id).order_by("-created_at").values_list("registration_no", flat=True).first()
-                seq = int(last.rsplit("-", 1)[-1]) + 1 if last else 1
-                while StreRegistration.objects.filter(registration_no=f"{exam.code}-{seq:06d}").exists():
-                    seq += 1
-                self.registration_no = f"{exam.code}-{seq:06d}"
-                super().save(*args, **kwargs)
+            # Upload paths use the exam id and a UUID, never the sequence.
+            # Do disk I/O before serializing concurrent inserts on the exam.
+            written = []
+            try:
+                for upload in (self.photo, self.signature):
+                    if upload and not upload._committed:
+                        upload.save(upload.name, upload.file, save=False)
+                        written.append(upload)
+                # Lock the parent exam so two simultaneous registrations cannot
+                # reserve the same next number before the unique constraint runs.
+                with transaction.atomic():
+                    exam = StreExam.objects.select_for_update().get(pk=self.exam_id)
+                    last = StreRegistration.objects.filter(exam_id=self.exam_id).order_by("-created_at").values_list("registration_no", flat=True).first()
+                    seq = int(last.rsplit("-", 1)[-1]) + 1 if last else 1
+                    while StreRegistration.objects.filter(registration_no=f"{exam.code}-{seq:06d}").exists():
+                        seq += 1
+                    self.registration_no = f"{exam.code}-{seq:06d}"
+                    super().save(*args, **kwargs)
+            except Exception:
+                self.registration_no = ""
+                for upload in written:
+                    upload.delete(save=False)
+                raise
             return
         super().save(*args, **kwargs)
 
@@ -389,6 +406,10 @@ class StreResult(models.Model):
     registration = models.OneToOneField(StreRegistration, on_delete=models.CASCADE, related_name="result")
     exam = models.ForeignKey(StreExam, on_delete=models.CASCADE, related_name="results")
     marks = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    correct_answers = models.PositiveSmallIntegerField(null=True, blank=True)
+    wrong_answers = models.PositiveSmallIntegerField(null=True, blank=True)
+    unanswered_answers = models.PositiveSmallIntegerField(null=True, blank=True)
+    accuracy = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     is_absent = models.BooleanField(default=False)
     rank = models.PositiveIntegerField(null=True, blank=True)
     percentile = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
@@ -420,6 +441,9 @@ class StreQuestion(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     exam = models.ForeignKey(StreExam, on_delete=models.CASCADE, related_name="questions")
+    subject = models.CharField(max_length=100, blank=True, default="", help_text="Blank means shared across all subjects")
+    class_band = models.CharField(max_length=10, default="all", choices=[("all", "All classes"), ("3-5", "Classes 3–5"), ("6-8", "Classes 6–8"), ("9-12", "Classes 9–12"), ("higher", "Graduation / post-graduation")])
+    section = models.CharField(max_length=100, default="General")
     text = models.TextField()
     marks = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("1"))
     order = models.PositiveIntegerField(default=0)
@@ -465,13 +489,40 @@ class StreExamSession(models.Model):
     started_at = models.DateTimeField(null=True, blank=True)
     ends_at = models.DateTimeField(null=True, blank=True)
     submitted_at = models.DateTimeField(null=True, blank=True)
+    last_seen_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    issue_reported_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    issue_note = models.CharField(max_length=500, blank=True)
+    issue_resolved_at = models.DateTimeField(null=True, blank=True)
     question_order = models.JSONField(default=list, blank=True, help_text="This candidate's shuffled question id order, fixed once at start")
+    section_plan = models.JSONField(default=list, blank=True, help_text="Server-authoritative timed section plan fixed when this candidate starts")
     score = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         return f"{self.registration.registration_no} session ({self.status})"
+
+
+class StreExamAttendance(models.Model):
+    """One exam-day attendance record per submitted STRE application."""
+
+    class Status(models.TextChoices):
+        PRESENT = "present", "Present"
+        ABSENT = "absent", "Absent"
+
+    class Source(models.TextChoices):
+        ONLINE = "online", "Online exam started"
+        ADMIN = "admin", "Marked by admin"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    registration = models.OneToOneField(StreRegistration, on_delete=models.CASCADE, related_name="attendance")
+    status = models.CharField(max_length=10, choices=Status.choices)
+    source = models.CharField(max_length=10, choices=Source.choices)
+    marked_at = models.DateTimeField(default=timezone.now, db_index=True)
+    note = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["registration__registration_no"]
 
 
 class StreProctorSnapshot(models.Model):

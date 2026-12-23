@@ -80,7 +80,7 @@ def test_teacher_certificate(application, tmp_path, monkeypatch):
         assert exc.value.status_code == 403
 
 
-@pytest.mark.parametrize("content", [b"not PDF", b"%PDF-" + b"x" * (3 * 1024 * 1024)])
+@pytest.mark.parametrize("content", [b"not PDF", b"%PDF-" + b"x" * (3 * 1024 * 1024)], ids=["not-pdf", "oversized-pdf"])
 def test_invalid_certificate(application, content):
     client, data, db = application
     with pytest.raises(registration.ApiError) as exc:

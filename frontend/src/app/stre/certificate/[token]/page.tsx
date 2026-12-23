@@ -39,6 +39,7 @@ export default function StreCertificatePage() {
             <div className={`relative h-full w-full p-[3%] ${merit ? "bg-gradient-to-br from-amber-50 via-white to-amber-50" : "bg-gradient-to-br from-indigo-50 via-white to-violet-50"}`}>
               <div className={`flex h-full w-full flex-col items-center justify-between rounded-xl border-[6px] border-double px-[6%] py-[4%] text-center ${merit ? "border-amber-500" : "border-indigo-500"}`}>
                 <div>
+                  <img src="/logo-oshitech-256.png" alt="Oshitech" className="mx-auto mb-2 h-16 w-16 rounded-full bg-white object-contain" />
                   <p className={`text-[11px] font-bold uppercase tracking-[.35em] ${merit ? "text-amber-700" : "text-indigo-700"}`}>Student Talent Recognition Exam</p>
                   <h1 className="mt-2 font-serif text-[clamp(26px,4.2vw,46px)] font-bold leading-tight text-slate-900">{r.award}</h1>
                   <p className="mt-1 text-sm text-slate-600">{r.exam_title} · {formatDate(r.exam_date)}</p>

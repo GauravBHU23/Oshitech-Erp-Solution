@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.core.validators import normalize_phone
 
 SupportCategory = Literal[
-    "login", "bug", "account", "question", "admission", "contact", "fees", "demo", "other",
+    "login", "bug", "account", "question", "admission", "contact", "fees", "demo", "project", "other",
 ]
 
 

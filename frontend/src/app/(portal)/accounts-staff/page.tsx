@@ -5,6 +5,7 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { Paginated } from "@/lib/types";
+import PasswordInput from "@/components/PasswordInput";
 
 export default function AccountsStaffPage() {
   const { user } = useAuth();
@@ -52,7 +53,7 @@ export default function AccountsStaffPage() {
         <label className="block text-xs font-medium text-slate-600">Last name<input name="last_name" className="input mt-1.5" /></label>
       </div>
       <label className="block text-xs font-medium text-slate-600">Email<input required name="email" type="email" className="input mt-1.5" /></label>
-      <label className="block text-xs font-medium text-slate-600">Initial password<input required name="password" type="password" minLength={10} autoComplete="new-password" className="input mt-1.5" /></label>
+      <label className="block text-xs font-medium text-slate-600">Initial password<span className="block mt-1.5"><PasswordInput required name="password" minLength={10} autoComplete="new-password" className="input" /></span></label>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
         <p className="text-xs text-slate-500">They can sign in and change this password afterwards.</p>
         <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Creating…" : "Create Accounts Staff login"}</button>

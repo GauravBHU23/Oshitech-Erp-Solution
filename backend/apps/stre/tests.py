@@ -20,8 +20,8 @@ from rest_framework.test import APITestCase
 from apps.core.roles import Role
 from apps.core.tests import PW, User, make_school
 
-from . import security
-from .models import StreCaptcha, StreEmailLog, StreExam, StreExamSlot, StreQuestion, StreQuestionOption, StreRegistration, StreSubject
+from . import emails, security
+from .models import StreCaptcha, StreEmailLog, StreExam, StreExamSlot, StreFeedback, StreQuestion, StreQuestionOption, StreRegistration, StreSubject
 from .security import TURNSTILE_TEST_TOKEN, make_email_token
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
@@ -72,6 +72,25 @@ class StreBase(APITestCase):
 
 
 class StrePublicTests(StreBase):
+    def test_registration_without_signature(self):
+        data = self.form()
+        data.pop("signature")
+        response = self.client.post("/api/v1/stre/register/", data, format="multipart")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertFalse(StreRegistration.objects.get().signature)
+
+    @override_settings(STRE_EMAIL_SYNC=False)
+    def test_registration_queues_confirmation_after_commit(self):
+        with mock.patch("apps.stre.tasks.process_stre_email_logs.delay") as enqueue:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.register()
+                self.assertEqual(response.status_code, 201, response.data)
+                enqueue.assert_not_called()
+            entry = StreEmailLog.objects.get(kind="registration")
+            enqueue.assert_called_once_with([str(entry.pk)])
+            self.assertEqual(entry.status, "queued")
+            self.assertFalse(mail.outbox)
+
     def test_public_info_and_registration_sends_email(self):
         info = self.client.get("/api/v1/stre/public/").data
         self.assertEqual(info["exam"]["code"], "STRE26")
@@ -390,6 +409,28 @@ class StreAccessTests(StreBase):
 
 
 class StreExamDateTests(StreBase):
+    def test_admin_can_save_valid_section_time_limits(self):
+        self.client.force_authenticate(self.stre_admin)
+        self.exam.online_duration_minutes = 60
+        self.exam.save(update_fields=["online_duration_minutes"])
+        response = self.client.patch(
+            f"/api/v1/stre/admin/exams/{self.exam.id}/",
+            {"section_time_limits": {"Section A": 30, "Section B": 30}}, format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["section_time_limits"], {"Section A": 30, "Section B": 30})
+
+    def test_section_timer_limits_cannot_exceed_exam_duration(self):
+        self.client.force_authenticate(self.stre_admin)
+        self.exam.online_duration_minutes = 60
+        self.exam.save(update_fields=["online_duration_minutes"])
+        response = self.client.patch(
+            f"/api/v1/stre/admin/exams/{self.exam.id}/",
+            {"section_time_limits": {"Section A": 30, "Section B": 31}}, format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("section_time_limits", response.data)
+
     def test_past_last_date_rejected_and_dashboard_explains(self):
         self.client.force_authenticate(self.stre_admin)
         today = timezone.localdate()
@@ -882,13 +923,13 @@ class StreOtpCaptchaTests(StreBase):
         self.assertEqual(self.client.post("/api/v1/stre/otp/send/", {"email": "riya@example.com", **self.captcha()}).status_code, 400)
 
     def test_otp_send_has_its_own_tight_throttle(self):
-        """OTP-send gets its own scope (stre_otp_send, 5/hour) separate from the general
-        `stre` scope (150/hour) — a bot spraying OTP requests across many emails must not
-        be able to use the generous general budget to email-bomb."""
-        for i in range(5):
-            res = self.client.post("/api/v1/stre/otp/send/", {"email": f"flood{i}@example.com", **self.captcha()})
+        url = "/api/v1/stre/otp/send/"
+        for i in range(6):
+            res = self.client.post(url, {"email": f"student{i}@example.com", **self.captcha()})
             self.assertEqual(res.status_code, 200, res.data)
-        res = self.client.post("/api/v1/stre/otp/send/", {"email": "flood5@example.com", **self.captcha()})
+        for _ in range(4):
+            self.client.post(url, {"email": "student0@example.com", **self.captcha()})
+        res = self.client.post(url, {"email": "Student0@example.com", **self.captcha()})
         self.assertEqual(res.status_code, 429, res.data)
 
     def test_too_many_wrong_otp(self):
@@ -1007,6 +1048,7 @@ class StreExamEngineTests(StreBase):
         self.exam.online_window_start = datetime.time(0, 0)
         self.exam.online_window_end = datetime.time(23, 59)
         self.exam.online_duration_minutes = 90
+        self.exam.online_exam_open = True
         self.exam.save()
         self.q1 = StreQuestion.objects.create(exam=self.exam, text="2 + 2 = ?", marks=Decimal("2"), order=1)
         self.q1_correct = StreQuestionOption.objects.create(question=self.q1, text="4", is_correct=True, order=1)
@@ -1024,6 +1066,18 @@ class StreExamEngineTests(StreBase):
         if checked:
             self.assertEqual(self.client.post("/api/v1/stre/exam/system-check/", {"token": token}).status_code, 200)
         return token
+
+    def test_closed_exam_portal_blocks_system_check_and_start(self):
+        token = self._paid_online_token(checked=False)
+        self.exam.online_exam_open = False
+        self.exam.save(update_fields=["online_exam_open"])
+        for path in ("system-check/", "start/"):
+            res = self.client.post("/api/v1/stre/exam/" + path, {"token": token})
+            self.assertEqual(res.status_code, 400)
+            self.assertIn("has not opened the online exam", str(res.data))
+        self.exam.online_exam_open = True
+        self.exam.save(update_fields=["online_exam_open"])
+        self.assertEqual(self.client.post("/api/v1/stre/exam/system-check/", {"token": token}).status_code, 200)
 
     def test_system_check_required_and_expires(self):
         from .models import StreExamSession
@@ -1044,6 +1098,120 @@ class StreExamEngineTests(StreBase):
         self.assertEqual(self.client.post(endpoint + "start/", {"token": token}).status_code, 400)
         self.client.post(endpoint + "system-check/", {"token": token})
         self.assertEqual(self.client.post(endpoint + "start/", {"token": token}).data["status"], "in_progress")
+
+    def test_online_exam_start_marks_attendance_automatically(self):
+        from .models import StreExamAttendance
+
+        token = self._paid_online_token()
+        self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        reg = StreRegistration.objects.get()
+        mark = StreExamAttendance.objects.get(registration=reg)
+        self.assertEqual((mark.status, mark.source), ("present", "online"))
+
+    def test_online_exam_serves_only_the_candidate_class_band(self):
+        self.q1.class_band = "3-5"
+        self.q1.save(update_fields=["class_band"])
+        self.q2.class_band = "6-8"
+        self.q2.save(update_fields=["class_band"])
+        token = self._paid_online_token()
+        state = self.client.post("/api/v1/stre/exam/start/", {"token": token}).data
+        self.assertEqual([q["id"] for q in state["questions"]], [str(self.q2.id)])
+
+    def test_section_timer_blocks_late_answers_and_early_finish_moves_timer(self):
+        self.q1.section = "Section A"
+        self.q1.save(update_fields=["section"])
+        self.q2.section = "Section B"
+        self.q2.save(update_fields=["section"])
+        self.exam.online_duration_minutes = 60
+        self.exam.section_time_limits = {"Section A": 30, "Section B": 30}
+        self.exam.save(update_fields=["online_duration_minutes", "section_time_limits"])
+        token = self._paid_online_token()
+        start = self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        self.assertEqual(start.status_code, 200)
+        self.assertEqual((start.data["active_section_label"], start.data["section_number"], start.data["section_count"]), ("Section A", 1, 2))
+        self.assertGreater(start.data["section_remaining_seconds"], 1700)
+        self.assertEqual(self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q2.id), "selected_option_id": str(self.q2_correct.id)}).status_code, 400)
+        next_state = self.client.post("/api/v1/stre/exam/advance-section/", {"token": token})
+        self.assertEqual((next_state.status_code, next_state.data["active_section_label"], next_state.data["section_number"]), (200, "Section B", 2))
+        answer = self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q2.id), "selected_option_id": str(self.q2_correct.id)})
+        self.assertEqual(answer.status_code, 200)
+
+    def test_subject_questions_are_filtered_and_section_labels_are_returned(self):
+        self.q1.subject = "Mathematics"
+        self.q1.section = "Arithmetic"
+        self.q1.save(update_fields=["subject", "section"])
+        other = StreQuestion.objects.create(exam=self.exam, subject="Science", section="Biology", text="Science only?", order=3)
+        StreQuestionOption.objects.create(question=other, text="Yes", is_correct=True, order=1)
+        StreQuestionOption.objects.create(question=other, text="No", order=2)
+        token = self._paid_online_token()
+        start = self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        self.assertEqual(start.status_code, 200, start.data)
+        self.assertEqual(len(start.data["questions"]), 2)
+        question = next(item for item in start.data["questions"] if item["id"] == str(self.q1.id))
+        self.assertEqual((question["subject"], question["section"]), ("Mathematics", "Arithmetic"))
+
+    def test_online_monitor_tracks_entry_activity_and_candidate_issue(self):
+        from .models import StreExamSession
+
+        token = self._paid_online_token()
+        ping = self.client.post("/api/v1/stre/exam/ping/", {"token": token})
+        self.assertEqual(ping.status_code, 200)
+        session = StreExamSession.objects.get()
+        self.assertIsNotNone(session.last_seen_at)
+        issue = self.client.post("/api/v1/stre/exam/report-issue/", {"token": token, "note": "Exam page is freezing"})
+        self.assertEqual(issue.status_code, 200)
+        reg = StreRegistration.objects.get()
+        self.client.force_authenticate(self.stre_admin)
+        url = f"/api/v1/stre/admin/online-monitor/?exam={self.exam.pk}"
+        report = self.client.get(url)
+        self.assertEqual(report.status_code, 200)
+        self.assertEqual(report.data["counts"]["system_check"], 1)
+        self.assertEqual(report.data["counts"]["issues"], 1)
+        self.assertEqual(report.data["results"][0]["issue_note"], "Exam page is freezing")
+        resolved = self.client.post(f"/api/v1/stre/admin/online-monitor/{reg.pk}/resolve/")
+        self.assertEqual(resolved.status_code, 200)
+        self.assertEqual(self.client.get(url).data["counts"]["issues"], 0)
+        self.client.force_authenticate(None)
+        self.assertIn(self.client.get(url).status_code, (401, 403))
+
+    def test_attendance_sheet_includes_all_forms_and_admin_can_mark_offline(self):
+        self.register(exam_mode="offline")
+        reg = StreRegistration.objects.get()
+        self.client.force_authenticate(self.stre_admin)
+        url = f"/api/v1/stre/admin/registrations/attendance/?exam={self.exam.pk}"
+        sheet = self.client.get(url)
+        self.assertEqual(sheet.status_code, 200)
+        self.assertEqual(sheet.data["counts"]["total"], 1)
+        self.assertEqual(sheet.data["counts"]["offline"], 1)
+        self.assertEqual(sheet.data["counts"]["eligible"], 0)
+        self.assertEqual(sheet.data["results"][0]["attendance"], "pending")
+        self.client.post(f"/api/v1/stre/admin/registrations/{reg.pk}/mark-paid/", {})
+        marked = self.client.post(f"/api/v1/stre/admin/registrations/{reg.pk}/attendance/", {"status": "present"})
+        self.assertEqual(marked.status_code, 200)
+        sheet = self.client.get(url)
+        self.assertEqual(sheet.data["counts"]["present"], 1)
+        self.assertEqual(sheet.data["counts"]["eligible"], 1)
+        self.assertEqual(sheet.data["results"][0]["attendance_source"], "admin")
+        pdf = self.client.get(f"/api/v1/stre/admin/registrations/attendance/pdf/?exam={self.exam.pk}&mode=offline")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertIn("offline-attendance.pdf", pdf["Content-Disposition"])
+        self.assertTrue(b"%PDF" in b"".join(pdf.streaming_content))
+        self.client.force_authenticate(None)
+        self.assertIn(self.client.get(url).status_code, (401, 403))
+
+    def test_stale_session_cannot_change_submitted_answer(self):
+        from . import exam_engine
+        from .models import StreExamSession
+
+        token = self._paid_online_token()
+        self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        stale = StreExamSession.objects.get()
+        exam_engine.save_answer(stale, self.q1.id, self.q1_correct.id)
+        exam_engine.grade_and_submit(stale)
+        with self.assertRaises(ValidationError):
+            exam_engine.save_answer(stale, self.q1.id, self.q1_wrong.id)
+        self.assertEqual(exam_engine.grade_and_submit(stale).score, Decimal("2"))
 
     def test_proctor_upload_and_private_review(self):
         from PIL import Image
@@ -1108,6 +1276,7 @@ class StreExamEngineTests(StreBase):
         self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q2.id), "selected_option_id": str(self.q2_wrong.id)})
         result = self.client.post("/api/v1/stre/exam/submit/", {"token": token}).data
         self.assertEqual(result["score"], "1.50")  # q1 correct (+2), q2 wrong (-0.5)
+        self.assertEqual((result["correct_answers"], result["wrong_answers"], result["unanswered_answers"], result["accuracy"]), (1, 1, 0, 50.0))
 
     def test_unanswered_question_gets_no_penalty(self):
         self.exam.negative_marking = Decimal("0.5")
@@ -1140,6 +1309,7 @@ class StreExamEngineTests(StreBase):
         from .models import StreResult
         result = StreResult.objects.get()
         self.assertEqual(result.marks, Decimal("1.50"))
+        self.assertEqual((result.correct_answers, result.wrong_answers, result.unanswered_answers, result.accuracy), (1, 1, 0, Decimal("50.00")))
         self.assertFalse(result.is_absent)
 
     def test_exam_state_exposes_negative_marking_rule(self):
@@ -1158,14 +1328,21 @@ class StreExamEngineTests(StreBase):
         self.assertIn("exam experience", mail.outbox[0].subject.lower())
 
     def test_auto_submit_sweep_also_sends_feedback_request_email(self):
-        from . import exam_engine
+        from django.core.management import call_command
+        from .models import StreResult, StreExamSession
         token = self._paid_online_token()
         self.client.post("/api/v1/stre/exam/start/", {"token": token})
+        self.client.post("/api/v1/stre/exam/answer/", {"token": token, "question_id": str(self.q1.id), "selected_option_id": str(self.q1_correct.id)})
         reg = StreRegistration.objects.get()
+        call_command("stre_auto_submit_expired", stdout=io.StringIO())
+        self.assertFalse(StreResult.objects.filter(registration=reg).exists())
         reg.exam_session.ends_at = timezone.now() - datetime.timedelta(minutes=1)
         reg.exam_session.save(update_fields=["ends_at"])
         mail.outbox.clear()
-        exam_engine.auto_submit_expired()
+        call_command("stre_auto_submit_expired", stdout=io.StringIO())
+        call_command("stre_auto_submit_expired", stdout=io.StringIO())
+        self.assertEqual(StreExamSession.objects.get(registration=reg).status, "auto_submitted")
+        self.assertEqual(StreResult.objects.get(registration=reg).marks, Decimal("2"))
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn("exam experience", mail.outbox[0].subject.lower())
 
@@ -1202,6 +1379,7 @@ class StreFeedbackTests(StreBase):
         self.exam.exam_date = today
         self.exam.online_window_start = datetime.time(0, 0)
         self.exam.online_window_end = datetime.time(23, 59)
+        self.exam.online_exam_open = True
         self.exam.save()
         self.q = StreQuestion.objects.create(exam=self.exam, text="2 + 2 = ?", order=1)
         StreQuestionOption.objects.create(question=self.q, text="4", is_correct=True, order=1)
@@ -1265,9 +1443,25 @@ class StreFeedbackTests(StreBase):
         self.assertEqual((rows[0]["rating"], rows[0]["design_rating"], rows[0]["comments"]), (5, 4, "Great"))
         self.assertEqual(rows[0]["registration_no"], StreRegistration.objects.get().registration_no)
 
-        # Read-only: no write methods allowed.
+        # Admin cannot create or edit feedback, only delete it.
         self.assertEqual(self.client.post("/api/v1/stre/admin/feedback/", {"rating": 1, "design_rating": 1}).status_code, 405)
-        self.assertEqual(self.client.delete(f"/api/v1/stre/admin/feedback/{rows[0]['id']}/").status_code, 405)
+        self.assertEqual(self.client.patch(f"/api/v1/stre/admin/feedback/{rows[0]['id']}/", {"rating": 1}).status_code, 405)
+        self.assertEqual(self.client.delete(f"/api/v1/stre/admin/feedback/{rows[0]['id']}/").status_code, 204)
+        self.assertEqual(StreFeedback.objects.count(), 0)
+
+    def test_admin_can_clear_all_exam_data_then_delete_exam(self):
+        self._submitted_token()
+        exam = StreRegistration.objects.get().exam
+        url = f"/api/v1/stre/admin/exams/{exam.pk}/clear-data/"
+        self.client.force_authenticate(self.stre_admin)
+        self.assertEqual(self.client.delete(f"/api/v1/stre/admin/exams/{exam.pk}/").status_code, 400)
+        self.assertEqual(self.client.post(url, {"confirm": "WRONG"}).status_code, 400)
+        self.assertTrue(StreRegistration.objects.filter(exam=exam).exists())
+        res = self.client.post(url, {"confirm": exam.code.lower()})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["registrations"], 1)
+        self.assertFalse(StreRegistration.objects.filter(exam=exam).exists())
+        self.assertEqual(self.client.delete(f"/api/v1/stre/admin/exams/{exam.pk}/").status_code, 204)
 
 
 class StreCandidateLoginTests(StreBase):
@@ -1282,6 +1476,31 @@ class StreCandidateLoginTests(StreBase):
     def _login(self, registration_no, password):
         return self.client.post("/api/v1/stre/candidate/login/", {"registration_no": registration_no, "password": password, **self.captcha()})
 
+    @mock.patch("apps.stre.candidate_auth.emails.send_otp")
+    def test_recovery_otp_is_only_sent_for_email_in_stre_database(self, send_otp):
+        response = self.client.post("/api/v1/stre/candidate/recovery-otp/", {"email": "unknown@example.com"})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["otp_sent"])
+        self.assertEqual(response.data["detail"], "No account is associated with this email in the STRE exam portal.")
+        self.assertFalse(send_otp.called)
+        self.assertFalse(security.StreEmailOtp.objects.exists())
+
+        self.register()
+        response = self.client.post("/api/v1/stre/candidate/recovery-otp/", {"email": "RIYA@example.com"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["otp_sent"])
+        self.assertEqual(response.data["detail"], "A recovery code has been sent to the registered email inbox.")
+        send_otp.assert_called_once()
+        self.assertTrue(security.StreEmailOtp.objects.filter(email="riya@example.com").exists())
+
+    @mock.patch("apps.stre.emails._send", return_value=(True, None))
+    def test_forgot_registration_number_email_renders_after_valid_otp(self, send):
+        result = emails.send_registration_numbers("riya@example.com", ["STRE26-000123"])
+        self.assertTrue(result)
+        html = send.call_args.args[3]
+        self.assertIn("You asked to recover your STRE registration number", html)
+        self.assertIn("STRE26-000123", html)
+
     def test_login_succeeds_with_correct_registration_no_and_dob(self):
         reg = self._candidate()
         response = self._login(reg.registration_no, "15082010")
@@ -1290,6 +1509,19 @@ class StreCandidateLoginTests(StreBase):
 
         me = self.client.get("/api/v1/stre/candidate/me/").data
         self.assertEqual((me["registration_no"], me["full_name"]), (reg.registration_no, reg.full_name))
+
+    def test_dob_remains_password_even_if_legacy_hash_exists(self):
+        from django.contrib.auth.hashers import make_password
+
+        reg = self._candidate()
+        reg.password_hash = make_password("previous-reset-password")
+        reg.save(update_fields=["password_hash"])
+        response = self._login(reg.registration_no, "15082010")
+        self.assertEqual(response.status_code, 200)
+
+    def test_password_reset_api_is_removed(self):
+        response = self.client.post("/api/v1/stre/candidate/password-reset/confirm/", {"reset_token": "x", "new_password": "somethingnew"})
+        self.assertEqual(response.status_code, 404)
 
     def test_login_rejected_with_wrong_password(self):
         reg = self._candidate()
@@ -1357,6 +1589,45 @@ class StreQuestionImportTests(StreBase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         self.assertIn("attachment;", response["Content-Disposition"])
+        from openpyxl import load_workbook
+        workbook = load_workbook(io.BytesIO(response.content), read_only=True, data_only=True)
+        headers = [str(cell or "") for cell in next(workbook.active.iter_rows(values_only=True))]
+        self.assertIn("Subject", headers)
+        self.assertIn("Section", headers)
+        sections = [row[2] for row in list(workbook.active.iter_rows(values_only=True))[1:5]]
+        self.assertEqual(sections, ["Section A — Mathematics", "Section B — Science", "Section C — English", "Section D — General Knowledge & Reasoning"])
+
+    def test_manual_question_create_accepts_frontend_exam_id(self):
+        response = self.client.post("/api/v1/stre/admin/questions/", {
+            "exam_id": str(self.exam.id), "subject": "Mathematics", "section": "Algebra",
+            "text": "2 + 2?", "marks": "1", "order": 1, "is_active": True,
+            "options": [
+                {"text": "3", "is_correct": False, "order": 1},
+                {"text": "4", "is_correct": True, "order": 2},
+            ],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        question = StreQuestion.objects.get()
+        self.assertEqual((question.subject, question.section), ("Mathematics", "Algebra"))
+
+    def test_bulk_import_preserves_subject_and_section(self):
+        from openpyxl import Workbook
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["Subject", "Class Band", "Section", "Question", "Option A", "Option B", "Option C", "Option D", "Correct Option", "Marks"])
+        ws.append(["Mathematics", "6-8", "Algebra", "2 + 2?", "3", "4", "5", "6", "B", 1])
+        buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+        file = SimpleUploadedFile("questions.xlsx", buf.read())
+        preview = self.client.post("/api/v1/stre/admin/questions/import/", {"exam": str(self.exam.id), "file": file, "dry_run": "true"}, format="multipart")
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.data["preview"][0]["subject"], "Mathematics")
+        self.assertEqual(preview.data["preview"][0]["class_band"], "6-8")
+        file.seek(0)
+        file = SimpleUploadedFile("questions.xlsx", buf.getvalue())
+        response = self.client.post("/api/v1/stre/admin/questions/import/", {"exam": str(self.exam.id), "file": file, "dry_run": "false"}, format="multipart")
+        self.assertEqual(response.data["imported"], 1)
+        question = StreQuestion.objects.get(text="2 + 2?")
+        self.assertEqual((question.subject, question.class_band, question.section), ("Mathematics", "6-8", "Algebra"))
 
     def test_dry_run_reports_errors_without_saving(self):
         file = self._xlsx([

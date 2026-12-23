@@ -12,7 +12,7 @@ type SupportRequest = {
   school_name: string | null;
   name?: string;
   phone?: string;
-  category: "login" | "bug" | "account" | "question" | "admission" | "contact" | "fees" | "demo" | "other";
+  category: "login" | "bug" | "account" | "question" | "admission" | "contact" | "fees" | "demo" | "project" | "other";
   subject: string;
   message: string;
   status: "open" | "in_progress" | "resolved";
@@ -37,6 +37,7 @@ const categoryLabels: Record<SupportRequest["category"], string> = {
   contact: "General enquiry",
   fees: "Fees enquiry",
   demo: "Book a demo",
+  project: "Custom ERP project",
   other: "Other",
 };
 

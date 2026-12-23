@@ -46,6 +46,7 @@ def parse_rows(upload):
     header = [norm(c) for c in table[header_idx]]
     col = lambda name: header.index(name) if name in header else None  # noqa: E731
     q_i, correct_i, marks_i = col("question"), col("correctoption"), col("marks")
+    subject_i, band_i, section_i = col("subject"), col("classband"), col("section")
     opt_i = [col(f"option{letter.lower()}") for letter in OPTION_LETTERS]
     rows = []
     for line, r in enumerate(table[header_idx + 1:], start=header_idx + 2):
@@ -54,6 +55,9 @@ def parse_rows(upload):
             continue
         rows.append({
             "line": line,
+            "subject": str(get(subject_i) or "").strip(),
+            "class_band": str(get(band_i) or "all").strip().lower() or "all",
+            "section": str(get(section_i) or "General").strip() or "General",
             "question": str(get(q_i) or "").strip(),
             "options": [str(get(i) or "").strip() for i in opt_i],
             "correct": str(get(correct_i) or "").strip().upper(),
@@ -70,6 +74,12 @@ def validate_rows(rows):
         line = row["line"]
         if not row["question"]:
             errors.append(f"Row {line}: question text is required.")
+            continue
+        if len(row.get("subject", "")) > 100 or len(row.get("section", "")) > 100:
+            errors.append(f"Row {line}: subject and section must be 100 characters or fewer.")
+            continue
+        if row.get("class_band", "all") not in {"all", "3-5", "6-8", "9-12", "higher"}:
+            errors.append(f"Row {line}: Class Band must be all, 3-5, 6-8, 9-12 or higher.")
             continue
         if any(not opt for opt in row["options"]):
             errors.append(f"Row {line}: all four options (A–D) are required.")
@@ -100,7 +110,7 @@ def import_rows(exam, rows):
     with transaction.atomic():
         base_order = (StreQuestion.objects.filter(exam=exam).count())
         questions = [
-            StreQuestion(id=uuid.uuid4(), exam=exam, text=row["question"], marks=row["marks"], order=base_order + i)
+            StreQuestion(id=uuid.uuid4(), exam=exam, subject=row.get("subject", ""), class_band=row.get("class_band", "all"), section=row.get("section") or "General", text=row["question"], marks=row["marks"], order=base_order + i)
             for i, row in enumerate(rows, start=1)
         ]
         StreQuestion.objects.bulk_create(questions)
@@ -117,21 +127,27 @@ def import_rows(exam, rows):
 
 def template_file():
     from openpyxl import Workbook
+    from openpyxl.comments import Comment
     from openpyxl.styles import Font, PatternFill
 
     wb = Workbook()
     ws = wb.active
     ws.title = "Questions"
-    ws.append(["Question", "Option A", "Option B", "Option C", "Option D", "Correct Option", "Marks"])
+    ws.append(["Subject", "Class Band", "Section", "Question", "Option A", "Option B", "Option C", "Option D", "Correct Option", "Marks"])
+    ws["A1"].comment = Comment("Leave blank to share this question with every registration subject. Enter a subject name to limit the question to matching registrations.", "Oshitech")
+    ws["B1"].comment = Comment("Use all, 3-5, 6-8, 9-12 or higher. Blank means all classes.", "Oshitech")
+    ws["C1"].comment = Comment("Use a section label such as Section A — Mathematics. Add one question per row; you can paste as many rows as needed.", "Oshitech")
     for cell in ws[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="4F46E5")
-    ws.append(["What is the capital of India?", "Mumbai", "New Delhi", "Kolkata", "Chennai", "B", 1])
-    ws.append(["2 + 2 = ?", "3", "4", "5", "6", "B", 1])
-    for letter, width in zip("ABCDEFG", (40, 16, 16, 16, 16, 14, 10)):
+    ws.append(["", "3-5", "Section A — Mathematics", "2 + 2 = ?", "3", "4", "5", "6", "B", 1])
+    ws.append(["", "6-8", "Section B — Science", "Which planet is known as the Red Planet?", "Venus", "Jupiter", "Mars", "Saturn", "C", 1])
+    ws.append(["", "9-12", "Section C — English", "Choose the synonym of ‘happy’.", "Glad", "Angry", "Tired", "Afraid", "A", 1])
+    ws.append(["", "higher", "Section D — General Knowledge & Reasoning", "What is the capital of India?", "Mumbai", "New Delhi", "Kolkata", "Chennai", "B", 1])
+    for letter, width in zip("ABCDEFGHIJ", (22, 14, 32, 42, 16, 16, 16, 16, 14, 10)):
         ws.column_dimensions[letter].width = width
     for row in ws.iter_rows(min_row=2):
-        row[6].number_format = "@"  # Marks column stays text so Excel doesn't mangle decimals
+        row[9].number_format = "@"  # Marks column stays text so Excel doesn't mangle decimals
     ws.freeze_panes = "A2"
     buf = io.BytesIO()
     wb.save(buf)

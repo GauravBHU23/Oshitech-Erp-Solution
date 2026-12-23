@@ -1,3 +1,4 @@
+from apps.core.protected import protected_delete_message
 from django.conf import settings
 from django.core.cache import cache
 import uuid
@@ -33,7 +34,7 @@ from apps.core.audit import get_client_ip, log_action, record_security_event
 from apps.core.models import SecurityEvent
 from apps.core.permissions import RoleAccess
 from apps.core.roles import ADMIN_ONLY, Role
-from apps.core.throttles import AtomicAnonRateThrottle, AtomicScopedRateThrottle
+from apps.core.throttles import SharedNetworkThrottle, AtomicAnonRateThrottle, AtomicScopedRateThrottle
 from apps.schools.models import School
 from apps.students.models import ParentStudentLink, Student
 from apps.students.serializers import StudentSerializer
@@ -42,6 +43,7 @@ from apps.teachers.serializers import TeacherSerializer
 from apps.stre import security as captcha_security
 
 from .authentication import enforce_csrf
+from .admin_login_otp import record_signin as record_admin_signin, requires_email_otp, serialize_record as serialize_login_record, start_challenge as start_admin_email_otp
 from .sessions import create_session, revoke_session, revoke_user_sessions, session_is_active, touch_session
 from .models import User, RegistrationRequest
 from .admin_mfa import verify_admin_factor
@@ -51,7 +53,7 @@ from .serializers import LoginSerializer, PasswordChangeSerializer, UserSerializ
 User = get_user_model()
 
 
-class LoginRateThrottle(AtomicAnonRateThrottle):
+class LoginRateThrottle(SharedNetworkThrottle):
     scope = "login"
 
 
@@ -59,11 +61,12 @@ class LogoutRateThrottle(AtomicAnonRateThrottle):
     scope = "logout"
 
 
-class RegistrationOtpSendThrottle(AtomicScopedRateThrottle):
+class RegistrationOtpSendThrottle(SharedNetworkThrottle):
     scope = "registration_otp_send"
+    network_rate = "60/hour"
 
 
-class RegistrationOtpVerifyThrottle(AtomicScopedRateThrottle):
+class RegistrationOtpVerifyThrottle(SharedNetworkThrottle):
     scope = "registration_otp_verify"
 
 
@@ -157,9 +160,12 @@ def _next_student_roll_no(school_id, class_level):
 
 def _revoke_user_refresh_tokens(user):
     revoke_user_sessions(user.pk)
-    tokens = list(OutstandingToken.objects.filter(user=user))
+    # Only live, unrevoked refresh tokens can still authorize a session.
+    tokens = OutstandingToken.objects.filter(
+        user=user, expires_at__gt=timezone.now(), blacklistedtoken__isnull=True,
+    ).values_list("pk", flat=True)
     BlacklistedToken.objects.bulk_create(
-        [BlacklistedToken(token=token) for token in tokens],
+        [BlacklistedToken(token_id=pk) for pk in tokens],
         ignore_conflicts=True,
     )
 
@@ -197,9 +203,11 @@ class LoginView(APIView):
         portal_role = s.validated_data.get("portal_role")
 
         existing = User.objects.filter(email=email).select_related("school").first()
-        if existing and portal_role and existing.role != portal_role:
-            record_security_event(request, SecurityEvent.Kind.LOGIN_FAILURE, email=email, user=existing, details={"reason": "portal_role_mismatch"})
-            return Response({"detail": "Invalid email or password."}, status=status.HTTP_401_UNAUTHORIZED)
+        if portal_role and (existing is None or existing.role != portal_role):
+            # Unknown email and other-portal account get the same reply (never names the other portal).
+            from .password_reset import no_account_message
+            record_security_event(request, SecurityEvent.Kind.LOGIN_FAILURE, email=email, user=existing, details={"reason": "portal_role_mismatch" if existing else "unknown_email"})
+            return Response({"detail": no_account_message(portal_role)}, status=status.HTTP_401_UNAUTHORIZED)
         if existing and existing.is_locked:
             record_security_event(request, SecurityEvent.Kind.ACCOUNT_LOCKED, email=email, user=existing, details={"reason": "already_locked"})
             return Response(
@@ -260,18 +268,29 @@ class LoginView(APIView):
                 record_security_event(request, SecurityEvent.Kind.ACCOUNT_LOCKED, email=email, user=user, details={"reason": "mfa_failure_threshold"})
             return Response({"detail": "Enter a valid authenticator or recovery code.", "code": "admin_mfa_required"}, status=status.HTTP_400_BAD_REQUEST)
 
+        if requires_email_otp(user):
+            # Admin portal: password is right, now the emailed code is the second step.
+            return start_admin_email_otp(request, user)
         user.reset_failed_logins()
-        # Ek account, ek hi active session: naya login hote hi purane saare (kisi bhi
-        # device/browser ke) sessions revoke ho jaate hain.
-        _revoke_user_refresh_tokens(user)
-        refresh = _issue_session(user)
-        body = {"user": UserSerializer(user).data, "session": _session_info(refresh)}
-        access = str(refresh.access_token)
-        if _is_mobile_client(request):
-            body["tokens"] = {"access": access, "refresh": str(refresh)}
-        response = Response(body)
-        _set_cookies(response, access, str(refresh))
-        return response
+        return complete_login(request, user)
+
+
+def complete_login(request, user):
+    """Issue the session after every check has passed (password, authenticator, email OTP)."""
+    # Ek account, ek hi active session: naya login hote hi purane saare (kisi bhi
+    # device/browser ke) sessions revoke ho jaate hain.
+    _revoke_user_refresh_tokens(user)
+    refresh = _issue_session(user)
+    body = {"user": UserSerializer(user).data, "session": _session_info(refresh)}
+    if requires_email_otp(user):
+        _record, previous = record_admin_signin(request, user)
+        body["last_sign_in"] = serialize_login_record(previous)
+    access = str(refresh.access_token)
+    if _is_mobile_client(request):
+        body["tokens"] = {"access": access, "refresh": str(refresh)}
+    response = Response(body)
+    _set_cookies(response, access, str(refresh))
+    return response
 
 
 class LoginCaptchaView(APIView):
@@ -436,6 +455,8 @@ class AccountDirectoryView(APIView):
         return response
 
 
+
+
 class AccountManagementView(APIView):
     permission_classes = [IsAuthenticated, RoleAccess]
 
@@ -520,11 +541,9 @@ class AccountManagementView(APIView):
             raise PermissionDenied("Only a platform Super Admin can delete a school administrator account.")
         try:
             target.delete()
-        except ProtectedError:
-            raise ValidationError({
-                "detail": "This account can't be deleted because it has related records "
-                "(e.g. sent messages) that must be kept. Block the account instead to remove its portal access."
-            })
+        except ProtectedError as exc:
+            raise ValidationError({"detail": protected_delete_message(exc.protected_objects, "This account")
+                                   + " Block the account instead to remove its portal access."})
         log_action(request, "account_deleted", target, {"role": target.role, "email": target.email})
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -699,6 +718,62 @@ class RegistrationPhotoView(APIView):
         return FileResponse(application.profile_photo.open("rb"), content_type=content_type)
 
 
+
+
+def find_or_create_school(name, request):
+    """Link to an existing active school with the same name (ignoring case/commas), else create it."""
+    import re
+    import secrets
+
+    def norm(text):
+        return " ".join(re.split(r"[^a-z0-9]+", (text or "").lower())).strip()
+
+    wanted = norm(name)
+    for school in School.objects.filter(is_active=True).only("id", "name"):
+        if norm(school.name) == wanted:
+            return school
+    for _ in range(20):
+        code = f"SCH{secrets.randbelow(900000) + 100000}"
+        if not School.objects.filter(code__iexact=code).exists():
+            break
+    school = School.objects.create(name=name[:200], code=code)
+    log_action(request, "school_created_from_registration", school, {"name": school.name, "code": school.code})
+    return school
+
+def rank_schools(rows, query):
+    """Forgiving school search: word by word, ignoring commas and small spelling slips.
+
+    "Banaras Hindu University Varanasi Uttar Prdesh" still finds
+    "Banaras Hindu University Varanasi, Uttar Pardesh".
+    """
+    import re
+    from difflib import SequenceMatcher
+
+    def words(text):
+        return [w for w in re.split(r"[^a-z0-9]+", (text or "").lower()) if w]
+
+    wanted = [w for w in words(query) if len(w) >= 2] or words(query)
+    if not wanted:
+        return rows
+    scored = []
+    for row in rows:
+        have = words(f"{row['name']} {row.get('city') or ''} {row.get('code') or ''}")
+        joined = " ".join(have)
+        initials = "".join(h[0] for h in words(row["name"]))
+        score = 0.0
+        for w in wanted:
+            if any(h.startswith(w) or w in h for h in have) or (len(w) >= 2 and w in initials):
+                score += 1
+            elif len(w) >= 4 and any(SequenceMatcher(None, w, h).ratio() >= 0.75 for h in have):
+                score += 0.8
+        if " ".join(wanted) in joined:
+            score += 1
+        # keep schools that match at least half the typed words (min one)
+        if score >= max(0.8, len(wanted) / 2):
+            scored.append((score, row))
+    scored.sort(key=lambda item: (-item[0], item[1]["name"]))
+    return [row for _, row in scored]
+
 class RegistrationOptionsView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -707,11 +782,24 @@ class RegistrationOptionsView(APIView):
 
     def get(self, request):
         code = request.query_params.get("school_code", "").strip()
-        school = School.objects.filter(code__iexact=code, is_active=True).first()
+        by_name = request.query_params.get("role") in ("teacher", "student")
+        if by_name and not request.query_params.get("school_id"):
+            schools = School.objects.filter(is_active=True)
+            query = request.query_params.get("q", "").strip()[:100]
+            rows = list(schools.order_by("name").values("id", "name", "city", "code"))
+            if query:
+                rows = rank_schools(rows, query)
+            return Response({"schools": [{"id": r["id"], "name": r["name"], "city": r["city"]} for r in rows[:100]]})
+        if by_name:
+            from rest_framework.fields import UUIDField
+            school_id = UUIDField().run_validation(request.query_params.get("school_id"))
+            school = School.objects.filter(pk=school_id, is_active=True).first()
+        else:
+            school = School.objects.filter(code__iexact=code, is_active=True).first()
         if not school:
             return Response({"detail": "Enter a valid code for an active school."}, status=status.HTTP_404_NOT_FOUND)
         from apps.academics.models import AcademicYear
-        return Response({"school": {"name": school.name, "code": school.code}, "courses": list(Course.objects.filter(school=school, is_active=True).values("id", "name", "code")), "academic_years": list(AcademicYear.objects.filter(school=school).values("id", "name"))})
+        return Response({"school": {"id": str(school.pk), "name": school.name, "code": "" if by_name else school.code}, "courses": list(Course.objects.filter(school=school, is_active=True).values("id", "name", "code")), "academic_years": list(AcademicYear.objects.filter(school=school).values("id", "name"))})
 
 
 class RegistrationOtpSendView(APIView):
@@ -778,7 +866,8 @@ class RegistrationCreateView(APIView):
         serializer.is_valid(raise_exception=True)
         application = serializer.save()
         log_action(request, "registration_submitted", application, {"role": application.role})
-        return Response({"id": str(application.pk), "detail": "Registration submitted. Your account will be activated after school administrator approval."}, status=status.HTTP_201_CREATED)
+        detail = "Registration submitted. Your account will be activated after school administrator approval." if application.school_id else "Registration submitted to the platform administrator for school verification and approval."
+        return Response({"id": str(application.pk), "detail": detail}, status=status.HTTP_201_CREATED)
 
 
 class RegistrationRequestViewSet(viewsets.ModelViewSet):
@@ -816,6 +905,24 @@ class RegistrationRequestViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def approve(self, request, pk=None):
         application = self.get_object()
+        if not application.school_id:
+            if request.user.role != Role.SUPER_ADMIN:
+                raise PermissionDenied("A platform administrator must link this school.")
+            typed_name = " ".join(str(application.details.get("school_name", "")).split())
+            raw_id = request.data.get("school_id")
+            if raw_id and raw_id != "__new__":
+                from rest_framework.fields import UUIDField
+                school_id = UUIDField().run_validation(raw_id)
+                school = School.objects.filter(pk=school_id, is_active=True).first()
+                if school is None:
+                    raise ValidationError({"school_id": "That school is no longer active. Select another school."})
+            elif raw_id == "__new__" or request.data.get("create_school"):
+                if not typed_name:
+                    raise ValidationError({"school_id": "This application has no school name. Select a school from the list."})
+                school = find_or_create_school(typed_name, request)
+            else:
+                raise ValidationError({"school_id": "Select the school to link, or choose “Create new school”."})
+            application.school = school
         if application.status != RegistrationRequest.Status.PENDING:
             raise ValidationError("This registration has already been reviewed.")
         details = application.details
@@ -859,7 +966,7 @@ class RegistrationRequestViewSet(viewsets.ModelViewSet):
                 application.reviewed_by = request.user
                 application.reviewed_at = timezone.now()
                 application.password_hash = ""
-                application.save(update_fields=["status", "reviewed_by", "reviewed_at", "password_hash", "details"])
+                application.save(update_fields=["school", "status", "reviewed_by", "reviewed_at", "password_hash", "details"])
                 if application.profile_photo:
                     application.profile_photo.delete(save=True)
         except IntegrityError as exc:

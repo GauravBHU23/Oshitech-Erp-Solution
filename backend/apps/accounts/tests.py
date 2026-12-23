@@ -229,8 +229,10 @@ class SessionTimeoutTests(APITestCase):
     def login(self):
         self.client.get("/api/v1/auth/csrf/")
         self.client.credentials(HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
-        from .testutils import login_payload
+        from .testutils import finish_admin_otp, login_payload
         res = self.client.post("/api/v1/auth/login/", login_payload("admin@s.com", "Str0ng-Passw0rd!"), format="json")
+        self.assertEqual(res.status_code, 202, res.data)
+        res = finish_admin_otp(self.client, res)
         self.assertEqual(res.status_code, 200, res.data)
         return res
 
@@ -255,15 +257,15 @@ class SessionTimeoutTests(APITestCase):
         only then, so the website's response body is unchanged."""
         self.client.get("/api/v1/auth/csrf/")
         self.client.credentials(HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
-        from .testutils import login_payload
-        web_res = self.client.post("/api/v1/auth/login/", login_payload("admin@s.com", "Str0ng-Passw0rd!"), format="json")
+        from .testutils import finish_admin_otp, login_payload
+        web_res = finish_admin_otp(self.client, self.client.post("/api/v1/auth/login/", login_payload("admin@s.com", "Str0ng-Passw0rd!"), format="json"))
         self.assertEqual(web_res.status_code, 200, web_res.data)
         self.assertNotIn("tokens", web_res.data)
 
         self.client.cookies.clear()
         self.client.get("/api/v1/auth/csrf/")
         self.client.credentials(HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value, HTTP_X_CLIENT="mobile")
-        mobile_res = self.client.post("/api/v1/auth/login/", login_payload("admin@s.com", "Str0ng-Passw0rd!"), format="json")
+        mobile_res = finish_admin_otp(self.client, self.client.post("/api/v1/auth/login/", login_payload("admin@s.com", "Str0ng-Passw0rd!"), format="json"))
         self.assertEqual(mobile_res.status_code, 200, mobile_res.data)
         self.assertEqual(mobile_res.data["tokens"]["access"], self.client.cookies[settings.AUTH_COOKIE_ACCESS].value)
         self.assertEqual(mobile_res.data["tokens"]["refresh"], self.client.cookies[settings.AUTH_COOKIE_REFRESH].value)
@@ -276,7 +278,7 @@ class SessionTimeoutTests(APITestCase):
         actually exercise that code path; the plain http test above wouldn't either
         way, since Django only checks Referer/Origin over HTTPS."""
         from django.test import Client
-        from .testutils import login_payload
+        from .testutils import finish_admin_otp, login_payload
         client = Client(enforce_csrf_checks=True)
 
         client.get("/api/v1/auth/csrf/", secure=True)
@@ -294,6 +296,8 @@ class SessionTimeoutTests(APITestCase):
             "/api/v1/auth/login/", login_payload("admin@s.com", "Str0ng-Passw0rd!"),
             content_type="application/json", HTTP_X_CSRFTOKEN=csrf, HTTP_X_CLIENT="mobile", secure=True,
         )
+        self.assertEqual(mobile_res.status_code, 202, mobile_res.content)
+        mobile_res = finish_admin_otp(client, mobile_res, HTTP_X_CSRFTOKEN=csrf, HTTP_X_CLIENT="mobile", secure=True)
         self.assertEqual(mobile_res.status_code, 200, mobile_res.content)
 
     def test_second_login_logs_out_the_first_session(self):
@@ -444,21 +448,21 @@ class ForgotPasswordTests(APITestCase):
         reuse = self.client.post("/api/v1/auth/forgot-password/confirm/", {"email": "s1@f.com", "code": code, "new_password": "Another-Pass-88", "portal": "student"}, format="json")
         self.assertEqual(reuse.status_code, 400)
 
-    def test_unknown_email_and_wrong_portal_get_same_generic_response(self):
+    def test_unknown_email_and_wrong_portal_get_same_no_account_reply(self):
         from django.core import mail
-        a = self.reset_request(email="nobody@f.com", portal="student")
-        b = self.reset_request(email="s1@f.com", portal="teacher")
-        self.assertEqual(a.status_code, 200)
+        a = self.reset_request(email="nobody@f.com", portal="teacher")
+        b = self.reset_request(email="s1@f.com", portal="teacher")  # s1 is a student
+        self.assertEqual(a.status_code, 400)
         self.assertEqual(a.data, b.data)
-        self.assertIn("If this email matches an account", str(a.data))
-        self.assertNotIn("teacher", str(a.data).lower())
+        self.assertIn("No account is linked to this email in the Teacher portal", str(a.data))
+        self.assertNotIn("student", str(b.data).lower())  # never reveals the real portal
         self.assertEqual(len(mail.outbox), 0)
 
-    def test_wrong_portal_gets_generic_response_and_no_code(self):
+    def test_wrong_portal_gets_no_account_reply_and_no_code(self):
         from django.core import mail
-        res = self.reset_request(email="s1@f.com", portal="teacher")
-        self.assertEqual(res.status_code, 200)
-        self.assertIn("If this email matches an account", str(res.data))
+        res = self.reset_request(email="s1@f.com", portal="parent")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("No account is linked to this email in the Parent portal", str(res.data))
         self.assertEqual(len(mail.outbox), 0)
 
     def test_wrong_code_attempts_limited(self):

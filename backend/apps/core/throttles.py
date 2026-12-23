@@ -1,4 +1,5 @@
 """Atomic fixed-window DRF throttles backed by the configured shared cache."""
+from django.utils.crypto import salted_hmac
 from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle, UserRateThrottle
 
 from .audit import get_client_ip
@@ -85,3 +86,28 @@ class PublicTeacherDirectoryThrottle(AtomicScopedRateThrottle):
 
 class SubscriptionCatalogThrottle(AtomicScopedRateThrottle):
     scope = "subscription_catalog"
+
+
+class SharedNetworkThrottle(AtomicScopedRateThrottle):
+    # Bound the total before creating any client-controlled cache keys.
+    field = "email"
+    network_rate = "120/min"
+
+    def allow_request(self, request, view):
+        self.scope = type(self).scope
+        self.num_requests, self.duration = self.parse_rate(self.network_rate)
+        self.network = True
+        if not AtomicThrottleMixin.allow_request(self, request, view):
+            return False
+        self.network = False
+        return super().allow_request(request, view)
+
+    def get_cache_key(self, request, view):
+        if self.network:
+            return f"throttle_{self.scope}_network_{get_client_ip(request) or 'unknown'}"
+        data = request.query_params if request.method == "GET" else request.data
+        value = str(data.get(self.field, "")) if hasattr(data, "get") else ""
+        if self.field in ("email", "registration_no"):
+            value = value.strip().lower()
+        digest = salted_hmac(self.scope, value, algorithm="sha256").hexdigest()
+        return f"throttle_{self.scope}_identity_{digest}"

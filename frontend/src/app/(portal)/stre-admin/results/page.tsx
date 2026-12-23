@@ -105,6 +105,14 @@ export default function StreResultsPage() {
     }
   };
 
+  const clearResult = async (r: ResultRow) => {
+    if (!window.confirm(`Clear the saved marks of ${r.full_name} (roll no. ${r.roll_no})? Ranks are recalculated for everyone.${published ? "\n\nThe result is currently ON, so this candidate's result disappears from the website." : ""}`)) return;
+    setBusy(`clear-${r.registration}`);
+    try { await api(`/stre/admin/results/${r.registration}/`, { method: "DELETE" }); toast.success(`Marks cleared for ${r.full_name}.`); await load(); }
+    catch { /* api() shows the request error */ }
+    finally { setBusy(""); }
+  };
+
   const rows = (data?.rows ?? []).filter((r) => !search || `${r.roll_no} ${r.full_name} ${r.school_name}`.toLowerCase().includes(search.toLowerCase()));
   const published = data?.exam.results_published;
 
@@ -171,10 +179,10 @@ export default function StreResultsPage() {
             <div className="max-h-[60vh] overflow-auto">
               <table className="w-full min-w-[640px] text-left text-sm">
                 <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] uppercase tracking-[0.12em] text-slate-500">
-                  <tr><th className="px-4 py-2.5">Rank</th><th className="px-4 py-2.5">Roll no</th><th className="px-4 py-2.5">Candidate</th><th className="px-4 py-2.5">Marks / {data.exam.total_marks}</th><th className="px-4 py-2.5">Certificate</th></tr>
+                  <tr><th className="px-4 py-2.5">Rank</th><th className="px-4 py-2.5">Roll no</th><th className="px-4 py-2.5">Candidate</th><th className="px-4 py-2.5">Marks / {data.exam.total_marks}</th><th className="px-4 py-2.5">Certificate</th><th className="px-4 py-2.5 text-right">Action</th></tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {rows.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-slate-400">{data.rows.length ? "No match." : "No candidates with an admit card for this exam yet."}</td></tr>}
+                  {rows.length === 0 && <tr><td colSpan={6} className="px-4 py-6 text-slate-400">{data.rows.length ? "No match." : "No candidates with an admit card for this exam yet."}</td></tr>}
                   {rows.map((r) => (
                     <tr key={r.registration} className={edits[r.roll_no] !== undefined ? "bg-indigo-50/60" : ""}>
                       <td className="px-4 py-2 font-semibold text-slate-900">{r.rank ?? "—"}</td>
@@ -184,6 +192,7 @@ export default function StreResultsPage() {
                         <input aria-label={`Marks for ${r.full_name}`} className="input w-24 !py-1.5 text-center font-mono" placeholder="—" maxLength={6} value={valueOf(r)} onChange={(e) => setEdits((x) => ({ ...x, [r.roll_no]: e.target.value.toUpperCase().replace(/[^0-9.AB]/g, "") }))} />
                       </td>
                       <td className="px-4 py-2 text-xs">{r.award ? <span className={`status-pill ${r.award.includes("Merit") ? "status-pill--amber" : "status-pill--indigo"}`}>{r.award.replace("Certificate of ", "")}</span> : r.is_absent ? <span className="status-pill status-pill--slate">Absent</span> : "—"}</td>
+                      <td className="px-4 py-2 text-right">{(r.marks != null || r.is_absent) && <button type="button" className="resource-action-btn resource-action-btn--danger" disabled={!!busy} onClick={() => void clearResult(r)}>{busy === `clear-${r.registration}` ? <Spinner /> : <><Icon name="trash" size={13} className="mr-1" />Clear</>}</button>}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -49,7 +49,7 @@ function auditFieldNames(fields: string[]) {
 export interface Field {
   name: string;
   label: string;
-  type?: "text" | "email" | "password" | "date" | "time" | "number" | "select" | "checkbox" | "textarea" | "file" | "pdf";
+  type?: "text" | "email" | "password" | "date" | "time" | "number" | "select" | "checkbox" | "textarea" | "json" | "file" | "pdf";
   required?: boolean;
   optionalOnEdit?: boolean;
   createOnly?: boolean; // edit form me nahi dikhega
@@ -58,6 +58,7 @@ export interface Field {
   from?: string; // dropdown options endpoint
   options?: { value: string; label: string }[];
   default?: string | boolean;
+  help?: string;
   roles?: Role[]; // sirf in roles ko field dikhega (super admin ko hamesha)
 }
 
@@ -908,16 +909,18 @@ const list: Resource[] = [
     canDelete: true,
     columns: [
       { key: "title", label: "Exam", render: (r) => createElement("span", null, createElement("b", { className: "block font-medium" }, r.title), createElement("span", { className: "block text-xs text-slate-500" }, r.code)) },
-      { key: "exam_date", label: "Exam date" },
+      { key: "exam_date", label: "Exam date", render: (r) => r.exam_date_note ? `${r.exam_date} (${r.exam_date_note})` : String(r.exam_date ?? "") },
       { key: "last_date", label: "Last date to apply" },
       { key: "fee", label: "Fee", render: (r) => (Number(r.fee) > 0 ? rupees(r.fee) : "Free") },
       { key: "registration_count", label: "Registrations" },
+      { key: "section_time_limits", label: "Section timers", render: (r) => Object.keys((r.section_time_limits as Record<string, number>) || {}).length ? `${Object.keys((r.section_time_limits as Record<string, number>) || {}).length} timed` : "One total timer" },
       { key: "is_accepting", label: "Registration", render: (r) => (r.is_accepting ? statusPill("Open", "green") : statusPill("Closed", "slate")) },
     ],
     fields: [
       { name: "title", label: "Exam title", required: true, default: "Student Talent Recognition Exam" },
       { name: "code", label: "Exam code (used in registration & roll numbers, e.g. STRE26)", required: true },
       { name: "exam_date", label: "Exam date", type: "date", required: true },
+      { name: "exam_date_note", label: "Note shown next to the exam date (e.g. Tentative, Confirmed — blank shows only the date)", default: "Tentative" },
       { name: "exam_time", label: "Exam time (e.g. 10:00 AM – 12:00 PM)" },
       { name: "reporting_time", label: "Reporting time", type: "time" },
       { name: "last_date", label: "Last date to register", type: "date", required: true },
@@ -930,6 +933,7 @@ const list: Resource[] = [
       { name: "online_window_start", label: "Online exam window start (leave blank to not offer online mode)", type: "time" },
       { name: "online_window_end", label: "Online exam window end", type: "time" },
       { name: "online_duration_minutes", label: "Online exam duration (minutes)", type: "number", default: "90" },
+      { name: "section_time_limits", label: "Section timers (exact section label to minutes)", type: "json", default: "{}", help: 'Example: {"Section A — Mathematics": 30, "Section B — Science": 30}. All sections in the paper need a time; total must fit the exam duration.' },
     ],
   },
   {

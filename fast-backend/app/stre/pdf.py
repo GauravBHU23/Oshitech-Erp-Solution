@@ -2,6 +2,7 @@
 Pure reportlab layout logic, byte-for-byte the same drawing calls as Django's
 version; the only difference is how photo/signature bytes are read (Django's
 FileField.open() vs. a plain MEDIA_ROOT/<relative path> read here)."""
+from datetime import datetime as _datetime
 from io import BytesIO
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from reportlab.graphics import renderPDF
 from reportlab.graphics.barcode.qr import QrCodeWidget
 from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
@@ -23,6 +24,16 @@ SLATE = colors.HexColor("#334155")
 MUTED = colors.HexColor("#64748b")
 LINE = colors.HexColor("#cbd5e1")
 PALE = colors.HexColor("#f1f5f9")
+
+LOGO_PATH = Path(__file__).resolve().parent / "assets" / "logo-oshitech.png"
+
+
+def _draw_logo(pdf, cx, cy, radius):
+    """OSHITECH round seal on a white disc, used in every PDF header."""
+    pdf.setFillColor(colors.white)
+    pdf.circle(cx, cy, radius + 2, fill=1, stroke=0)
+    if LOGO_PATH.is_file():
+        pdf.drawImage(str(LOGO_PATH), cx - radius, cy - radius, 2 * radius, 2 * radius, mask="auto")
 
 
 def _text(value) -> str:
@@ -76,12 +87,7 @@ def create_admit_card_pdf(registration, exam, slot, site_url: str) -> bytes:
 
     pdf.setFillColor(INDIGO)
     pdf.rect(0, page_height - 105, page_width, 105, fill=1, stroke=0)
-    crest_cx, crest_cy, crest_r = margin + 20, page_height - 52, 20
-    pdf.setFillColor(colors.white)
-    pdf.circle(crest_cx, crest_cy, crest_r, fill=1, stroke=0)
-    pdf.setFillColor(INDIGO)
-    pdf.setFont("Helvetica-Bold", 20)
-    pdf.drawCentredString(crest_cx, crest_cy - 7, "O")
+    _draw_logo(pdf, margin + 30, page_height - 52, 30)
     pdf.setFillColor(colors.HexColor("#c7d2fe"))
     pdf.setFont("Helvetica-Bold", 9)
     pdf.drawCentredString(page_width / 2, page_height - 32, "STUDENT TALENT RECOGNITION EXAM")
@@ -239,9 +245,122 @@ def create_admit_card_pdf(registration, exam, slot, site_url: str) -> bytes:
     pdf.setStrokeColor(LINE)
     pdf.line(margin, 28, page_width - margin - qr_size - 10, 28)
     pdf.setFont("Helvetica", 7)
-    pdf.drawString(margin, 16, f"Issued {registration.admit_card_issued_at:%d %b %Y} | Computer-generated admit card")
+    pdf.drawString(margin, 16, f"Issued {(registration.admit_card_issued_at or _datetime.now()):%d %b %Y} | Computer-generated admit card")
 
     pdf.showPage()
+    pdf.save()
+    return buffer.getvalue()
+
+
+def create_attendance_sheet_pdf(exam, rows, counts, mode="all") -> bytes:
+    """Create a printable exam-day register in landscape A4 format."""
+    buffer = BytesIO()
+    page_width, page_height = landscape(A4)
+    pdf = canvas.Canvas(buffer, pagesize=(page_width, page_height), pageCompression=1)
+    title = "Offline Attendance Register" if mode == "offline" else "STRE Exam Attendance Register"
+    pdf.setTitle(f"{exam.code} - {title}")
+    pdf.setAuthor("STRE Exam Cell")
+    margin = 24
+    widths = [28, 78, 58, 120, 130, 70, 82, 50, 78, 100]
+    headers = ["#", "Reg. no.", "Roll no.", "Candidate", "School / college", "Class / slot", "Subject", "Mode", "Attendance", "Signature"]
+
+    def start_page():
+        pdf.setFillColor(INDIGO)
+        pdf.rect(0, page_height - 86, page_width, 86, fill=1, stroke=0)
+        _draw_logo(pdf, margin + 26, page_height - 43, 26)
+        pdf.setFillColor(colors.white)
+        pdf.setFont("Helvetica-Bold", 20)
+        pdf.drawString(margin + 62, page_height - 34, _text(exam.title))
+        pdf.setFillColor(colors.HexColor("#c7d2fe"))
+        pdf.setFont("Helvetica-Bold", 9)
+        pdf.drawString(margin + 62, page_height - 57, f"{title.upper()}  |  {_text(exam.code)}  |  EXAM DATE {exam.exam_date:%d %b %Y}")
+        metrics = [("APPLICATIONS", counts.get("total", 0), INDIGO), ("ELIGIBLE", counts.get("eligible", 0), VIOLET),
+                   ("ONLINE", counts.get("online", 0), colors.HexColor("#0369a1")), ("OFFLINE", counts.get("offline", 0), colors.HexColor("#b45309")),
+                   ("PRESENT", counts.get("present", 0), colors.HexColor("#047857")), ("ABSENT", counts.get("absent", 0), colors.HexColor("#b91c1c")),
+                   ("NOT MARKED", counts.get("pending", 0), MUTED)]
+        gap = 5
+        card_width = (sum(widths) - gap * (len(metrics) - 1)) / len(metrics)
+        card_y = page_height - 142
+        for metric_index, (caption, value, accent) in enumerate(metrics):
+            x = margin + metric_index * (card_width + gap)
+            pdf.setFillColor(colors.HexColor("#f8fafc"))
+            pdf.setStrokeColor(LINE)
+            pdf.roundRect(x, card_y, card_width, 40, 6, fill=1, stroke=1)
+            pdf.setFillColor(accent)
+            pdf.roundRect(x, card_y, 3, 40, 1, fill=1, stroke=0)
+            pdf.setFont("Helvetica-Bold", 7)
+            pdf.drawString(x + 9, card_y + 26, caption)
+            pdf.setFont("Helvetica-Bold", 14)
+            pdf.drawString(x + 9, card_y + 8, str(value))
+        detail_y = page_height - 173
+        pdf.setFillColor(colors.HexColor("#eef2ff"))
+        pdf.roundRect(margin, detail_y, sum(widths), 25, 5, fill=1, stroke=0)
+        pdf.setFillColor(INDIGO)
+        pdf.setFont("Helvetica-Bold", 7)
+        pdf.drawString(margin + 9, detail_y + 15, "VENUE")
+        pdf.setFillColor(SLATE)
+        pdf.setFont("Helvetica", 8)
+        venue = _text(exam.venue or "As mentioned on the admit card")
+        while venue and stringWidth(venue, "Helvetica", 8) > sum(widths) * .68:
+            venue = venue[:-2] + "..."
+        pdf.drawString(margin + 9, detail_y + 5, venue)
+        pdf.setFillColor(INDIGO)
+        pdf.setFont("Helvetica-Bold", 7)
+        pdf.drawRightString(margin + sum(widths) - 115, detail_y + 15, "REPORTING")
+        pdf.setFillColor(SLATE)
+        pdf.setFont("Helvetica", 8)
+        reporting = exam.reporting_time.strftime("%I:%M %p") if exam.reporting_time else (exam.exam_time or "See admit card")
+        pdf.drawRightString(margin + sum(widths) - 9, detail_y + 5, _text(reporting))
+        y = page_height - 198
+        x = margin
+        pdf.setFillColor(PALE)
+        pdf.roundRect(margin, y - 17, sum(widths), 20, 4, fill=1, stroke=0)
+        pdf.setFillColor(INDIGO)
+        pdf.setFont("Helvetica-Bold", 8)
+        for label, width in zip(headers, widths):
+            pdf.drawString(x + 3, y - 10, _text(label))
+            x += width
+        pdf.setFont("Helvetica", 8)
+        return y - 24
+
+    y = start_page()
+    row_height = 32
+    for index, row in enumerate(rows, start=1):
+        if y - row_height < 34:
+            pdf.setFillColor(MUTED)
+            pdf.setFont("Helvetica", 7)
+            pdf.drawRightString(page_width - margin, 17, "STRE Exam Cell")
+            pdf.showPage()
+            y = start_page()
+        if index % 2 == 0:
+            pdf.setFillColor(colors.HexColor("#f8fafc"))
+            pdf.rect(margin, y - 5, sum(widths), row_height, fill=1, stroke=0)
+        class_slot = " / ".join(value for value in (str(row.get("class_level") or ""), str(row.get("slot") or "")) if value) or "-"
+        values = [index, row.get("registration_no"), row.get("roll_no") or "-", row.get("name"), row.get("school_name") or "-", class_slot, row.get("subject"), str(row.get("exam_mode", "")).upper(), str(row.get("attendance", "pending")).upper(), ""]
+        x = margin
+        for col, (value, width) in enumerate(zip(values, widths)):
+            text = _text(value)
+            max_width = width - 7
+            while text and stringWidth(text, "Helvetica", 7) > max_width:
+                text = text[:-2] + "..."
+            status_color = {"PRESENT": colors.HexColor("#047857"), "ABSENT": colors.HexColor("#b91c1c")}.get(str(row.get("attendance", "pending")).upper(), SLATE)
+            pdf.setFillColor(status_color if col == 8 else SLATE)
+            pdf.setFont("Helvetica-Bold" if col in (0, 3, 8) else "Helvetica", 8)
+            pdf.drawString(x + 5, y - 13, text)
+            if col == 9:
+                pdf.setStrokeColor(colors.HexColor("#94a3b8"))
+                pdf.line(x + 5, y - 25, x + width - 8, y - 25)
+            x += width
+        pdf.setStrokeColor(LINE)
+        pdf.line(margin, y - row_height + 2, margin + sum(widths), y - row_height + 2)
+        y -= row_height
+    if not rows:
+        pdf.setFillColor(MUTED)
+        pdf.drawString(margin + 3, y + 4, "No candidates in this attendance sheet.")
+    pdf.setFillColor(MUTED)
+    pdf.setFont("Helvetica", 7)
+    pdf.drawString(margin, 17, f"Generated by STRE Exam Cell | {len(rows)} candidate(s)")
+    pdf.drawRightString(page_width - margin, 17, f"Page {pdf.getPageNumber()}  |  Candidate signature confirms attendance")
     pdf.save()
     return buffer.getvalue()
 
@@ -264,6 +383,7 @@ def create_question_paper_pdf(exam, questions_with_options: list) -> bytes:
     def draw_header():
         pdf.setFillColor(INDIGO)
         pdf.rect(0, page_height - 80, page_width, 80, fill=1, stroke=0)
+        _draw_logo(pdf, margin + 4, page_height - 40, 24)
         pdf.setFillColor(colors.HexColor("#c7d2fe"))
         pdf.setFont("Helvetica-Bold", 8)
         pdf.drawCentredString(page_width / 2, page_height - 26, "STUDENT TALENT RECOGNITION EXAM")
@@ -342,12 +462,7 @@ def create_registration_pdf(registration, exam, site_url: str) -> bytes:
 
     pdf.setFillColor(INDIGO)
     pdf.rect(0, page_height - 105, page_width, 105, fill=1, stroke=0)
-    crest_cx, crest_cy, crest_r = margin + 20, page_height - 52, 20
-    pdf.setFillColor(colors.white)
-    pdf.circle(crest_cx, crest_cy, crest_r, fill=1, stroke=0)
-    pdf.setFillColor(INDIGO)
-    pdf.setFont("Helvetica-Bold", 20)
-    pdf.drawCentredString(crest_cx, crest_cy - 7, "O")
+    _draw_logo(pdf, margin + 30, page_height - 52, 30)
     pdf.setFillColor(colors.HexColor("#c7d2fe"))
     pdf.setFont("Helvetica-Bold", 9)
     pdf.drawCentredString(page_width / 2, page_height - 32, "STUDENT TALENT RECOGNITION EXAM")

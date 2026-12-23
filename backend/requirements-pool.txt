@@ -1,0 +1,2 @@
+# Optional for DJANGO_DB_POOL_SIZE > 0. Install alongside requirements.lock.txt.
+psycopg-pool==3.3.4

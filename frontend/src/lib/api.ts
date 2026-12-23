@@ -19,10 +19,19 @@ function getCookie(name: string): string {
 }
 
 let csrfRequest: Promise<void> | null = null;
+function deadline(ms: number) {
+  // Older WebViews do not implement AbortSignal.timeout.
+  if (typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
 async function ensureCsrf() {
   if (getCookie("csrftoken")) return;
   if (!csrfRequest) {
     csrfRequest = fetch(`${BASE}/auth/csrf/`, {
+      signal: deadline(12000),
+      cache: "no-store",
       credentials: "include",
       headers: NGROK_SKIP_BROWSER_WARNING_HEADERS,
     }).then((response) => {
@@ -72,7 +81,15 @@ function responseError(response: Response, data?: unknown) {
   const header = response.headers?.get("Retry-After");
   const seconds = header && /^\d+$/.test(header) ? Number(header) : header ? Math.ceil((Date.parse(header) - Date.now()) / 1000) : 0;
   const retryAfter = seconds > 0 && Number.isFinite(seconds) ? seconds : undefined;
-  return new ApiError(response.status, friendly(response.status, flatten(data), retryAfter), data, retryAfter);
+  let message = friendly(response.status, flatten(data), retryAfter);
+  // Server errors carry a reference that matches the backend log line, so a user can
+  // quote it to support and a developer can find the exact failure.
+  if (response.status >= 500) {
+    const body = data && typeof data === "object" ? data as { reference?: unknown } : {};
+    const reference = typeof body.reference === "string" ? body.reference : response.headers?.get("X-Request-ID");
+    if (reference) message = `${message} (Reference: ${reference})`;
+  }
+  return new ApiError(response.status, message, data, retryAfter);
 }
 
 function notifyError(message: string) {
@@ -85,6 +102,7 @@ async function doRefresh(): Promise<boolean | ApiError> {
     try {
       await ensureCsrf();
       const r = await fetch(`${BASE}/auth/refresh/`, {
+        signal: deadline(15000),
         method: "POST",
         credentials: "include",
         headers: {
@@ -134,12 +152,17 @@ export async function api<T = any>(
   const isFormData = typeof FormData !== "undefined" && opts.body instanceof FormData;
   if (opts.body !== undefined && !isFormData) headers["Content-Type"] = "application/json";
   let res: Response;
+  let text: string;
+  // Bound interactive requests, including the response body. Bulk reports
+  // and other long-running operations keep their existing request policy.
+  const interactive = /^\/(auth\/(login|me|captcha|register|registration-options|registration-otp)|stre\/(public|register|captcha|otp))\//.test(path);
   try {
     if (unsafe) {
       await ensureCsrf();
       headers["X-CSRFToken"] = getCookie("csrftoken");
     }
     res = await fetch(BASE + path, {
+      ...(interactive ? { signal: deadline(unsafe ? 45000 : 15000) } : {}),
       method,
       cache: "no-store",
       credentials: "include",
@@ -147,8 +170,14 @@ export async function api<T = any>(
       headers,
       body: opts.body === undefined ? undefined : isFormData ? opts.body as FormData : JSON.stringify(opts.body),
     });
+    text = await res.text();
   } catch (cause) {
-    const error = cause instanceof ApiError ? cause : new ApiError(0, "Could not reach the server. Check your internet connection and try again.");
+    const timeout = cause instanceof Error && ["TimeoutError", "AbortError"].includes(cause.name);
+    const message = timeout && unsafe && path.endsWith("/register/")
+      ? "We could not confirm submission. Check your email or registration status before submitting again."
+      : timeout ? "The server took too long to respond. Please try again."
+      : "Could not reach the server. Check your internet connection and try again.";
+    const error = cause instanceof ApiError ? cause : new ApiError(0, message);
     if (!opts.silent) {
       if (unsafe) notifyError(error.message);
       else notifyServiceDown();
@@ -167,7 +196,6 @@ export async function api<T = any>(
     if (path !== "/auth/me/" && typeof window !== "undefined") window.dispatchEvent(new Event("auth:expired"));
   }
 
-  const text = await res.text();
   let data: any = null;
   try {
     data = text ? JSON.parse(text) : null;
@@ -178,21 +206,20 @@ export async function api<T = any>(
     // A read can safely be retried. This absorbs short bursts when several
     // widgets mount together without asking the user to wait 60 seconds.
     // Mutations are never replayed automatically.
-    if (!unsafe && !opts.retried && [429, 502, 503, 504].includes(res.status)) {
-      const retryAfterHeader = res.headers.get("Retry-After");
-      const retryAfter = retryAfterHeader && /^\d+$/.test(retryAfterHeader) ? Number(retryAfterHeader) : 0;
-      const delay = Math.min(2000, Math.max(250, retryAfter > 0 ? retryAfter * 1000 : 500));
+    const error = responseError(res, data);
+    const retryAfter = error.retryAfterSeconds ?? 0;
+    if (!unsafe && !opts.retried && retryAfter <= 2 && [429, 502, 503, 504].includes(res.status)) {
+      const delay = retryAfter > 0 ? retryAfter * 1000 : 500 + Math.random() * 250;
       await new Promise((resolve) => setTimeout(resolve, delay));
       return api<T>(path, { ...opts, retried: true });
     }
-    const error = responseError(res, data);
     if (!opts.silent && !path.startsWith("/auth/refresh/")) {
       // Save / delete / action fail ho to user ko turant toast me batao
       if (unsafe) notifyError(error.message);
       // A read that still failed after the retry above means real demand/outage,
       // not a one-off blip — worth a single, de-duplicated notice even though reads
       // don't normally toast on failure.
-      else if ([429, 502, 503, 504].includes(res.status) || res.status >= 500) notifyServiceDown();
+      else if (res.status >= 500) notifyServiceDown();
     }
     throw error;
   }

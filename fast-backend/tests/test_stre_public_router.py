@@ -1,8 +1,28 @@
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.stre import public_router
 from app.stre.public_router import _pydantic_errors_to_dict, manual_payment_enabled, online_checkout_enabled, payment_mode
+
+
+class RegistrationDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_confirmation_uses_queued_entry_and_new_session(self):
+        entry = MagicMock(status="queued", kind="registration")
+        reg, exam = MagicMock(), MagicMock()
+        db = AsyncMock()
+        db.get.side_effect = [entry, reg, exam]
+        with patch.object(public_router, "async_session_maker") as sessions, patch.object(public_router, "deliver") as send:
+            sessions.return_value.__aenter__.return_value = db
+            await public_router._deliver_registration(entry.id)
+            send.assert_awaited_once_with(db, reg, exam, "registration", log_entry=entry)
+
+    async def test_completed_confirmation_is_not_sent_again(self):
+        db = AsyncMock()
+        db.get.return_value = MagicMock(status="sent")
+        with patch.object(public_router, "async_session_maker") as sessions, patch.object(public_router, "deliver") as send:
+            sessions.return_value.__aenter__.return_value = db
+            await public_router._deliver_registration(MagicMock())
+            send.assert_not_awaited()
 
 
 def _settings(**overrides):
@@ -109,8 +129,10 @@ class RouteRegistrationTests(unittest.TestCase):
         from app.main import app
         from app.stre.public_router import router as stre_router
 
-        wrapper_routers = [w.original_router for w in app.routes if getattr(w, "original_router", None) is not None]
-        self.assertIn(stre_router, wrapper_routers)
+        from tests.route_paths import route_paths
+        paths = set(route_paths(app))
+        self.assertIn("/api/v1/stre/register/", paths)
+        self.assertIn("/api/v1/stre/public/", paths)
 
 
 if __name__ == "__main__":

@@ -23,8 +23,19 @@ function loadTurnstileScript(): Promise<void> {
     script.src = SCRIPT_SRC;
     script.async = true;
     script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error("Could not load the verification check. Please refresh and try again."));
+    const fail = () => {
+      clearTimeout(timer);
+      script.remove();
+      window.__turnstileLoad = undefined;
+      reject(new Error("Verification could not load. Check your connection and retry."));
+    };
+    const timer = window.setTimeout(fail, 15000);
+    script.onload = () => {
+      clearTimeout(timer);
+      if (window.turnstile) resolve();
+      else fail();
+    };
+    script.onerror = fail;
     document.head.appendChild(script);
   });
   return window.__turnstileLoad;
@@ -35,10 +46,13 @@ export default function TurnstileWidget({ token, onChange, reloadKey = 0, error 
   const containerId = useId().replace(/[:]/g, "");
   const widgetIdRef = useRef<string | undefined>(undefined);
   const [verificationError, setVerificationError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const onToken = useRef(onChange);
+  useEffect(() => { onToken.current = onChange; }, [onChange]);
 
   useEffect(() => {
     if (!SITE_KEY) {
-      onChange("");
+      onToken.current("");
       return;
     }
     let cancelled = false;
@@ -49,11 +63,12 @@ export default function TurnstileWidget({ token, onChange, reloadKey = 0, error 
         if (cancelled || !window.turnstile) return;
         const id = window.turnstile.render(`#${containerId}`, {
           sitekey: SITE_KEY,
-          callback: (t: string) => { setVerificationError(""); onChange(t); },
-          "expired-callback": () => { setVerificationError("Verification expired. Please try again."); onChange(""); },
+          callback: (t: string) => { if (!cancelled) { setVerificationError(""); onToken.current(t); } },
+          "expired-callback": () => { if (!cancelled) { setVerificationError("Verification expired."); onToken.current(""); } },
           "error-callback": (code: string) => {
-            setVerificationError(`Cloudflare verification failed${code ? ` (code ${code})` : ""}. Try a normal browser window or another network.`);
-            onChange("");
+            if (cancelled) return true;
+            setVerificationError(`Verification failed${code ? ` (code ${code})` : ""}.`);
+            onToken.current("");
             return true;
           },
         });
@@ -63,7 +78,12 @@ export default function TurnstileWidget({ token, onChange, reloadKey = 0, error 
           widgetIdRef.current = id;
         }
       })
-      .catch(() => { /* widget shows its own retry UI; form validation blocks empty token */ });
+      .catch(() => {
+        if (!cancelled) {
+          onToken.current("");
+          setVerificationError("Verification could not load. Check your connection.");
+        }
+      });
     return () => {
       cancelled = true;
       if (widgetIdRef.current) {
@@ -71,8 +91,7 @@ export default function TurnstileWidget({ token, onChange, reloadKey = 0, error 
         widgetIdRef.current = undefined;
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [attempt, containerId]);
 
   useEffect(() => {
     if (reloadKey && widgetIdRef.current) {
@@ -86,7 +105,13 @@ export default function TurnstileWidget({ token, onChange, reloadKey = 0, error 
     <div className={`text-xs font-semibold text-slate-800 ${error ? "has-error" : ""}`}>
       <span className="block">Security check<span className="text-red-500"> *</span> <span className="font-normal text-slate-500">— I'm not a robot</span></span>
       {SITE_KEY ? <div id={containerId} className="mt-1.5" /> : <span role="alert" className="mt-1 block text-[11px] font-medium text-red-600">Security check is unavailable. Please contact the school administrator.</span>}
-      {verificationError && <span role="alert" className="mt-1 block text-[11px] font-medium text-red-600">{verificationError}</span>}
+      {verificationError && <div role="alert" className="mt-2 text-xs font-medium text-red-600">
+        {verificationError} <button type="button" className="font-semibold underline" onClick={() => {
+          setVerificationError("");
+          onToken.current("");
+          setAttempt(n => n + 1);
+        }}>Retry verification</button>
+      </div>}
       {error && <span role="alert" className="field-error mt-1 block text-[11px] font-medium">{error}</span>}
     </div>
   );

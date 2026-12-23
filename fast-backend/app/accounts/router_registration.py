@@ -63,20 +63,58 @@ def _requires_admin(current: AuthenticatedUser) -> None:
 
 # ---------- RegistrationOptionsView ----------
 
+
+def _rank_schools(rows, query):
+    """Forgiving school search (same rules as the Django backend): word by word, small spelling slips allowed."""
+    import re
+    from difflib import SequenceMatcher
+
+    def words(text):
+        return [w for w in re.split(r"[^a-z0-9]+", (text or "").lower()) if w]
+
+    wanted = [w for w in words(query) if len(w) >= 2] or words(query)
+    if not wanted:
+        return rows
+    scored = []
+    for row in rows:
+        have = words(f"{row['name']} {row.get('city') or ''} {row.get('code') or ''}")
+        joined = " ".join(have)
+        initials = "".join(h[0] for h in words(row["name"]))
+        score = 0.0
+        for w in wanted:
+            if any(h.startswith(w) or w in h for h in have) or (len(w) >= 2 and w in initials):
+                score += 1
+            elif len(w) >= 4 and any(SequenceMatcher(None, w, h).ratio() >= 0.75 for h in have):
+                score += 0.8
+        if " ".join(wanted) in joined:
+            score += 1
+        if score >= max(0.8, len(wanted) / 2):
+            scored.append((score, row))
+    scored.sort(key=lambda item: (-item[0], item[1]["name"]))
+    return [row for _, row in scored]
+
+
 @router.get(
     "/registration-options/",
-    response_model=RegistrationOptionsOut,
+    response_model=RegistrationOptionsOut | dict,
     dependencies=[Depends(shared_ip_rate_limit(scope="registration_options", limit=60, window_seconds=60))],
 )
-async def registration_options(school_code: str = "", db: AsyncSession = Depends(get_db_session)):
+async def registration_options(school_code: str = "", role: str = "", school_id: uuid.UUID | None = None, q: str = "", db: AsyncSession = Depends(get_db_session)):
     code = school_code.strip()
-    school = (await db.execute(select(School).where(School.code.ilike(code), School.is_active.is_(True)))).scalar_one_or_none()
+    if role in ("teacher", "student") and school_id is None:
+        query = select(School.id, School.name, School.city, School.code).where(School.is_active.is_(True))
+        rows = [{"id": str(item.id), "name": item.name, "city": item.city, "code": item.code} for item in (await db.execute(query.order_by(School.name))).all()]
+        if q.strip():
+            rows = _rank_schools(rows, q.strip()[:100])
+        return {"schools": [{"id": r["id"], "name": r["name"], "city": r["city"]} for r in rows[:100]]}
+    condition = School.id == school_id if role in ("teacher", "student") else School.code.ilike(code)
+    school = (await db.execute(select(School).where(condition, School.is_active.is_(True)))).scalar_one_or_none()
     if not school:
         raise ApiError(status.HTTP_404_NOT_FOUND, "Enter a valid code for an active school.")
     courses = (await db.execute(select(Course).where(Course.school_id == school.id, Course.is_active.is_(True)))).scalars().all()
     years = (await db.execute(select(AcademicYear).where(AcademicYear.school_id == school.id))).scalars().all()
     return RegistrationOptionsOut(
-        school={"name": school.name, "code": school.code},
+        school={"id": str(school.id), "name": school.name, "code": "" if role in ("teacher", "student") else school.code},
         courses=[{"id": str(c.id), "name": c.name, "code": c.code} for c in courses],
         academic_years=[{"id": str(y.id), "name": y.name} for y in years],
     )
@@ -148,7 +186,9 @@ def save_certificate(application_id: uuid.UUID, content: bytes) -> None:
 )
 async def register(
     request: Request,
-    school_code: str = Form(...),
+    school_code: str = Form(""),
+    school_id: uuid.UUID | None = Form(None),
+    school_name: str = Form("", max_length=200),
     role: str = Form(...),
     email: str = Form(...),
     email_token: str = Form(...),
@@ -189,9 +229,11 @@ async def register(
     if role not in (Role.STUDENT.value, Role.TEACHER.value):
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"role": ["Choose student or teacher registration."]})
 
-    school = (await db.execute(select(School).where(School.code.ilike(school_code), School.is_active.is_(True)))).scalar_one_or_none()
-    if not school:
-        raise ApiError(status.HTTP_400_BAD_REQUEST, {"school_code": ["Enter a valid code for an active school."]})
+    condition = School.id == school_id if school_id else School.code.ilike(school_code)
+    school = (await db.execute(select(School).where(condition, School.is_active.is_(True)))).scalar_one_or_none()
+    custom_school = not school_id and not school_code and bool(school_name.strip())
+    if not school and not custom_school:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"school_id": ["Type your school name or select your school from the list."]})
     if await db.scalar(select(User.id).where(User.email == email)):
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"email": ["An account with this email already exists."]})
     if await db.scalar(select(RegistrationRequest.id).where(RegistrationRequest.email == email, RegistrationRequest.status == "pending")):
@@ -236,8 +278,8 @@ async def register(
             "caste_category": caste_category, "state_code": state_code, "father_name": father_name,
             "mother_name": mother_name, "guardian_phone": guardian_phone, "address": address,
         }
-        has_courses = bool(await db.scalar(select(Course.id).where(Course.school_id == school.id, Course.is_active.is_(True))))
-        has_years = bool(await db.scalar(select(AcademicYear.id).where(AcademicYear.school_id == school.id)))
+        has_courses = school is not None and bool(await db.scalar(select(Course.id).where(Course.school_id == school.id, Course.is_active.is_(True))))
+        has_years = school is not None and bool(await db.scalar(select(AcademicYear.id).where(AcademicYear.school_id == school.id)))
         required = list(STUDENT_REQUIRED_FIELDS)
         if has_courses:
             required.append("course_id")
@@ -247,8 +289,8 @@ async def register(
         if missing:
             raise ApiError(status.HTTP_400_BAD_REQUEST, {name: ["This field is required."] for name in missing})
 
-        course = (await db.execute(select(Course).where(Course.id == course_id, Course.school_id == school.id, Course.is_active.is_(True)))).scalar_one_or_none() if course_id else None
-        year = (await db.execute(select(AcademicYear).where(AcademicYear.id == academic_year_id, AcademicYear.school_id == school.id))).scalar_one_or_none() if academic_year_id else None
+        course = (await db.execute(select(Course).where(Course.id == course_id, Course.school_id == school.id, Course.is_active.is_(True)))).scalar_one_or_none() if course_id and school is not None else None
+        year = (await db.execute(select(AcademicYear).where(AcademicYear.id == academic_year_id, AcademicYear.school_id == school.id))).scalar_one_or_none() if academic_year_id and school is not None else None
         if course_id and not course:
             raise ApiError(status.HTTP_400_BAD_REQUEST, {"course_id": ["Select an active course from this school."]})
         if academic_year_id and not year:
@@ -285,9 +327,9 @@ async def register(
         if missing:
             raise ApiError(status.HTTP_400_BAD_REQUEST, {name: ["This field is required."] for name in missing})
         courses = []
-        if requested_course_ids:
+        if requested_course_ids and school:
             courses = (await db.execute(select(Course).where(Course.id.in_(requested_course_ids), Course.school_id == school.id, Course.is_active.is_(True)))).scalars().all()
-        if not requested_course_ids or len(courses) != len(set(requested_course_ids)):
+        if (school and not requested_course_ids) or len(courses) != len(set(requested_course_ids)):
             raise ApiError(status.HTTP_400_BAD_REQUEST, {"course_ids": ["Select at least one active course from this school."]})
         try:
             phone = normalize_mobile(phone)
@@ -316,8 +358,10 @@ async def register(
         # problem and resolves it the same way (path keyed by a fresh id below).
         photo_path = save_profile_photo(uuid.uuid4(), content)
 
+    if custom_school:
+        details["school_name"] = school_name.strip()
     application = RegistrationRequest(
-        id=uuid.uuid4(), school_id=school.id, role=role, email=email, first_name=first_name, last_name=last_name,
+        id=uuid.uuid4(), school_id=school.id if school else None, role=role, email=email, first_name=first_name, last_name=last_name,
         phone=phone, profile_photo=photo_path, password_hash=hash_password(password), details=details,
         status="pending", created_at=datetime.now(timezone.utc),
     )
@@ -332,7 +376,7 @@ async def register(
     try:
         if certificate is not None:
             await run_in_threadpool(save_certificate, application.id, certificate)
-        await log_action(db, request, "registration_submitted", user_id=None, model_name="RegistrationRequest", object_id=application.id, school_id=school.id, changes={"role": role})
+        await log_action(db, request, "registration_submitted", user_id=None, model_name="RegistrationRequest", object_id=application.id, school_id=school.id if school else None, changes={"role": role})
     except Exception:
         if certificate is not None:
             await run_in_threadpool(certificate_path(application.id).unlink, missing_ok=True)
@@ -366,7 +410,7 @@ async def list_registration_requests(
         rows.append({
             **{c.name: getattr(application, c.name) for c in RegistrationRequest.__table__.c},
             "school": application.school_id,
-            "school_name": school.name if school else "",
+            "school_name": school.name if school else (application.details or {}).get("school_name", "School pending"),
             "profile_photo": f"/api/v1/auth/registration-photos/{application.id}/" if application.profile_photo else None,
         })
     page["results"] = rows
@@ -386,6 +430,30 @@ async def _next_student_roll_no(db: AsyncSession, school_id: uuid.UUID, class_le
     return _next_student_roll_no_sync(used)
 
 
+
+async def _find_or_create_school(db: AsyncSession, name: str) -> School:
+    """Same rule as the Django backend: reuse an active school with the same name, else create it."""
+    import re
+    import secrets
+
+    def norm(text: str) -> str:
+        return " ".join(re.split(r"[^a-z0-9]+", (text or "").lower())).strip()
+
+    wanted = norm(name)
+    for school in (await db.execute(select(School).where(School.is_active.is_(True)))).scalars():
+        if norm(school.name) == wanted:
+            return school
+    code = ""
+    for _ in range(20):
+        code = f"SCH{secrets.randbelow(900000) + 100000}"
+        if not await db.scalar(select(School.id).where(School.code.ilike(code))):
+            break
+    school = School(name=name[:200], code=code, email="", phone="", address="", city="", state="", pincode="", plan="standard", is_active=True)
+    db.add(school)
+    await db.flush()
+    return school
+
+
 @router.post("/registration-requests/{registration_id}/approve/", response_model=RegistrationReviewOut)
 async def approve_registration(
     request: Request,
@@ -402,6 +470,28 @@ async def approve_registration(
         raise ApiError(status.HTTP_404_NOT_FOUND, "Not found.")
     if application.status != "pending":
         raise ApiError(status.HTTP_400_BAD_REQUEST, "This registration has already been reviewed.")
+
+    if application.school_id is None:
+        if current.user.role != Role.SUPER_ADMIN.value:
+            raise ApiError(403, "A platform administrator must link this school.")
+        body = await request.json()
+        raw_id = str(body.get("school_id") or "")
+        typed_name = " ".join(str((application.details or {}).get("school_name", "")).split())
+        if raw_id and raw_id != "__new__":
+            try:
+                chosen_id = uuid.UUID(raw_id)
+            except ValueError:
+                raise ApiError(400, {"school_id": ["Select the school to link, or choose “Create new school”."]}) from None
+            chosen = await db.scalar(select(School).where(School.id == chosen_id, School.is_active.is_(True)))
+            if chosen is None:
+                raise ApiError(400, {"school_id": ["That school is no longer active. Select another school."]})
+        elif raw_id == "__new__" or body.get("create_school"):
+            if not typed_name:
+                raise ApiError(400, {"school_id": ["This application has no school name. Select a school from the list."]})
+            chosen = await _find_or_create_school(db, typed_name)
+        else:
+            raise ApiError(400, {"school_id": ["Select the school to link, or choose “Create new school”."]})
+        application.school_id = chosen.id
 
     details = dict(application.details)
     generated_roll_no = None

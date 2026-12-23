@@ -24,6 +24,18 @@ if not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS or all(host in {"localhost", "127.0
     raise ImproperlyConfigured("Production ALLOWED_HOSTS mein apna public domain set karein.")
 if DATABASES["default"]["ENGINE"] != "django.db.backends.postgresql":
     raise ImproperlyConfigured("Production ke liye PostgreSQL DATABASE_URL set karein.")
+# Per process, including Celery processes that use this settings module.
+# Leave disabled until the total budget across all services has been checked.
+_pool_size = int(env("DJANGO_DB_POOL_SIZE", "0"))
+if _pool_size < 0:
+    raise ImproperlyConfigured("DJANGO_DB_POOL_SIZE must be non-negative.")
+if _pool_size:
+    DATABASES["default"]["CONN_MAX_AGE"] = 0
+    DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
+    DATABASES["default"].setdefault("OPTIONS", {})["pool"] = {
+        "min_size": 1, "max_size": _pool_size, "max_waiting": 2 * _pool_size,
+        "timeout": 5, "max_idle": 60,
+    }
 db_password = DATABASES["default"].get("PASSWORD", "")
 if len(db_password) < 24 or db_password in {"erp_password", "replace-with-a-long-random-alphanumeric-password"}:
     raise ImproperlyConfigured("PostgreSQL password kam se kam 24 characters ka unique secret hona chahiye.")
@@ -59,6 +71,7 @@ CACHES = {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
         "LOCATION": env("REDIS_CACHE_URL", "redis://redis:6379/2"),  # noqa: F405
         "KEY_PREFIX": "oshitech",
+        "OPTIONS": {"protocol": 2},
         "TIMEOUT": 300,
     }
 }

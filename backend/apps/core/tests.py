@@ -322,6 +322,33 @@ class SupportRequestApiTests(APITestCase):
         cache.clear()
         self.data = make_school("support")
 
+    def test_guest_can_send_custom_erp_project_enquiry(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from apps.stre.models import StreCaptcha
+        from apps.stre.security import TURNSTILE_TEST_TOKEN, _hash
+
+        captcha = StreCaptcha.objects.create(answer_hash=_hash("ABCDE"), expires_at=timezone.now() + timedelta(minutes=5))
+        response = self.client.post(
+            "/api/v1/support-requests/",
+            {
+                "name": "Ravi Shop Owner", "email": "ravi@example.com", "phone": "+91 98765-43210",
+                "category": "project",
+                "subject": "Custom ERP project: Ravi Traders",
+                "message": "Organisation: Ravi Traders\nModules needed: Sales, billing & GST\n\nRequirements:\nBilling and stock for two shops.",
+                "captcha_id": str(captcha.pk), "captcha": "ABCDE",
+                "turnstile_token": TURNSTILE_TEST_TOKEN,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        ticket = SupportRequest.objects.get(pk=response.data["id"])
+        self.assertEqual(ticket.category, SupportRequest.Category.PROJECT)
+        self.assertEqual(ticket.phone, "9876543210")
+        self.assertTrue(response.data["tracking_token"])
+
     def test_guest_can_report_login_issue_and_admins_can_triage(self):
         from datetime import timedelta
 
@@ -560,8 +587,8 @@ class AuthTests(APITestCase):
 
         self.client.get("/api/v1/auth/csrf/")
         self.client.credentials(HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
-        from apps.accounts.testutils import login_payload
-        res = self.client.post("/api/v1/auth/login/", login_payload("admin@a.com", PW), format="json")
+        from apps.accounts.testutils import finish_admin_otp, login_payload
+        res = finish_admin_otp(self.client, self.client.post("/api/v1/auth/login/", login_payload("admin@a.com", PW), format="json"))
         self.assertEqual(res.status_code, 200)
         self.assertTrue(res.cookies[settings.AUTH_COOKIE_ACCESS]["httponly"])
         self.assertTrue(res.cookies[settings.AUTH_COOKIE_REFRESH]["httponly"])
@@ -650,8 +677,12 @@ class AuthTests(APITestCase):
         folder = self.enterContext(TemporaryDirectory())
         self.enterContext(self.settings(MEDIA_ROOT=f"{folder}/media"))
         certificate = b"%PDF-1.4\n%%EOF"
+        schools = self.client.get("/api/v1/auth/registration-options/?role=teacher")
+        self.assertEqual(schools.status_code, 200)
+        self.assertIn(str(self.data["school"].pk), [str(s["id"]) for s in schools.data["schools"]])
+        self.assertTrue(all("code" not in s for s in schools.data["schools"]))
         application = self.client.post("/api/v1/auth/register/", {
-            "school_code": self.data["school"].code,
+            "school_id": str(self.data["school"].pk),
             "role": Role.TEACHER,
             "email": "new-teacher@a.com",
             "email_token": registration_email_token("new-teacher@a.com"),
@@ -683,7 +714,6 @@ class AuthTests(APITestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(b"".join(response.streaming_content), certificate)
-        response.close()
         approved = self.client.post(
             f"/api/v1/auth/registration-requests/{application.data['id']}/approve/"
         )
@@ -700,6 +730,87 @@ class AuthTests(APITestCase):
             (teacher.gender, teacher.caste_category, teacher.state_code),
             ("F", "obc", "9"),
         )
+
+    def test_teacher_can_apply_with_unlisted_school(self):
+        from apps.accounts.testutils import registration_email_token
+        from apps.stre.security import make_test_captcha_fields
+        from apps.accounts.models import RegistrationRequest
+        from apps.schools.models import School
+
+        school_count = School.objects.count()
+        response = self.client.post("/api/v1/auth/register/", {
+            "school_name": "New School Varanasi", "role": Role.TEACHER,
+            "email": "new-school-teacher@example.com", "email_token": registration_email_token("new-school-teacher@example.com"),
+            "password": PW, "first_name": "Asha", "last_name": "Verma", "phone": "9876543210",
+            "date_of_birth": "1995-04-15", "teaching_subjects": "Math", "teaching_medium": "Hindi",
+            "permanent_address": "Varanasi", "qualification": "B.Ed", "experience": "0",
+            "gender": "F", "caste_category": "general", "state_code": "9", **make_test_captcha_fields(),
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        application = RegistrationRequest.objects.get(pk=response.data["id"])
+        self.assertIsNone(application.school_id)
+        self.assertEqual(application.details["school_name"], "New School Varanasi")
+        self.assertEqual(School.objects.count(), school_count)
+        self.client.force_authenticate(self.user)
+        url = f"/api/v1/auth/registration-requests/{application.pk}/approve/"
+        self.assertEqual(self.client.post(url, {"school_id": str(self.data["school"].pk)}).status_code, 404)
+        owner = User.objects.create_user(email="owner@qa.com", password=PW, role=Role.SUPER_ADMIN)
+        self.client.force_authenticate(owner)
+        self.assertEqual(self.client.post(url, {}).status_code, 400)
+        approved = self.client.post(url, {"school_id": str(self.data["school"].pk)})
+        self.assertEqual(approved.status_code, 200, approved.data)
+        application.refresh_from_db()
+        self.assertEqual(application.school_id, self.data["school"].pk)
+
+    def test_student_with_unlisted_school_is_approved_by_creating_the_school(self):
+        from apps.accounts.testutils import registration_email_token
+        from apps.stre.security import make_test_captcha_fields
+        from apps.accounts.models import RegistrationRequest
+        from apps.schools.models import School
+        from apps.students.models import Student
+
+        def apply(email):
+            response = self.client.post("/api/v1/auth/register/", {
+                "school_name": "Banaras Hindu University Varanasi Uttar Pradesh", "role": Role.STUDENT,
+                "email": email, "email_token": registration_email_token(email),
+                "password": PW, "first_name": "Riya", "last_name": "Verma", "date_of_birth": "2010-04-15",
+                "class_level": "8", "gender": "F", "caste_category": "general", "state_code": "9",
+                "father_name": "Rakesh Verma", "mother_name": "Anita Verma", "guardian_phone": "9876543210",
+                "address": "Varanasi", **make_test_captcha_fields(),
+            }, format="json")
+            self.assertEqual(response.status_code, 201, response.data)
+            return RegistrationRequest.objects.get(pk=response.data["id"])
+
+        first, second = apply("riya1@example.com"), apply("riya2@example.com")
+        self.assertIsNone(first.school_id)
+        owner = User.objects.create_user(email="owner2@qa.com", password=PW, role=Role.SUPER_ADMIN)
+        self.client.force_authenticate(owner)
+        before = School.objects.count()
+        # Approving without choosing gives a clear message instead of "may not be null".
+        missing = self.client.post(f"/api/v1/auth/registration-requests/{first.pk}/approve/", {}, format="json")
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn("Create new school", str(missing.data))
+        # "Create new school" adds the school once and links it.
+        ok = self.client.post(f"/api/v1/auth/registration-requests/{first.pk}/approve/", {"school_id": "__new__"}, format="json")
+        self.assertEqual(ok.status_code, 200, ok.data)
+        self.assertEqual(School.objects.count(), before + 1)
+        school = School.objects.get(name="Banaras Hindu University Varanasi Uttar Pradesh")
+        self.assertTrue(school.code.startswith("SCH"))
+        self.assertTrue(Student.objects.filter(user__email="riya1@example.com", school=school).exists())
+        # The second application with the same typed name reuses that school (no duplicate).
+        ok2 = self.client.post(f"/api/v1/auth/registration-requests/{second.pk}/approve/", {"school_id": "__new__"}, format="json")
+        self.assertEqual(ok2.status_code, 200, ok2.data)
+        self.assertEqual(School.objects.count(), before + 1)
+        second.refresh_from_db()
+        self.assertEqual(second.school_id, school.pk)
+
+    def test_students_search_school_by_name(self):
+        response = self.client.get("/api/v1/auth/registration-options/?role=student&q=" + self.data["school"].name)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(str(self.data["school"].pk), [str(s["id"]) for s in response.data["schools"]])
+        options = self.client.get(f'/api/v1/auth/registration-options/?role=student&school_id={self.data["school"].pk}')
+        self.assertEqual(options.status_code, 200)
+        self.assertEqual(options.data["school"]["code"], "")
 
 
 class ExamSecurityTests(APITestCase):
