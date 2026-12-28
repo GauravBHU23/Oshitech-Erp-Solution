@@ -1,4 +1,5 @@
 """Port of backend/apps/core/views.py's SiteVisitorView, PublicSiteOverviewView, AdminEmailView."""
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -129,7 +130,15 @@ async def send_admin_email(
         "Action: Administrative message sent from Oshitech ERP\n\n"
         f"{message_body}\n\n— Oshitech Education ERP"
     )
-    sent = _send_admin_email_sync(settings, recipient_email, email_subject, email_body)
+    from app.core.emails import message_html, render, send_html_sync
+
+    html = render(
+        brand="erp", preheader=subject, badge="Message", badge_color="#4f46e5", title=subject, greeting="Hello,",
+        intro=f"You have a message from {sender_name} ({current.user.role.replace('_', ' ')}) on Oshitech ERP.",
+        custom_html=message_html(message_body),
+        rows=[("From", f"{sender_name} ({current.user.email})"), ("Sent to", recipient_email)],
+    )
+    sent = await asyncio.to_thread(send_html_sync, recipient_email, email_subject, email_body, html, (), settings.default_from_email)
     if not sent:
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"detail": "Email could not be sent. Check the SMTP settings and try again."})
 

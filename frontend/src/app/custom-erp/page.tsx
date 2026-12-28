@@ -155,24 +155,24 @@ export default function CustomErpPage() {
     </section>
 
     {/* Form */}
-    <section id="project-form" className="relative isolate scroll-mt-20 overflow-hidden bg-[#172238] px-4 py-14 text-white sm:px-8 sm:py-20">
-      <div aria-hidden="true" className="absolute -left-32 top-10 -z-10 h-96 w-96 rounded-full bg-indigo-500/30 blur-[120px]" />
-      <div aria-hidden="true" className="absolute -right-32 bottom-0 -z-10 h-96 w-96 rounded-full bg-cyan-500/20 blur-[120px]" />
+    <section id="project-form" className="relative isolate scroll-mt-20 overflow-hidden bg-[#f4f7ff] px-4 py-14 text-slate-900 sm:px-8 sm:py-20">
+      <div aria-hidden="true" className="absolute -left-32 top-10 -z-10 h-96 w-96 rounded-full bg-indigo-300/30 blur-[120px]" />
+      <div aria-hidden="true" className="absolute -right-32 bottom-0 -z-10 h-96 w-96 rounded-full bg-cyan-200/40 blur-[120px]" />
       <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[.7fr_1.3fr]">
         <div className="lg:sticky lg:top-24 lg:self-start">
-          <p className="text-xs font-semibold uppercase tracking-[.18em] text-indigo-300">Start here</p>
-          <h2 className="mt-2 text-3xl font-semibold tracking-tight">Tell us about your project</h2>
-          <p className="mt-3 leading-7 text-slate-300">No technical words needed. Write in simple language, in English or Hindi, what you want the software to do.</p>
-          <ul className="mt-6 space-y-4 text-sm text-slate-200">
+          <p className="text-xs font-semibold uppercase tracking-[.18em] text-indigo-600">Start here</p>
+          <h2 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Tell us about your project</h2>
+          <p className="mt-3 leading-7 text-slate-600">No technical words needed. Write in simple language, in English or Hindi, what you want the software to do.</p>
+          <ul className="mt-6 space-y-4 text-sm text-slate-700">
             {[
               ["ticket", "You get a reference number and a tracking link."],
               ["bell", "Our replies appear on the tracking page, and you can chat there."],
               ["check", "Sending an enquiry costs nothing and does not commit you to anything."],
-            ].map(([icon, text]) => <li key={text} className="flex gap-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/10 text-indigo-200"><Icon name={icon} size={15} /></span><span className="pt-1.5">{text}</span></li>)}
+            ].map(([icon, text]) => <li key={text} className="flex gap-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-600"><Icon name={icon} size={15} /></span><span className="pt-1.5">{text}</span></li>)}
           </ul>
-          <div className="mt-8 flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-slate-300"><img src="/logo-oshitech-96.png" alt="" aria-hidden="true" className="h-10 w-10 shrink-0 rounded-full bg-white object-contain" /><span>Have a general question instead? <Link href="/contact" className="font-semibold text-white underline underline-offset-2">Contact us</Link>. Atal Incubation Centre, BHU, Varanasi.</span></div>
+          <div className="mt-8 flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600 shadow-sm"><img src="/logo-oshitech-96.png" alt="" aria-hidden="true" className="h-10 w-10 shrink-0 rounded-full bg-white object-contain" /><span>Have a general question instead? <Link href="/contact" className="font-semibold text-indigo-700 hover:text-indigo-900">Contact us</Link>. Atal Incubation Centre, BHU, Varanasi.</span></div>
         </div>
-        <div className="rounded-[26px] bg-white p-5 text-slate-900 shadow-2xl shadow-black/30 sm:p-8"><ProjectEnquiryForm /></div>
+        <div className="rounded-[26px] border border-indigo-100 bg-white p-5 text-slate-900 shadow-xl shadow-indigo-100/60 sm:p-8"><ProjectEnquiryForm /></div>
       </div>
     </section>
 

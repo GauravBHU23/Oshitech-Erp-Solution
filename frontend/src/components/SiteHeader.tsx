@@ -81,6 +81,7 @@ const streMenu = [
   { title: "Check Status", text: "Registration status", href: "/stre/status", icon: "ticket", tone: "bg-rose-50 text-rose-700" },
   { title: "Admit Card", text: "Download your admit card", href: "/stre/admit-card", icon: "idcard", tone: "bg-amber-50 text-amber-700" },
   { title: "Result", text: "Check your exam result", href: "/stre/result", icon: "chart", tone: "bg-emerald-50 text-emerald-700" },
+  { title: "Verify Certificate", text: "Check a certificate by its number", href: "/stre/verify-certificate", icon: "shield", tone: "bg-teal-50 text-teal-700" },
   { title: "STRE Candidate Portal", text: "Sign in to take the online exam", href: "/stre/candidate/login", icon: "lock", tone: "bg-sky-50 text-sky-700" },
 ];
 

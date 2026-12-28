@@ -156,6 +156,32 @@ async def fee_cashfree_webhook(request: Request, db: AsyncSession = Depends(get_
     return {"detail": "Payment verified."}
 
 
+@checkout_router.post("/fee-checkouts/phonepe-webhook/")
+async def fee_phonepe_webhook(request: Request, db: AsyncSession = Depends(get_db_session)):
+    """School ke apne PhonePe merchant ka webhook (Authorization = SHA256(username:password) us account ka)."""
+    from app.core import phonepe
+
+    try:
+        payload = json.loads(await request.body())
+        order_id = (payload.get("payload") or {}).get("merchantOrderId")
+        if not isinstance(order_id, str) or not re.fullmatch(r"fee_[0-9a-f]{32}", order_id):
+            return {"detail": "Ignored."}
+    except (AttributeError, TypeError, ValueError):
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "Invalid webhook body.") from None
+    checkout = (await db.execute(select(FeeCheckout).where(FeeCheckout.id == uuid.UUID(order_id[4:])))).scalar_one_or_none()
+    if checkout is None:
+        return {"detail": "Ignored."}
+    invoice = (await db.execute(select(FeeInvoice).where(FeeInvoice.id == checkout.invoice_id))).scalar_one()
+    account = merchant_account(invoice.school_id)
+    if account is None or account.get("provider") != "phonepe":
+        raise ApiError(status.HTTP_502_BAD_GATEWAY, "Could not verify with the payment provider. Please check the payment status again shortly.")
+    if not phonepe.verify_webhook(request.headers.get("authorization", ""), account=account):
+        raise ApiError(status.HTTP_403_FORBIDDEN, "Invalid webhook signature.")
+    result = await _payment_status(db, checkout, account, None)
+    await db.commit()
+    return {"detail": "Payment verified." if result["status"] == "paid" else "Recorded."}
+
+
 # ---------- FeePayment actions: record-adjustment / collection / collection-csv ----------
 
 @checkout_router.post("/fee-payments/{payment_id}/record-adjustment/", response_model=RecordAdjustmentOut)

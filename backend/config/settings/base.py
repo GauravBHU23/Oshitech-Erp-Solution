@@ -337,6 +337,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.stre.tasks.purge_expired_security_records",
         "schedule": 3600.0,
     },
+    "phonepe-subscription-renewals-hourly": {
+        "task": "apps.subscriptions.tasks.renew_phonepe_subscriptions",
+        "schedule": 3600.0,
+    },
     "subscription-expiry-reminders-daily": {
         "task": "apps.subscriptions.tasks.send_subscription_expiry_reminders",
         "schedule": 86400.0,
@@ -375,6 +379,11 @@ if SENTRY_DSN:
 # ---------- Public site / email ----------
 SITE_URL = env("SITE_URL", "https://oshitech.in")  # public links in emails
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "Oshitech <admin@oshitech.in>")
+# Sender per mail type; each falls back to DEFAULT_FROM_EMAIL when not set.
+STRE_FROM_EMAIL = env("STRE_FROM_EMAIL", "") or DEFAULT_FROM_EMAIL  # STRE candidate mails
+NOREPLY_FROM_EMAIL = env("NOREPLY_FROM_EMAIL", "") or DEFAULT_FROM_EMAIL  # OTP, password, alerts, reports
+# Replies to noreply mails go here instead of an unread inbox.
+NOREPLY_REPLY_TO = env("NOREPLY_REPLY_TO", "support@oshitech.in")
 EMAIL_BACKEND = env("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
 EMAIL_HOST = env("EMAIL_HOST", "smtpout.secureserver.net")
 EMAIL_PORT = int(env("EMAIL_PORT", "465"))
@@ -439,6 +448,20 @@ CASHFREE_ENV = env("CASHFREE_ENV", "")  # production / sandbox (khali = secret k
 CASHFREE_NOTIFY_URL = env("CASHFREE_NOTIFY_URL", "")  # https://<backend-domain>/api/v1/stre/pay/cashfree-webhook/
 CASHFREE_SUBSCRIPTION_NOTIFY_URL = env("CASHFREE_SUBSCRIPTION_NOTIFY_URL", "")
 SCHOOL_FEE_CASHFREE_ACCOUNTS = json.loads(env("SCHOOL_FEE_CASHFREE_ACCOUNTS") or "{}")
+# PhonePe Business (Standard Checkout v2). Set ho to PhonePe pehle, Cashfree backup.
+PHONEPE_CLIENT_ID = env("PHONEPE_CLIENT_ID", "")
+PHONEPE_CLIENT_SECRET = env("PHONEPE_CLIENT_SECRET", "")
+PHONEPE_CLIENT_VERSION = env("PHONEPE_CLIENT_VERSION", "1")
+PHONEPE_ENV = env("PHONEPE_ENV", "production").strip().lower()  # production / sandbox
+# Webhook: PhonePe dashboard > Developer Settings > Webhook me jo username/password daala.
+# ERP plans (Autopay) PhonePe par tabhi jab PhonePe ne merchant ke liye Autopay/Subscription chalu kiya ho;
+# tab tak plans Cashfree se hi chalte hain.
+PHONEPE_AUTOPAY_ENABLED = env("PHONEPE_AUTOPAY_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+PHONEPE_WEBHOOK_USERNAME = env("PHONEPE_WEBHOOK_USERNAME", "")
+PHONEPE_WEBHOOK_PASSWORD = env("PHONEPE_WEBHOOK_PASSWORD", "")
+# Har school ki apni PhonePe merchant: {"<school_id>": {"client_id", "client_secret", "client_version", "mode",
+# "webhook_username", "webhook_password"}} — fee ka paisa seedha school ke account me jata hai.
+SCHOOL_FEE_PHONEPE_ACCOUNTS = json.loads(env("SCHOOL_FEE_PHONEPE_ACCOUNTS") or "{}")
 STRE_PAYEE_NAME = env("STRE_PAYEE_NAME", "STRE Exam Cell")
 
 # Cloudflare Turnstile ("I'm not a robot" check). Default values are Cloudflare's

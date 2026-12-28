@@ -26,7 +26,7 @@ from .views import (
 from .student_notifications import StudentParentNotificationsView
 from .mentors import MentorAdminViewSet, PublicMentorListView, PublicMentorPhotoView
 from .webteam import PublicWebTeamListView, PublicWebTeamPhotoView, WebTeamAdminViewSet
-from .feedback import PublicWebsiteFeedbackView, WebsiteFeedbackAdminViewSet
+from .feedback import PublicWebsiteFeedbackPhotoView, PublicWebsiteFeedbackView, WebsiteFeedbackAdminViewSet
 
 router = DefaultRouter()
 router.register("audit-logs", AuditLogViewSet, basename="audit-log")
@@ -44,6 +44,7 @@ urlpatterns = [
     path("web-team/", PublicWebTeamListView.as_view(), name="public-web-team"),
     path("web-team/<uuid:member_id>/photo/", PublicWebTeamPhotoView.as_view(), name="public-web-team-photo"),
     path("website-feedback/", PublicWebsiteFeedbackView.as_view(), name="public-website-feedback"),
+    path("website-feedback/<uuid:feedback_id>/photo/", PublicWebsiteFeedbackPhotoView.as_view(), name="public-website-feedback-photo"),
     path("mentors/<uuid:mentor_id>/photo/", PublicMentorPhotoView.as_view(), name="public-mentor-photo"),
     path("public-overview/", PublicSiteOverviewView.as_view(), name="public-overview"),
     path("live-chat/", WebsiteLiveChatStartView.as_view(), name="live-chat-start"),

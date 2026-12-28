@@ -96,6 +96,7 @@ export default function TurnstileWidget({ token, onChange, reloadKey = 0, error 
   useEffect(() => {
     if (reloadKey && widgetIdRef.current) {
       setVerificationError("");
+      onToken.current(""); // a Turnstile token works once; never resend the old one after a reset
       window.turnstile?.reset(widgetIdRef.current);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

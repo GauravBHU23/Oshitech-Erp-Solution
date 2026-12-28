@@ -1,4 +1,5 @@
 "use client";
+import TimeInput from "@/components/TimeInput";
 import { imageErrorMessage, shrinkPhoto } from "@/lib/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
@@ -197,6 +198,8 @@ function FieldInput({
           onChange={(e) => onChange(cleanPhone(e.target.value))}
           {...aria}
         />
+      ) : f.type === "time" ? (
+        <TimeInput value={typeof value === "string" ? value : ""} required={f.required} onChange={onChange} {...aria} />
       ) : (
         <input
           className="input"

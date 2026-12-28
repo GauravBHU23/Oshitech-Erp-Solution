@@ -21,7 +21,7 @@ from app.accounts.models import AdminLoginRecord, User
 from app.config import Settings, get_settings
 from app.core.audit import get_client_ip, record_security_event
 from app.core.deps import AuthenticatedUser, get_current_user, get_db_session
-from app.core.emails import _send, render
+from app.core.emails import _send, noreply_from, render
 from app.core.errors import ApiError
 from app.core.roles import Role
 from app.core.security.rate_limit import shared_ip_rate_limit
@@ -133,7 +133,7 @@ async def send_otp_email(user: User, code: str, info: dict) -> bool:
     )
     text = [f"Your Oshitech admin sign-in code is {code}.", f"It is valid for {OTP_TTL_SECONDS // 60} minutes.",
             *[f"{label}: {value}" for label, value in rows], "If this was not you, change your password right away."]
-    ok, _ = await _send(user.email, f"Oshitech Admin | {code} is your sign-in code", text, html)
+    ok, _ = await _send(user.email, f"Oshitech Admin | {code} is your sign-in code", text, html, from_email=noreply_from())
     return ok
 
 
@@ -151,7 +151,7 @@ async def send_signin_alert(user: User, record: AdminLoginRecord, settings: Sett
     )
     text = ["New sign-in to your Oshitech admin account.", *[f"{label}: {value}" for label, value in rows],
             "If you don't recognise this sign-in, change your password immediately."]
-    ok, _ = await _send(user.email, "Oshitech Admin | New sign-in to your account", text, html)
+    ok, _ = await _send(user.email, "Oshitech Admin | New sign-in to your account", text, html, from_email=noreply_from())
     return ok
 
 
@@ -210,7 +210,7 @@ async def record_signin(db: AsyncSession, request: Request, user: User, settings
     record = AdminLoginRecord(user_id=user.id, created_at=datetime.now(dt_timezone.utc), **describe_request(request))
     db.add(record)
     await db.flush()
-    await send_signin_alert(user, record, settings)
+    # No alert email: every admin sign-in already needs the emailed OTP; history is shown in the portal.
     return record, previous
 
 

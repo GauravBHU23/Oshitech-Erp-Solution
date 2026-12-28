@@ -61,11 +61,15 @@ function setValue(container: HTMLElement, selector: string, value: string) {
 
 async function pickSchool(container: HTMLElement, name: string) {
   // Schools are listed only after typing; a single match is selected automatically.
-  await act(async () => { setValue(container, 'input[type="search"]', name); await new Promise((resolve) => setTimeout(resolve, 400)); });
+  await act(async () => { setValue(container, '#reg-school-search', name); await new Promise((resolve) => setTimeout(resolve, 350)); });
   const option = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((button) => button.textContent?.includes(name));
   if (option) await act(async () => { option.click(); await Promise.resolve(); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-  if (!container.textContent?.includes(name)) throw new Error(`School not selected: ${name}`);
+  await act(async () => {
+    for (let attempt = 0; attempt < 20 && !container.textContent?.includes("School selected."); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  });
+  if (!container.textContent?.includes("School selected.")) throw new Error(`School not selected: ${name}`);
 }
 
 async function verifyEmail(container: HTMLElement, email: string) {
@@ -115,16 +119,40 @@ describe("RegistrationForm", () => {
     vi.unstubAllGlobals();
   });
 
-  it("explains that teacher registration needs an active course", async () => {
+  it("offers the common class list even when the school has no courses, with no free-text box", async () => {
     await act(async () => root.render(<RegistrationForm portal="teacher" />));
 
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     expect(container.querySelector('input[placeholder="Ask your school office"]')).toBeNull();
     await pickSchool(container, "Example School");
-    expect(container.textContent).toContain("no active courses");
+    expect(container.textContent).not.toContain("no active courses");
+    expect(container.textContent).toContain("Classes you can teach");
+    expect(container.textContent).toContain("Class 1");
+    // The school has no courses configured, so the "Courses at this school" section is not shown at all.
+    expect(container.textContent).not.toContain("Courses at this school");
     const submitButton = container.querySelector<HTMLButtonElement>("form button[data-skip-validation-guard]");
-    expect(submitButton?.disabled).toBe(true);
-    expect(submitButton?.textContent).toContain("No active courses available");
+    expect(submitButton?.disabled).toBe(false);
+    expect(container.querySelector('input[aria-label="Add another course"]')).toBeNull();
+    const classOne = Array.from(container.querySelectorAll("label")).find((label) => label.textContent === "Class 1")!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await act(async () => { classOne.click(); });
+    expect(classOne.checked).toBe(true);
+  });
+
+  it("shows the school's own courses as an optional extra alongside the common class list", async () => {
+    apiMock.mockImplementation(async <T,>(path: string): Promise<T> => {
+      if (path.startsWith("/auth/registration-options/?role=teacher&q=")) return {schools: [{id: "school-1", name: "Example School"}]} as T;
+      return {
+        school: { id: "school-1", name: "Example School", code: "EXAMPLE" },
+        courses: [{ id: "course-1", name: "Computer Science", code: "CS" }],
+        academic_years: [],
+      } as T;
+    });
+    await act(async () => root.render(<RegistrationForm portal="teacher" />));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    await pickSchool(container, "Example School");
+    expect(container.textContent).toContain("Classes you can teach");
+    expect(container.textContent).toContain("Courses at this school");
+    expect(container.textContent).toContain("Computer Science");
   });
 
   it.each([false, true])("shows a printable teacher approval slip with custom school %s", async (customSchool) => {
@@ -154,7 +182,7 @@ describe("RegistrationForm", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     if (customSchool) {
       // A school that is not on Oshitech: the typed name is simply sent with the application.
-      await act(async () => setValue(container, 'input[type="search"]', "New Academy"));
+      await act(async () => setValue(container, '#reg-school-search', "New Academy"));
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
     } else {
       await pickSchool(container, "Example School");
@@ -179,7 +207,10 @@ describe("RegistrationForm", () => {
       setValue(container, 'select[name="gender"]', "F");
       setValue(container, 'select[name="caste_category"]', "general");
       setValue(container, 'select[name="state_code"]', "9");
-      container.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
+      const courseCheckbox = Array.from(container.querySelectorAll("label")).find((label) => label.textContent?.includes("Mathematics"))?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      courseCheckbox?.click();
+      // Custom (unlisted) school has no course list, so fall back to a common class instead.
+      if (!courseCheckbox) container.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
     });
 
     await act(async () => {

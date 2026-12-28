@@ -50,7 +50,7 @@ export default function HomePlaceholderScreen() {
 
         <View style={[styles.content, { maxWidth: contentMaxWidth, width: "100%" }]}>
           <View style={styles.card}>
-            <Text style={styles.value}>Your account type isn't set up on the mobile app yet.</Text>
+            <Text style={styles.value}>Your account type isn&apos;t set up on the mobile app yet.</Text>
             <Text style={[styles.label, { marginTop: 8 }]}>Please use the web portal for now, or contact support if this looks wrong.</Text>
           </View>
 

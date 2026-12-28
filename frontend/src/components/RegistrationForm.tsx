@@ -18,6 +18,10 @@ import PasswordInput from "@/components/PasswordInput";
 
 type Portal = "student" | "teacher";
 type Option = { id: string; name: string; code?: string; city?: string };
+/** Common Indian school levels, always offered so a teacher never waits for the school to create courses. */
+/** Classes are the same at every school, so a teacher can pick these without waiting for the school to set anything up. */
+const TEACHER_CLASS_LEVELS = ["Nursery", "LKG", "UKG", ...Array.from({ length: 12 }, (_, index) => `Class ${index + 1}`)];
+
 type Options = { school: { id?: string; name: string; code: string }; courses: Option[]; academic_years: Option[] };
 
 const LABELS: Record<string, string> = {
@@ -25,7 +29,7 @@ const LABELS: Record<string, string> = {
   class_level: "Class", date_of_birth: "Date of birth", gender: "Gender", caste_category: "Caste category", state_code: "State", father_name: "Father's name", mother_name: "Mother's name",
   guardian_phone: "Parent phone", phone: "Phone", aadhaar_number: "Aadhaar number", address: "Full address",
   permanent_address: "Permanent address", teaching_medium: "Teaching medium", previous_school: "Previous school", qualification_certificate: "Qualification certificate",
-  teaching_subjects: "Teaching subjects", qualification: "Qualification", experience: "Teaching experience", course_ids: "Courses", course_id: "Course", academic_year_id: "Academic year", profile_photo: "Profile photo",
+  teaching_subjects: "Teaching subjects", qualification: "Qualification", experience: "Teaching experience", course_ids: "Courses", class_levels: "Classes", course_id: "Course", academic_year_id: "Academic year", profile_photo: "Profile photo",
 };
 
 function Req() {
@@ -70,6 +74,11 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [selectedCourses, setSelectedCourses] = useState<string[]>([]);
+  const [courseNames, setCourseNames] = useState<string[]>([]);
+  const [classLevels, setClassLevels] = useState<string[]>([]);
+  const [schoolOpen, setSchoolOpen] = useState(false);
+  const toggleCourseName = (name: string, on: boolean) => { setErrors((e) => ({ ...e, course_ids: "" })); setCourseNames((current) => on ? (current.some((n) => n.toLowerCase() === name.toLowerCase()) ? current : [...current, name]) : current.filter((n) => n !== name)); };
+  const toggleClassLevel = (level: string, on: boolean) => { setErrors((e) => ({ ...e, class_levels: "" })); setClassLevels((current) => on ? (current.includes(level) ? current : [...current, level]) : current.filter((l) => l !== level)); };
   const [profilePhoto, setProfilePhoto] = useState<File | null>(null);
   const [certificate, setCertificate] = useState<File | null>(null);
   const [values, setValues] = useState<Record<string, string>>({ role: portal, gender: "" });
@@ -86,7 +95,7 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
 
   const loadSchool = async (id: string) => {
     if (!id.trim()) { setErrors((e) => ({ ...e, school_code: "Select your school." })); return; }
-    setError(""); setNotice(""); setLoadingOptions(true); setOptions(null); setSelectedCourses([]); setErrors({});
+    setError(""); setNotice(""); setLoadingOptions(true); setOptions(null); setSelectedCourses([]); setCourseNames([]); setClassLevels([]); setErrors({});
     try {
       const query = `role=${portal}&school_id=${encodeURIComponent(id)}`;
       const data = await api<Options>(`/auth/registration-options/?${query}`);
@@ -124,7 +133,7 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
         next.qualification_certificate = "Choose a PDF up to 3 MB.";
       }
       if (!values.teaching_subjects?.split(",").some((s) => s.trim())) next.teaching_subjects = "Enter at least one subject you teach.";
-      if (options?.school.id && selectedCourses.length === 0) next.course_ids = "Select at least one course you can teach.";
+      if (selectedCourses.length === 0 && courseNames.length === 0 && classLevels.length === 0) next.class_levels = "Select at least one class you can teach.";
     }
     // Naam ki jaanch (sab portals): first name zaroori; student ke liye last name bhi zaroori
     { const msg = nameError(values.first_name ?? ""); if (msg) next.first_name = msg; }
@@ -159,7 +168,7 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
       if (!values.academic_year_id) delete payload.academic_year_id;
     }
     if (!options?.school.id) payload.school_name = schoolName;
-    if (!isStudent) payload.course_ids = selectedCourses;
+    if (!isStudent) { payload.course_ids = selectedCourses; payload.course_names = courseNames; payload.class_levels = classLevels; }
     try {
       let requestBody: Record<string, unknown> | FormData = payload;
       if (profilePhoto || !isStudent) {
@@ -221,11 +230,11 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
             gender: values.gender ?? "",
             casteCategory: streCasteCategoryLabel(values.caste_category),
             state: streStateLabel(values.state_code),
-            courses: (options?.courses ?? []).filter((course) => selectedCourses.includes(course.id)).map((course) => course.name),
+            courses: [...classLevels, ...(options?.courses ?? []).filter((course) => selectedCourses.includes(course.id)).map((course) => course.name), ...courseNames],
           });
         }
       }
-      setValues({ role: portal, gender: "" }); setEmailToken(""); setDobText(""); setSelectedCourses([]); setProfilePhoto(null); setErrors({});
+      setValues({ role: portal, gender: "" }); setEmailToken(""); setDobText(""); setSelectedCourses([]); setCourseNames([]); setClassLevels([]); setProfilePhoto(null); setErrors({});
     } catch (err) {
       const serverErrors = fieldErrors(err);
       if (serverErrors.email || serverErrors.email_token) setEmailToken("");
@@ -299,33 +308,40 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
 
         <section>
           <div className="mb-3 flex items-center gap-2"><span className="grid h-7 w-7 place-items-center rounded-lg bg-indigo-50 text-xs font-semibold text-indigo-700">01</span><h2 className="text-sm font-semibold text-slate-900">School</h2></div>
-          <label className={wrap("school_code")}>Search school by name<Req />
-            <input className="input mt-1.5" type="search" value={schoolQuery} onChange={(event) => { setSchoolQuery(event.target.value); setSchoolCode(""); setOptions(null); setSelectedCourses([]); setErrors((prev) => ({...prev, school_code: ""})); }} placeholder="Type your school name, then tap it below" aria-label="Search school by name" />
-            {!options && typedSchool.length < 2 && <p className="mt-1.5 text-xs text-slate-500">Type at least 2 letters — matching schools appear here.</p>}
-            {!options && !loadingOptions && schools.length > 0 && <div role="listbox" aria-label="Matching schools" className="mt-2 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm">
-              {schools.length === 0 ? <p className="px-3 py-3 text-sm text-slate-500">{schoolQuery.trim() ? `“${schoolQuery.trim()}” is not registered yet — you can still apply with this name.` : "Start typing your school name."}</p>
-                : schools.map((school) => <button key={school.id} type="button" role="option" aria-selected={schoolCode === school.id} onClick={() => { setSchoolCode(String(school.id)); void loadSchool(String(school.id)); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition hover:bg-indigo-50 focus:bg-indigo-50 focus:outline-none">
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-700"><Icon name="school" size={16} /></span>
-                  <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-slate-800">{school.name}</span>{school.city && <span className="block truncate text-xs text-slate-500">{school.city}</span>}</span>
-                  <span className="shrink-0 text-xs font-semibold text-indigo-600">Select</span>
+          <div className={wrap("school_code")}>
+            <label htmlFor="reg-school-search">Search school by name<Req /></label>
+            <div className="relative mt-1.5">
+              <input
+                id="reg-school-search" className="input pr-9" type="text" autoComplete="off"
+                value={options ? options.school.name : schoolQuery}
+                readOnly={!!options}
+                onChange={(event) => { setSchoolQuery(event.target.value); setSchoolOpen(true); setSchoolCode(""); setOptions(null); setSelectedCourses([]); setErrors((prev) => ({...prev, school_code: ""})); }}
+                onFocus={() => { if (!options) setSchoolOpen(true); }}
+                onBlur={() => setSchoolOpen(false)}
+                onKeyDown={(event) => { if (event.key === "Escape") setSchoolOpen(false); }}
+                placeholder="Type your school name" aria-label="Search school by name"
+                aria-expanded={schoolOpen && !options && schools.length > 0} aria-controls="reg-school-list"
+              />
+              {options ? (
+                <button type="button" aria-label="Change school" title="Change school" className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-600" onClick={() => { setOptions(null); setSchoolCode(""); setSchoolQuery(""); }}><Icon name="close" size={14} /></button>
+              ) : loadingOptions ? (
+                <Spinner className="absolute right-2.5 top-1/2 -translate-y-1/2" />
+              ) : null}
+              {schoolOpen && !options && !loadingOptions && schools.length > 0 && <div id="reg-school-list" role="listbox" aria-label="Matching schools" className="absolute left-0 right-0 top-full z-30 mt-1 max-h-52 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                {schools.map((school) => <button key={school.id} type="button" role="option" aria-selected={schoolCode === school.id} onMouseDown={(event) => event.preventDefault()} onClick={() => { setSchoolOpen(false); setSchoolCode(String(school.id)); void loadSchool(String(school.id)); }} className="block w-full truncate px-3 py-1.5 text-left text-sm text-slate-700 hover:bg-indigo-50 focus:bg-indigo-50 focus:outline-none">
+                  {school.name}{school.city && <span className="text-slate-400"> — {school.city}</span>}
                 </button>)}
-            </div>}
-            <FieldError id="reg-school_code-error" message={errors.school_code} />
-          </label>
-          {loadingOptions && <p role="status" className="mt-2 text-sm"><Spinner className="mr-2" />Loading school details…</p>}
-          {options && (
-            <div className="school-found mt-3 flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-900">
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white text-emerald-700"><Icon name="check" size={16} /></span>
-              <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-semibold uppercase tracking-[.14em] text-emerald-700">{options.school.id ? "School selected" : "School name for review"}</p>
-                <p className="mt-0.5 break-words text-sm font-semibold leading-5">{options.school.name}</p>
-
-              </div>
-              <button type="button" className="shrink-0 rounded-lg px-2 py-1 text-xs font-semibold text-emerald-800 underline-offset-2 hover:underline" onClick={() => { setOptions(null); setSchoolCode(""); }}>Change</button>
+              </div>}
             </div>
-          )}
-          {!options && typedSchool.length >= 2 && schools.length === 0 && !loadingOptions && <p className="mt-2 flex items-center gap-1.5 text-sm text-emerald-700"><Icon name="check" size={15} />New school — just continue with the form.</p>}
-          {options && !!options.school.id && !isStudent && options.courses.length === 0 && <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-900">Teacher application is currently unavailable because this school has no active courses. Ask the school administrator to add an active course, then try again.</p>}
+            {options ? (
+              <p className="mt-1.5 flex items-center gap-1 text-xs text-emerald-700"><Icon name="check" size={13} />{options.school.id ? "School selected." : "New school — reviewed by the platform administrator."}</p>
+            ) : typedSchool.length < 2 ? (
+              <p className="mt-1.5 text-xs text-slate-500">Type at least 2 letters, then pick your school from the list.</p>
+            ) : typedSchool.length >= 2 && schools.length === 0 && !loadingOptions ? (
+              <p className="mt-1.5 flex items-center gap-1 text-xs text-emerald-700"><Icon name="check" size={13} />New school — just continue with the form.</p>
+            ) : null}
+            <FieldError id="reg-school_code-error" message={errors.school_code} />
+          </div>
         </section>
 
         <section>
@@ -383,7 +399,21 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
                 <span className="mt-1 block text-[11px] font-normal text-slate-500">Upload one PDF up to 3 MB for admin review.</span>
                 <FieldError id="reg-qualification_certificate-error" message={errors.qualification_certificate} />
               </label>
-              <div className={`sm:col-span-2 ${errors.course_ids ? "has-error" : ""}`} data-require-one><p className="mb-2 text-xs font-semibold text-slate-800">Courses you can teach<Req /></p><div className="grid gap-2 sm:grid-cols-2">{(options?.courses ?? []).map((course) => <label key={course.id} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-xs text-slate-700"><input type="checkbox" checked={selectedCourses.includes(course.id)} onChange={(event) => { setErrors((e) => ({ ...e, course_ids: "" })); setSelectedCourses((current) => event.target.checked ? [...current, course.id] : current.filter((id) => id !== course.id)); }} />{course.name} <span className="text-slate-400">{course.code}</span></label>)}</div><FieldError id="reg-course_ids-error" message={errors.course_ids} /></div>
+              <div className={`sm:col-span-2 ${errors.class_levels ? "has-error" : ""}`} data-require-one>
+                <p className="text-xs font-semibold text-slate-800">Classes you can teach<Req /></p>
+                <p className="mb-2 mt-0.5 text-[11px] text-slate-500">Tick all that apply.</p>
+                <div className="grid gap-2 sm:grid-cols-4">
+                  {TEACHER_CLASS_LEVELS.map((level) => <label key={level} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-xs text-slate-700"><input type="checkbox" checked={classLevels.includes(level)} onChange={(event) => toggleClassLevel(level, event.target.checked)} />{level}</label>)}
+                </div>
+                <FieldError id="reg-class_levels-error" message={errors.class_levels} />
+              </div>
+              {(options?.courses ?? []).length > 0 && <div className="sm:col-span-2">
+                <p className="text-xs font-semibold text-slate-800">Courses at this school (optional)</p>
+                <p className="mb-2 mt-0.5 text-[11px] text-slate-500">Tick any courses at your school you can also teach.</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(options?.courses ?? []).map((course) => <label key={course.id} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-xs text-slate-700"><input type="checkbox" checked={selectedCourses.includes(course.id)} onChange={(event) => { setSelectedCourses((current) => event.target.checked ? [...current, course.id] : current.filter((id) => id !== course.id)); }} />{course.name} <span className="text-slate-400">{course.code}</span></label>)}
+                </div>
+              </div>}
             </>}
           </div>
         </section>
@@ -393,7 +423,7 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
         <StreCaptcha value={captcha} onChange={(c) => { setCaptcha(c); setErrors((x) => ({ ...x, captcha: "" })); }} reloadKey={turnstileKey} error={errors.captcha} />
         <TurnstileWidget token={turnstileToken} onChange={(t) => { setTurnstileToken(t); setErrors((x) => ({ ...x, captcha: "" })); }} reloadKey={turnstileKey} />
         {error && <div role="alert" className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
-        <div className="flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between"><p className="max-w-md text-[11px] leading-5 text-slate-400">{options?.school.id ? "Your application is reviewed by the school." : "Your application is reviewed by the platform administrator, who will link your school."} Your account stays inactive until the school places and activates your profile.</p><button className="btn-primary w-full shrink-0 !py-3 sm:w-auto" data-skip-validation-guard disabled={busy || (!isStudent && !!options?.school.id && options.courses.length === 0)}>{busy ? <><Spinner className="mr-2" />Submitting…</> : !isStudent && !!options?.school.id && options?.courses.length === 0 ? "No active courses available" : !hasSchool ? "Type your school name first" : isStudent ? "Submit student application" : "Submit application"}</button></div>
+        <div className="flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between"><p className="max-w-md text-[11px] leading-5 text-slate-400">{options?.school.id ? "Your application is reviewed by the school." : "Your application is reviewed by the platform administrator, who will link your school."} Your account stays inactive until the school places and activates your profile.</p><button className="btn-primary w-full shrink-0 !py-3 sm:w-auto" data-skip-validation-guard disabled={busy}>{busy ? <><Spinner className="mr-2" />Submitting…</> : !hasSchool ? "Type your school name first" : isStudent ? "Submit student application" : "Submit application"}</button></div>
       </form>}
     </section>
     <div className="no-print mt-5 flex flex-col items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row"><p className="text-xs text-slate-500">{isStudent ? "Already admitted? Sign in to your portal." : "Already applied? Sign in to your portal."}</p><Link href={`/login/${portal}`} className="btn-primary !py-2.5"><Icon name="key" size={15} /><span className="mx-2">{portal === "student" ? "Student login" : "Teacher Admin login"}</span><Icon name="arrow" size={14} /></Link></div>

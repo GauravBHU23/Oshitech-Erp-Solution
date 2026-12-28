@@ -149,14 +149,23 @@ async def get_member(member_id: uuid.UUID, db: AsyncSession = Depends(get_db_ses
     return _out(await _get(db, member_id))
 
 
-@router.api_route("/manage/web-team/{member_id}/", methods=["PATCH", "PUT"])
-async def update_member(member_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db_session), current: AuthenticatedUser = Depends(require_super_admin)):
+async def _update_member(member_id: uuid.UUID, request: Request, db: AsyncSession, current: AuthenticatedUser, *, creating: bool):
     member = await _get(db, member_id)
-    await _apply(member, await _form(request), creating=request.method == "PUT")
+    await _apply(member, await _form(request), creating=creating)
     await log_action(db, request, "web_team_member_updated", user_id=current.user.id, model_name="WebTeamMember", object_id=member.id, changes={"name": member.name, "published": member.is_published})
     await db.commit()
     await db.refresh(member)
     return _out(member)
+
+
+@router.patch("/manage/web-team/{member_id}/", operation_id="patch_web_team_member")
+async def update_member(member_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db_session), current: AuthenticatedUser = Depends(require_super_admin)):
+    return await _update_member(member_id, request, db, current, creating=False)
+
+
+@router.put("/manage/web-team/{member_id}/", operation_id="replace_web_team_member")
+async def replace_member(member_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db_session), current: AuthenticatedUser = Depends(require_super_admin)):
+    return await _update_member(member_id, request, db, current, creating=True)
 
 
 @router.delete("/manage/web-team/{member_id}/", status_code=204)

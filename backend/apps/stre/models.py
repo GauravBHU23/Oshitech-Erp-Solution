@@ -70,6 +70,18 @@ class StreExam(models.Model):
         return self.registration_open and self.last_date >= timezone.localdate()
 
 
+    def save(self, *args, **kwargs):
+        # The online window is the real exam time; keep the displayed text in step with it.
+        from .placeholders import window_label
+
+        label = window_label(self.online_window_start, self.online_window_end)
+        if label and label != self.exam_time:
+            self.exam_time = label
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {*kwargs["update_fields"], "exam_time"}
+        super().save(*args, **kwargs)
+
+
 class StreExamSlot(models.Model):
     """Ek exam ke multiple time-slots (e.g. Slot 1: 10 AM, Slot 2: 2 PM). Candidate registration
     ke time ek slot choose karta hai."""
@@ -395,6 +407,9 @@ class StreCaptcha(models.Model):
 
 
 
+TOPPER_AWARDS = {1: "First Topper Certificate", 2: "Second Topper Certificate", 3: "Third Topper Certificate"}
+
+
 def _certificate_code():
     return secrets.token_hex(5).upper()
 
@@ -429,8 +444,9 @@ class StreResult(models.Model):
     def award(self):
         if self.is_absent or self.marks is None:
             return ""
-        if self.rank and self.rank <= self.exam.merit_count:
-            return "Certificate of Merit"
+        # Ranks 1-3 are the toppers; a top rank with 0 marks is not a topper.
+        if self.rank in TOPPER_AWARDS and self.marks > 0:
+            return TOPPER_AWARDS[self.rank]
         return "Certificate of Participation"
 
 
@@ -493,6 +509,9 @@ class StreExamSession(models.Model):
     issue_reported_at = models.DateTimeField(null=True, blank=True, db_index=True)
     issue_note = models.CharField(max_length=500, blank=True)
     issue_resolved_at = models.DateTimeField(null=True, blank=True)
+    warning_count = models.PositiveSmallIntegerField(default=0)
+    warnings = models.JSONField(default=list, blank=True, help_text="Suspicious-activity warnings seen by the exam page: [{kind, at}]")
+    auto_submit_reason = models.CharField(max_length=120, blank=True)
     question_order = models.JSONField(default=list, blank=True, help_text="This candidate's shuffled question id order, fixed once at start")
     section_plan = models.JSONField(default=list, blank=True, help_text="Server-authoritative timed section plan fixed when this candidate starts")
     score = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)

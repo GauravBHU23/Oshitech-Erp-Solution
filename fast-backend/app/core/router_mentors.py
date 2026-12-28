@@ -153,14 +153,23 @@ async def get_mentor(mentor_id: uuid.UUID, db: AsyncSession = Depends(get_db_ses
     return _out(await _get(db, mentor_id))
 
 
-@router.api_route("/manage/mentors/{mentor_id}/", methods=["PATCH", "PUT"])
-async def update_mentor(mentor_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db_session), current: AuthenticatedUser = Depends(require_super_admin)):
+async def _update_mentor(mentor_id: uuid.UUID, request: Request, db: AsyncSession, current: AuthenticatedUser, *, creating: bool):
     mentor = await _get(db, mentor_id)
-    await _apply(mentor, await _form(request), creating=request.method == "PUT")
+    await _apply(mentor, await _form(request), creating=creating)
     await log_action(db, request, "mentor_updated", user_id=current.user.id, model_name="Mentor", object_id=mentor.id, changes={"name": mentor.name, "published": mentor.is_published})
     await db.commit()
     await db.refresh(mentor)
     return _out(mentor)
+
+
+@router.patch("/manage/mentors/{mentor_id}/", operation_id="patch_mentor")
+async def update_mentor(mentor_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db_session), current: AuthenticatedUser = Depends(require_super_admin)):
+    return await _update_mentor(mentor_id, request, db, current, creating=False)
+
+
+@router.put("/manage/mentors/{mentor_id}/", operation_id="replace_mentor")
+async def replace_mentor(mentor_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db_session), current: AuthenticatedUser = Depends(require_super_admin)):
+    return await _update_mentor(mentor_id, request, db, current, creating=True)
 
 
 @router.delete("/manage/mentors/{mentor_id}/", status_code=204)

@@ -5,7 +5,7 @@ import Spinner from "@/components/Spinner";
 import { api } from "@/lib/api";
 import { toast } from "@/lib/toast";
 
-type Feedback = { id: string; name: string; designation: string; rating: number; message: string; is_published: boolean; created_at: string };
+type Feedback = { id: string; name: string; designation: string; rating: number; message: string; photo_url?: string | null; is_published: boolean; created_at: string };
 
 export default function ManageWebsiteFeedbackPage() {
   const [items, setItems] = useState<Feedback[] | null>(null);
@@ -46,7 +46,7 @@ export default function ManageWebsiteFeedbackPage() {
     <div className="grid gap-3 lg:grid-cols-2">
       {items?.map((item) => <article key={item.id} className={`card p-4 ${item.is_published ? "" : "opacity-70"}`}>
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0"><p className="font-semibold text-slate-900">{item.name}</p>{item.designation && <p className="text-xs text-slate-500">{item.designation}</p>}</div>
+          <div className="flex min-w-0 items-center gap-3">{item.photo_url ? <img src={item.photo_url} alt={`${item.name} photo`} className="h-11 w-11 shrink-0 rounded-full border border-slate-200 object-cover" /> : <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-indigo-50 text-sm font-semibold text-indigo-700">{item.name.slice(0, 1).toUpperCase()}</span>}<div className="min-w-0"><p className="font-semibold text-slate-900">{item.name}</p>{item.designation && <p className="text-xs text-slate-500">{item.designation}</p>}</div></div>
           <span className="flex shrink-0 text-amber-400" aria-label={`${item.rating} out of 5`}>{Array.from({ length: 5 }, (_, i) => <Icon key={i} name="star" size={14} className={i < item.rating ? "fill-current" : "text-slate-200"} />)}</span>
         </div>
         <p className="mt-2 whitespace-pre-line break-words text-sm leading-6 text-slate-700">{item.message}</p>

@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { rupees } from "@/lib/resources";
-import { loadCashfree } from "@/lib/stre";
+import { loadCashfree, openPhonePe } from "@/lib/stre";
 
 type Checkout =
-  | { status: "ready"; checkout_id: string; payment_session_id: string; mode: "production" | "sandbox" }
+  | { status: "ready"; checkout_id: string; provider: "phonepe"; redirect_url: string }
+  | { status: "ready"; checkout_id: string; provider?: undefined; payment_session_id: string; mode: "production" | "sandbox" }
   | { status: "pending" | "expired"; checkout_id: string }
   | { status: "paid"; checkout_id: string; payment_id: string };
 
@@ -32,9 +33,18 @@ export function SchoolFeePaymentButton({ invoiceId, amount, refresh }: { invoice
       if (result?.status === "pending") {
         current = await verify(result.checkout_id);
       } else {
-        if (!(await loadCashfree()) || !window.Cashfree) throw new Error("Could not load Cashfree checkout. Try again.");
         current = await api<Checkout>(`/fee-invoices/${invoiceId}/checkout/`, { method: "POST", silent: true });
-        if (current.status === "ready") {
+        if (current.status === "ready" && current.provider === "phonepe") {
+          const outcome = await openPhonePe(current.redirect_url);
+          if (outcome === "redirected") return;
+          current = await verify(current.checkout_id);
+          if (outcome === "cancelled" && current.status !== "paid") {
+            setError("Checkout did not complete. You can reopen it or check the status from this invoice.");
+            setResult(undefined);
+            return;
+          }
+        } else if (current.status === "ready") {
+          if (!(await loadCashfree()) || !window.Cashfree) throw new Error("Could not load the payment window. Try again.");
           const response = await window.Cashfree({ mode: current.mode }).checkout({ paymentSessionId: current.payment_session_id, redirectTarget: "_self" });
           if (response?.redirect) return;
           current = await verify(current.checkout_id);

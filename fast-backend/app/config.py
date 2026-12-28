@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     # ---------- Public site / email ----------
     site_url: str = "https://oshitech.in"
     default_from_email: str = "Oshitech <admin@oshitech.in>"
+    # Sender per mail type; empty means default_from_email.
+    stre_from_email: str = ""  # STRE candidate mails
+    noreply_from_email: str = ""  # OTP, password, alerts, reports
+    noreply_reply_to: str = "support@oshitech.in"  # replies to noreply mails
     email_host: str = "smtpout.secureserver.net"
     email_port: int = 465
     email_host_user: str = ""
@@ -97,6 +101,14 @@ class Settings(BaseSettings):
     # Per-school Cashfree sub-merchant accounts for online fee payments — JSON object
     # {school_id: {mode, app_id, secret_key}}, same env var Django reads.
     school_fee_cashfree_accounts: str = "{}"
+    phonepe_client_id: str = ""
+    phonepe_client_secret: str = ""
+    phonepe_client_version: str = "1"
+    phonepe_env: str = "production"
+    phonepe_autopay_enabled: bool = False
+    phonepe_webhook_username: str = ""
+    phonepe_webhook_password: str = ""
+    school_fee_phonepe_accounts: str = "{}"
 
     # ---------- Cloudflare Turnstile ----------
     # Defaults are Cloudflare's published always-pass test keys for local dev.
@@ -115,6 +127,16 @@ class Settings(BaseSettings):
     @property
     def csrf_trusted_origins_list(self) -> list[str]:
         return [o.strip() for o in self.csrf_trusted_origins.split(",") if o.strip()]
+
+    @property
+    def school_fee_phonepe_accounts_dict(self) -> dict:
+        import json
+
+        try:
+            data = json.loads(self.school_fee_phonepe_accounts or "{}")
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
 
     @property
     def school_fee_cashfree_accounts_dict(self) -> dict:

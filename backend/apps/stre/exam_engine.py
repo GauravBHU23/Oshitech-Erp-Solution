@@ -43,6 +43,28 @@ def _active_section(session, now=None):
     return (len(plan) - 1, plan[-1]) if plan else (None, None)
 
 
+def extend_time(session, minutes, now=None):
+    """Give a candidate extra minutes (power cut, internet loss). The running section and every
+    later section move by the same amount, so section timers and the total timer stay in step."""
+    if session.status != StreExamSession.Status.IN_PROGRESS:
+        raise ValidationError({"detail": "Extra time can be given only while the candidate's exam is in progress."})
+    if not isinstance(minutes, int) or not 1 <= minutes <= 60:
+        raise ValidationError({"minutes": "Enter between 1 and 60 minutes."})
+    now = now or timezone.now()
+    delta = timedelta(minutes=minutes)
+    index, _ = _active_section(session, now)
+    plan = [dict(section) for section in (session.section_plan or [])]
+    for i, section in enumerate(plan):
+        if index is not None and i >= index:
+            if i > index:
+                section["starts_at"] = (datetime.fromisoformat(section["starts_at"]) + delta).isoformat()
+            section["ends_at"] = (datetime.fromisoformat(section["ends_at"]) + delta).isoformat()
+    session.section_plan = plan
+    session.ends_at = session.ends_at + delta
+    session.save(update_fields=["section_plan", "ends_at"])
+    return session
+
+
 def _window_bounds(exam, day):
     """Exam ke online_window_start/end ko aaj ke date ke saath jod kar datetime range deta hai."""
     if not (exam.online_window_start and exam.online_window_end):
@@ -51,6 +73,46 @@ def _window_bounds(exam, day):
     start = timezone.make_aware(datetime.combine(day, exam.online_window_start), tz)
     end = timezone.make_aware(datetime.combine(day, exam.online_window_end), tz)
     return start, end
+
+
+def exam_readiness(exam, now=None):
+    """Exam-level checks behind ensure_eligible, for the admin monitor: which condition blocks the start."""
+    now = timezone.localtime(now or timezone.now())
+    window_set = bool(exam.online_window_start and exam.online_window_end)
+    fmt = lambda t: t.strftime("%I:%M %p") if t else "not set"  # noqa: E731
+    checks = [
+        {"key": "window_set", "label": "Online exam time window is set", "ok": window_set,
+         "detail": f"{fmt(exam.online_window_start)} – {fmt(exam.online_window_end)}" if window_set else "Set the online window start and end time in Exams & Fees."},
+        {"key": "opened", "label": "Exam cell has opened the online exam", "ok": bool(exam.online_exam_open),
+         "detail": "Open" if exam.online_exam_open else "Turn on “online exam open” in Exams & Fees."},
+        {"key": "date", "label": "Today is the exam date", "ok": now.date() == exam.exam_date,
+         "detail": f"Today is {now:%d %b %Y}; exam date is {exam.exam_date:%d %b %Y}." if exam.exam_date else "Exam date is not set."},
+    ]
+    in_window = False
+    if window_set and exam.exam_date:
+        start, end = _window_bounds(exam, exam.exam_date)
+        in_window = start <= now <= end
+        if now < start:
+            detail = f"Opens at {timezone.localtime(start):%d %b %Y, %I:%M %p}."
+        elif now > end:
+            detail = f"Closed at {timezone.localtime(end):%d %b %Y, %I:%M %p}."
+        else:
+            detail = f"Open until {timezone.localtime(end):%I:%M %p}."
+    else:
+        detail = "Needs the exam date and window."
+    checks.append({"key": "in_window", "label": "Current time is inside the window", "ok": in_window,
+                   "detail": f"Now {now:%d %b %Y, %I:%M %p}. {detail}"})
+    # Before the exam day the date/time checks are simply "not yet" — not a fault to fix.
+    upcoming = bool(window_set and exam.exam_date and now < start)
+    over = bool(window_set and exam.exam_date and now > end)
+    for c in checks:
+        c["waiting"] = upcoming and not c["ok"] and c["key"] in ("date", "in_window")
+    can_start = all(c["ok"] for c in checks)
+    setup_ok = all(c["ok"] for c in checks if c["key"] in ("window_set", "opened"))
+    stage = "ready" if can_start else "over" if over else "upcoming" if upcoming and setup_ok else "blocked"
+    return {"exam_id": str(exam.pk), "code": exam.code, "title": exam.title, "server_time": now.isoformat(),
+            "can_start": can_start, "stage": stage, "starts_at": timezone.localtime(start).isoformat() if window_set and exam.exam_date else None,
+            "checks": checks}
 
 
 def ensure_eligible(reg):
@@ -112,6 +174,48 @@ def report_exam_issue(reg, note):
     session.last_seen_at = timezone.now()
     session.save(update_fields=["issue_note", "issue_reported_at", "issue_resolved_at", "last_seen_at", "updated_at"])
     return session
+
+
+MAX_WARNINGS = 5
+WARNING_KINDS = {
+    "no_face": "Your face was not visible to the camera.",
+    "multiple_faces": "More than one face was seen on the camera.",
+    "tab_switch": "You left the exam window.",
+    "fullscreen_exit": "You left full screen.",
+    "camera_off": "The camera stopped sending video.",
+}
+# One real event can fire several browser signals (blur + hidden); count it once.
+WARNING_DEDUPE = timedelta(seconds=4)
+
+
+def record_warning(reg, kind):
+    """Counts one suspicious-activity warning. After MAX_WARNINGS warnings the next one
+    submits the exam automatically. Returns (session, counted)."""
+    if kind not in WARNING_KINDS:
+        raise ValidationError({"detail": "Unknown warning."})
+    with transaction.atomic():
+        StreRegistration.objects.select_for_update().only("pk").get(pk=reg.pk)
+        session = StreExamSession.objects.select_for_update().filter(registration=reg).first()
+        if session is None or session.status != StreExamSession.Status.IN_PROGRESS:
+            raise ValidationError({"detail": "The exam is not in progress."})
+        now = timezone.now()
+        if session.ends_at and session.ends_at <= now:
+            return session, False
+        last = (session.warnings or [])[-1:] or None
+        if last and now - datetime.fromisoformat(last[0]["at"]) < WARNING_DEDUPE:
+            return session, False
+        session.warnings = [*(session.warnings or []), {"kind": kind, "at": now.isoformat()}]
+        session.warning_count = len(session.warnings)
+        session.last_seen_at = now
+        fields = ["warnings", "warning_count", "last_seen_at", "updated_at"]
+        over = session.warning_count > MAX_WARNINGS
+        if over:
+            session.auto_submit_reason = f"More than {MAX_WARNINGS} suspicious-activity warnings"
+            fields.append("auto_submit_reason")
+        session.save(update_fields=fields)
+    if over:
+        session = grade_and_submit(session, auto=True)
+    return session, True
 
 
 def start_session(reg):
@@ -206,6 +310,48 @@ def _question_payload(session):
     return out
 
 
+def answer_sheet(questions):
+    """Admin view of one attempt: every question in the candidate's order, and which option
+    (as the candidate saw it: A, B, C...) was picked. Built from the same payload as the exam."""
+    rows = []
+    for number, q in enumerate(questions, start=1):
+        picked = q["selected_option_id"]
+        letter, text = "", ""
+        for index, opt in enumerate(q["options"]):
+            if picked is not None and str(opt["id"]) == str(picked):
+                letter, text = chr(65 + index), opt["text"]
+        rows.append({"number": number, "id": str(q["id"]), "subject": q["subject"], "section": q["section"],
+                     "text": q["text"], "answered": picked is not None, "selected_letter": letter, "selected_text": text})
+    return rows
+
+
+def exam_pattern(reg):
+    """What this candidate's paper will contain, shown before the exam starts: the same
+    question filter start_session uses (active, subject and class band), summed per section."""
+    from django.db.models import Q
+    band = class_band_for_level(reg.class_level)
+    questions = reg.exam.questions.filter(is_active=True).filter(
+        Q(subject="") | Q(subject__iexact=(reg.subject or "").strip())
+    ).filter(Q(class_band="all") | Q(class_band=band))
+    limits = {str(k).strip(): int(v) for k, v in (reg.exam.section_time_limits or {}).items()}
+    sections = {}
+    for q in questions.only("subject", "section", "marks"):
+        label = q.section.strip() or "General"
+        key = (q.subject.strip().casefold(), label.casefold())
+        row = sections.setdefault(key, {"label": label, "questions": 0, "marks": Decimal("0"), "minutes": limits.get(label)})
+        row["questions"] += 1
+        row["marks"] += Decimal(q.marks)
+    rows = list(sections.values())
+    minutes = [r["minutes"] for r in rows]
+    return {
+        "question_count": sum(r["questions"] for r in rows),
+        "total_marks": sum((r["marks"] for r in rows), Decimal("0")),
+        "negative_marking": reg.exam.negative_marking,
+        "duration_minutes": sum(minutes) if rows and all(m for m in minutes) else None,
+        "sections": [{**r, "marks": format(r["marks"].normalize(), "f")} for r in rows],
+    }
+
+
 def session_state(session):
     now = timezone.now()
     remaining = None
@@ -231,6 +377,9 @@ def session_state(session):
         "score": session.score,
         "total_marks": session.registration.exam.total_marks,
         "negative_marking": session.registration.exam.negative_marking,
+        "warning_count": session.warning_count,
+        "max_warnings": MAX_WARNINGS,
+        "auto_submit_reason": session.auto_submit_reason,
         **(summary or {}),
     }
 
@@ -294,6 +443,63 @@ def advance_section(session):
     return session
 
 
+def _tally(session, exam):
+    """(score, correct, wrong, unanswered) from the saved answers and the current answer key."""
+    score = Decimal("0")
+    correct = wrong = unanswered = 0
+    for answer in session.answers.select_related("selected_option", "question").all():
+        if not answer.selected_option_id:
+            unanswered += 1
+            continue  # unanswered: no credit, no penalty
+        if answer.selected_option.is_correct:
+            correct += 1
+            score += answer.question.marks
+        else:
+            wrong += 1
+            score -= exam.negative_marking
+    return max(score, Decimal("0")), correct, wrong, unanswered  # never a negative total
+
+
+def _store_result(session, score, correct, wrong, unanswered):
+    StreResult.objects.update_or_create(
+        registration=session.registration, exam=session.registration.exam,
+        defaults={"marks": score, "is_absent": False,
+                  "correct_answers": correct, "wrong_answers": wrong,
+                  "unanswered_answers": unanswered,
+                  "accuracy": Decimal(str(round(correct * 100 / (correct + wrong), 2))) if correct + wrong else Decimal("0")},
+    )
+
+
+def regrade_exam(exam):
+    """Re-score every submitted online attempt with the current answer key (after an answer-key
+    objection is accepted and a question's correct option is changed). Returns attempts re-scored."""
+    done = (StreExamSession.Status.SUBMITTED, StreExamSession.Status.AUTO_SUBMITTED)
+    count = 0
+    with transaction.atomic():
+        for session in StreExamSession.objects.select_for_update().filter(registration__exam=exam, status__in=done).select_related("registration"):
+            score, correct, wrong, unanswered = _tally(session, exam)
+            session.score = score
+            session.save(update_fields=["score", "updated_at"])
+            _store_result(session, score, correct, wrong, unanswered)
+            count += 1
+    return count
+
+
+def result_review(reg, objected=()):
+    """Answer key for one candidate's submitted online attempt, or None (offline / not taken)."""
+    from .models import StreQuestionOption
+    from .result_review import build_review
+
+    done = (StreExamSession.Status.SUBMITTED, StreExamSession.Status.AUTO_SUBMITTED)
+    session = StreExamSession.objects.filter(registration=reg, status__in=done).first()
+    if session is None:
+        return None
+    questions = _question_payload(session)
+    ids = [q["id"] for q in questions]
+    correct = StreQuestionOption.objects.filter(question_id__in=ids, is_correct=True).values_list("id", flat=True)
+    return build_review(questions, correct, reg.exam.negative_marking, objected)
+
+
 def grade_and_submit(session, auto=False):
     """Grades every answered MCQ, stores the score, syncs it into StreResult, and
     marks the session submitted/auto_submitted. Idempotent — calling twice on an
@@ -304,36 +510,15 @@ def grade_and_submit(session, auto=False):
             raise ValidationError({"detail": "Exam has not been started yet."})
         if session.status in (StreExamSession.Status.SUBMITTED, StreExamSession.Status.AUTO_SUBMITTED):
             return session
-        answers = session.answers.select_related("selected_option", "question").all()
         exam = session.registration.exam
-        score = Decimal("0")
-        correct = wrong = unanswered = 0
-        for answer in answers:
-            if not answer.selected_option_id:
-                unanswered += 1
-                continue  # unanswered: no credit, no penalty
-            if answer.selected_option.is_correct:
-                correct += 1
-                score += answer.question.marks
-            else:
-                wrong += 1
-                score -= exam.negative_marking
-        score = max(score, Decimal("0"))  # never a negative total
+        score, correct, wrong, unanswered = _tally(session, exam)
         session.score = score
         session.submitted_at = timezone.now()
         session.status = StreExamSession.Status.AUTO_SUBMITTED if auto else StreExamSession.Status.SUBMITTED
         session.last_seen_at = session.submitted_at
         session.save(update_fields=["score", "submitted_at", "status", "last_seen_at", "updated_at"])
-        StreResult.objects.update_or_create(
-            registration=session.registration, exam=session.registration.exam,
-            defaults={"marks": score, "is_absent": False,
-                      "correct_answers": correct, "wrong_answers": wrong,
-                      "unanswered_answers": unanswered,
-                      "accuracy": Decimal(str(round(correct * 100 / (correct + wrong), 2))) if correct + wrong else Decimal("0")},
-        )
-    from . import emails  # lazy: avoids import cycle, matches emails.py's own lazy StreResult import
-
-    emails.send_feedback_request(session.registration)
+        _store_result(session, score, correct, wrong, unanswered)
+    # No feedback email: the feedback form is shown on screen right after submitting.
     return session
 
 

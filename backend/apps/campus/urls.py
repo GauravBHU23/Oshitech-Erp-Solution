@@ -2,7 +2,7 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from . import views
-from .fee_checkout_views import FeeCashfreeWebhookView, StartFeeCheckoutView, VerifyFeeCheckoutView
+from .fee_checkout_views import FeeCashfreeWebhookView, FeePhonePeWebhookView, StartFeeCheckoutView, VerifyFeeCheckoutView
 
 router = DefaultRouter()
 router.register("notices", views.NoticeViewSet, basename="notice")
@@ -30,5 +30,6 @@ urlpatterns = [
     path("fee-invoices/<uuid:invoice_id>/checkout/", StartFeeCheckoutView.as_view(), name="fee-checkout-start"),
     path("fee-checkouts/<uuid:checkout_id>/verify/", VerifyFeeCheckoutView.as_view(), name="fee-checkout-verify"),
     path("fee-checkouts/cashfree-webhook/", FeeCashfreeWebhookView.as_view(), name="fee-cashfree-webhook"),
+    path("fee-checkouts/phonepe-webhook/", FeePhonePeWebhookView.as_view(), name="fee-phonepe-webhook"),
     *router.urls,
 ]

@@ -208,7 +208,14 @@ async def send_pending_student_parent_notification_emails(db: AsyncSession) -> N
             f"{notification.title}\n{notification.body}\n\n"
             f"Open your Oshitech portal: {url}\n"
         )
-        sent = await asyncio.to_thread(_send_plain_sync, user.email, f"Oshitech: {notification.title}", body)
+        from app.core.emails import render, send_html_sync
+
+        html = render(
+            brand="erp", preheader=notification.title, badge="Notification", badge_color="#4f46e5",
+            title=notification.title, greeting=f"Hello {user.first_name or 'there'},",
+            intro=notification.body or notification.title, cta=("Open your Oshitech portal", url),
+        )
+        sent = await asyncio.to_thread(send_html_sync, user.email, f"Oshitech: {notification.title}", body, html)
         if sent:
             notification.email_sent_at = datetime.now(timezone.utc)
             notification.email_error = ""
@@ -319,7 +326,21 @@ async def _run_one_scheduled_report(db: AsyncSession, report_id) -> None:
         writer.writerow(["school", "report", "generated_at", "records"])
         writer.writerow([school.name, _REPORT_LABELS[locked.report_type], now.isoformat(), total])
 
-        sent = await asyncio.to_thread(_send_csv_report_sync, locked.recipient_email, f"Oshitech {_REPORT_LABELS[locked.report_type]} report", output.getvalue())
+        from app.core.emails import render, send_html_sync
+
+        label = _REPORT_LABELS[locked.report_type]
+        html = render(
+            brand="erp", preheader=f"Your scheduled {label} report for {school.name} is attached.", badge="Scheduled report", badge_color="#4f46e5",
+            title=f"{label} report", greeting="Hello,",
+            intro=f"Your scheduled {label.lower()} report for {school.name} is attached to this email as a CSV file.",
+            rows=[("School", school.name), ("Report", label), ("Records", str(total)), ("Generated", f"{now:%d %b %Y, %H:%M} UTC")],
+            note=["You receive this because a scheduled report was set up in Oshitech ERP. Change or stop it from the Reports page."],
+        )
+        sent = await asyncio.to_thread(
+            send_html_sync, locked.recipient_email, f"Oshitech {label} report",
+            f"Hello,\n\nYour scheduled {label.lower()} report for {school.name} is attached.\nRecords: {total}\n\n— Oshitech Education ERP",
+            html, [("oshitech-report.csv", output.getvalue().encode("utf-8"), "text/csv")],
+        )
         if not sent:
             raise RuntimeError("Email backend did not accept the message.")
 

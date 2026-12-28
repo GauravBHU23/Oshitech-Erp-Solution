@@ -101,3 +101,46 @@ def test_teacher_required_fields(application, field, value):
         client.post("/register/", data=data)
     assert field in exc.value.errors
     db.add.assert_not_called()
+
+
+def test_teacher_can_apply_with_course_names_only(application):
+    client, data, db = application
+    del data["course_ids[0]"]
+    data["course_names[0]"] = "Primary (Class 1 to 5)"
+    data["course_names[1]"] = "  Computer   Science "
+    response = client.post("/register/", data=data)
+    assert response.is_success, response.text
+    details = db.add.call_args.args[0].details
+    assert details["course_ids"] == []
+    assert details["course_names"] == ["Primary (Class 1 to 5)", "Computer Science"]
+
+
+def test_teacher_needs_at_least_one_course_or_class(application):
+    client, data, db = application
+    del data["course_ids[0]"]
+    with pytest.raises(registration.ApiError) as exc:
+        client.post("/register/", data=data)
+    assert "class_levels" in exc.value.errors
+    db.add.assert_not_called()
+
+
+def test_teacher_can_apply_with_class_levels_only(application):
+    client, data, db = application
+    del data["course_ids[0]"]
+    data["class_levels[0]"] = "UKG"
+    data["class_levels[1]"] = "Class 1"
+    response = client.post("/register/", data=data)
+    assert response.is_success, response.text
+    details = db.add.call_args.args[0].details
+    assert details["course_ids"] == []
+    assert details["class_levels"] == ["UKG", "Class 1"]
+
+
+def test_teacher_registration_rejects_unknown_class_level(application):
+    client, data, db = application
+    del data["course_ids[0]"]
+    data["class_levels[0]"] = "Class 99"
+    with pytest.raises(registration.ApiError) as exc:
+        client.post("/register/", data=data)
+    assert "class_levels" in exc.value.errors
+    db.add.assert_not_called()

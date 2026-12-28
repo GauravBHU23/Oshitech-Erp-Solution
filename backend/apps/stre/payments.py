@@ -1,6 +1,7 @@
 """STRE fee payment.
 
 Priority:
+0. PhonePe   — PHONEPE_CLIENT_ID + PHONEPE_CLIENT_SECRET set hon (PHONEPE_ENV=production / sandbox).
 1. Cashfree  — CASHFREE_APP_ID + CASHFREE_SECRET_KEY set hon (CASHFREE_ENV=production / sandbox).
 2. Razorpay  — RAZORPAY_KEY_ID + RAZORPAY_KEY_SECRET set hon.
 3. UPI manual — candidate STRE_UPI_ID par pay karke UTR submit kare, admin verify kare.
@@ -15,6 +16,8 @@ import urllib.error
 import urllib.request
 
 from django.conf import settings
+
+from apps.core import phonepe
 
 CASHFREE_API_VERSION = "2023-08-01"
 
@@ -36,7 +39,29 @@ def razorpay_enabled():
     return bool(getattr(settings, "RAZORPAY_KEY_ID", "") and getattr(settings, "RAZORPAY_KEY_SECRET", ""))
 
 
+def phonepe_enabled():
+    return phonepe.enabled()
+
+
+# Online gateways jinka order hum khud bana kar gateway se status poochte hain.
+GATEWAY_METHODS = ("phonepe", "cashfree")
+
+
+def gateway_enabled(method=None):
+    if method == "phonepe":
+        return phonepe_enabled()
+    if method == "cashfree":
+        return cashfree_enabled()
+    return phonepe_enabled() or cashfree_enabled()
+
+
+def gateway_label(method):
+    return {"phonepe": "PhonePe", "cashfree": "Cashfree", "razorpay": "Razorpay"}.get(method, "the payment gateway")
+
+
 def provider():
+    if phonepe_enabled():
+        return "phonepe"
     if cashfree_enabled():
         return "cashfree"
     if razorpay_enabled():
@@ -96,6 +121,46 @@ def cashfree_request(method, path, payload=None, *, account=None, idempotency_ke
         raise PaymentError(message or f"Payment gateway error ({exc.code}).", status=exc.code) from exc
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
         raise PaymentError("Could not reach the payment gateway. Please try again in a moment.") from exc
+
+
+# ---------------------------------------------------------------- PhonePe
+
+
+def create_phonepe_order(registration, return_url):
+    """Naya PhonePe order (har attempt ka alag merchantOrderId). Returns (order_id, redirect_url).
+    return_url me "{order_id}" ho to asli order id se badal diya jata hai."""
+    order_id = f"STRE_{re.sub(r'[^A-Za-z0-9]', '', registration.registration_no)}_{int(time.time())}"[:60]
+    try:
+        data = phonepe.create_checkout(
+            order_id, phonepe.paise(registration.amount), return_url.replace("{order_id}", order_id),
+            message=f"{registration.exam.title} fee - {registration.registration_no}",
+            udf={"udf1": registration.registration_no, "udf2": "stre"},
+        )
+    except phonepe.PhonePeError as exc:
+        raise PaymentError(str(exc), status=exc.status) from exc
+    return order_id, data["redirectUrl"]
+
+
+def fetch_phonepe_payment(order_id):
+    """Cashfree jaisa jawab: ('PAID' | 'ACTIVE' | 'FAILED', transaction_id, amount_rupees)."""
+    try:
+        order = phonepe.order_status(order_id)
+    except phonepe.PhonePeError as exc:
+        raise PaymentError(str(exc), status=exc.status) from exc
+    if order is None:
+        return "ACTIVE", "", 0.0  # candidate PhonePe page tak nahi pahuncha / abhi bana hai
+    state = order.get("state", "")
+    paid = phonepe.completed_payment(order)
+    if paid:
+        txn, amount_paise, _ = paid
+        return "PAID", txn, amount_paise / 100
+    return ("ACTIVE" if state == "PENDING" else state or "FAILED"), "", (order.get("amount") or 0) / 100
+
+
+def fetch_gateway_payment(method, order_id):
+    if method == "phonepe":
+        return fetch_phonepe_payment(order_id)
+    return fetch_cashfree_payment(order_id)
 
 
 # ---------------------------------------------------------------- Cashfree

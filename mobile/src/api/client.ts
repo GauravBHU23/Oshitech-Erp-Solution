@@ -179,13 +179,18 @@ export interface RegistrationFields {
   qualification?: string;
   experience?: string;
   course_ids?: string[];
+  course_names?: string[];
+  class_levels?: string[];
 }
 
 export async function submitRegistration(fields: RegistrationFields): Promise<{ id: string; detail: string }> {
   const form = new FormData();
   for (const [key, value] of Object.entries(fields)) {
     if (value == null) continue;
-    form.append(key, Array.isArray(value) ? value.join(",") : String(value));
+    // Bracket-indexed keys (course_ids[0], course_ids[1], ...) are what both backends' list
+    // fields actually parse from multipart form data — a single comma-joined string is not.
+    if (Array.isArray(value)) value.forEach((item, index) => form.append(`${key}[${index}]`, String(item)));
+    else form.append(key, String(value));
   }
   const res = await publicFetch("/api/v1/auth/register/", { method: "POST", body: form });
   const data = await parseBody(res);

@@ -2,6 +2,7 @@ export interface StrePublicReg { results_published?: boolean;
   registration_no: string;
   access_token: string;
   full_name: string;
+  date_of_birth?: string | null;
   email: string;
   mobile: string;
   subject: string;
@@ -105,7 +106,7 @@ export function streStateLabel(code?: string | null) {
   return STRE_STATES.find((state) => state.code === code)?.name ?? "";
 }
 
-export interface StrePaymentInfo { online: boolean; provider?: "cashfree" | "razorpay" | null; cashfree_mode?: "production" | "sandbox" | null; upi_id: string; form_url?: string; payee_name: string }
+export interface StrePaymentInfo { online: boolean; provider?: "phonepe" | "cashfree" | "razorpay" | null; cashfree_mode?: "production" | "sandbox" | null; upi_id: string; form_url?: string; payee_name: string }
 
 /** StrePayment component ko bas itna hi chahiye — status page is shape ko khud bana sakta hai, poora StrePublicReg nahi chahiye. */
 export type StrePaymentReg = Pick<StrePublicReg, "status" | "access_token" | "registration_no" | "amount" | "payment_reference" | "payment_attempts" | "last_payment_status" | "last_payment_error">;
@@ -146,7 +147,8 @@ type CashfreeResult = { error?: { message?: string }; paymentDetails?: unknown; 
 declare global {
   interface Window {
     Cashfree?: (options: { mode: "production" | "sandbox" }) => { checkout: (options: { paymentSessionId?: string; subsSessionId?: string; redirectTarget?: string }) => Promise<CashfreeResult> };
-    Razorpay?: new (options: Record<string, unknown>) => { open: () => void; on: (event: string, cb: (r: unknown) => void) => void } }
+    Razorpay?: new (options: Record<string, unknown>) => { open: () => void; on: (event: string, cb: (r: unknown) => void) => void };
+    PhonePeCheckout?: { transact: (options: { tokenUrl: string; type?: "IFRAME"; callback?: (response: string) => void }) => void; closePage?: () => void } }
 }
 
 /** Razorpay checkout script sirf zaroorat par load karo. */
@@ -173,6 +175,60 @@ export function loadCashfree(): Promise<boolean> {
     script.onerror = () => resolve(false);
     document.body.appendChild(script);
   });
+}
+
+/** PhonePe checkout script (iframe pay page) sirf zaroorat par load karo. */
+export function loadPhonePe(): Promise<boolean> {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  if (window.PhonePeCheckout) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const script = document.createElement("script");
+    script.src = "https://mercury.phonepe.com/web/bundle/checkout.js";
+    script.onload = () => resolve(!!window.PhonePeCheckout);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
+/**
+ * PhonePe pay page kholo. Iframe (site par hi) chale to callback se "paid" / "cancelled" batao;
+ * script load na ho to seedha PhonePe page par bhej do (wapas aane par status page verify karta hai).
+ */
+export async function openPhonePe(redirectUrl: string): Promise<"concluded" | "cancelled" | "redirected"> {
+  const ok = await loadPhonePe();
+  if (!ok || !window.PhonePeCheckout) {
+    window.location.assign(redirectUrl);
+    return "redirected";
+  }
+  return new Promise((resolve) => {
+    window.PhonePeCheckout!.transact({
+      tokenUrl: redirectUrl,
+      type: "IFRAME",
+      callback: (response) => resolve(response === "USER_CANCEL" ? "cancelled" : "concluded"),
+    });
+  });
+}
+
+type SubscriptionCheckout = { provider?: "phonepe" | "cashfree"; redirect_url?: string; subscription_session_id?: string; mode?: "production" | "sandbox" };
+
+/** ERP plan checkout kholo: PhonePe Autopay page par bhejo, ya (backup) Cashfree subscription checkout. */
+export async function openSubscriptionCheckout(checkout: SubscriptionCheckout) {
+  if (checkout.provider === "phonepe" && checkout.redirect_url) {
+    window.location.assign(checkout.redirect_url);
+    return;
+  }
+  if (!(await loadCashfree()) || !window.Cashfree || !checkout.subscription_session_id) throw new Error("Could not load the payment window. Please try again.");
+  await window.Cashfree({ mode: checkout.mode ?? "production" }).checkout({ subsSessionId: checkout.subscription_session_id, redirectTarget: "_self" });
+}
+
+/** PhonePe se wapas aaye (?subscription=return&subscription_id=…): server se status confirm karo. */
+export async function confirmSubscriptionReturn(get: (path: string) => Promise<{ status: string }>): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  const id = params.get("subscription_id");
+  if (params.get("subscription") !== "return" || !id) return null;
+  window.history.replaceState(null, "", window.location.pathname);
+  try { return (await get(`/subscriptions/return/?subscription_id=${encodeURIComponent(id)}`)).status; } catch { return "pending"; }
 }
 
 /** Exam date with the admin's note, e.g. "31 Jan 2027 (Tentative)". Blank note → just the date. */

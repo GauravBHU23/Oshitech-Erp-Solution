@@ -118,8 +118,8 @@ class ResultModelMethodTests(unittest.TestCase):
     def test_award_merit_within_merit_count(self):
         from app.stre.models import StreResult
 
-        result = StreResult(marks=Decimal("95.00"), is_absent=False, rank=5)
-        self.assertEqual(result.award(self._exam(merit_count=10)), "Certificate of Merit")
+        for rank, award in ((1, "First Topper Certificate"), (2, "Second Topper Certificate"), (3, "Third Topper Certificate"), (4, "Certificate of Participation")):
+            self.assertEqual(StreResult(marks=Decimal("95.00"), is_absent=False, rank=rank).award(self._exam()), award)
 
     def test_award_participation_outside_merit_count(self):
         from app.stre.models import StreResult
@@ -244,7 +244,7 @@ class RouteRegistrationTests(unittest.TestCase):
         expected = {
             "/admin/results/", "/admin/results/save/", "/admin/results/upload/",
             "/admin/results/template/", "/admin/results/publish/", "/admin/results/export/",
-            "/admin/results/{registration_id}/", "/result/", "/certificate/verify/{code}/",
+            "/admin/results/{registration_id}/", "/result/", "/certificate/verify/{code}/", "/result/objection/", "/admin/results/regrade/",
         }
         self.assertEqual(paths, expected)
 

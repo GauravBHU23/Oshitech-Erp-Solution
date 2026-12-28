@@ -71,6 +71,9 @@ class StreExamSerializer(serializers.ModelSerializer):
         fee = attrs.get("fee", getattr(self.instance, "fee", 0))
         if fee is not None and fee < 0:
             errors["fee"] = "Fee cannot be negative."
+        negative = attrs.get("negative_marking", getattr(self.instance, "negative_marking", 0))
+        if negative is not None and negative < 0:
+            errors["negative_marking"] = "Negative marking cannot be below 0. Use 0 for no negative marking."
         limits = attrs.get("section_time_limits", getattr(self.instance, "section_time_limits", {})) or {}
         duration = attrs.get("online_duration_minutes", getattr(self.instance, "online_duration_minutes", 90))
         if not isinstance(limits, dict):
@@ -614,6 +617,13 @@ class StreExamCandidateSerializer(serializers.Serializer):
     photo_url = serializers.CharField(allow_null=True)
     signature_url = serializers.CharField(allow_null=True)
     not_ready_reason = serializers.CharField(allow_null=True)
+    pattern = serializers.SerializerMethodField()
+
+    def get_pattern(self, obj):
+        p = obj.get("pattern")
+        if not p:
+            return None
+        return {**p, "total_marks": format(p["total_marks"].normalize(), "f"), "negative_marking": str(p["negative_marking"])}
 
 
 class StreExamStateSerializer(serializers.Serializer):
@@ -631,6 +641,9 @@ class StreExamStateSerializer(serializers.Serializer):
     score = serializers.DecimalField(max_digits=6, decimal_places=2, allow_null=True)
     total_marks = serializers.IntegerField(required=False)
     negative_marking = serializers.DecimalField(max_digits=4, decimal_places=2)
+    warning_count = serializers.IntegerField()
+    max_warnings = serializers.IntegerField()
+    auto_submit_reason = serializers.CharField(allow_blank=True)
     correct_answers = serializers.IntegerField(required=False)
     wrong_answers = serializers.IntegerField(required=False)
     unanswered_answers = serializers.IntegerField(required=False)

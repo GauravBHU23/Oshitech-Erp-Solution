@@ -55,6 +55,7 @@ class StreExamOut(BaseModel):
     auto_admit_card: bool
     instructions: str
     total_marks: int
+    negative_marking: Decimal = Decimal("0")
     merit_count: int
     results_published: bool
     results_published_at: datetime | None
@@ -85,6 +86,7 @@ class StreExamCreate(BaseModel):
     auto_admit_card: bool = False
     instructions: str = ""
     total_marks: int = 100
+    negative_marking: Decimal = Decimal("0")
     merit_count: int = 10
     online_window_start: time_type | None = None
     online_window_end: time_type | None = None
@@ -118,6 +120,13 @@ class StreExamCreate(BaseModel):
             raise ValueError("Fee cannot be negative.")
         return value
 
+    @field_validator("negative_marking")
+    @classmethod
+    def _validate_negative_marking(cls, value: Decimal | None) -> Decimal | None:
+        if value is not None and value < 0:
+            raise ValueError("Negative marking cannot be below 0. Use 0 for no negative marking.")
+        return value
+
     @model_validator(mode="after")
     def _check_dates(self):
         if self.last_date > self.exam_date:
@@ -141,6 +150,7 @@ class StreExamUpdate(BaseModel):
     auto_admit_card: bool | None = None
     instructions: str | None = None
     total_marks: int | None = None
+    negative_marking: Decimal | None = None
     merit_count: int | None = None
     online_window_start: time_type | None = None
     online_window_end: time_type | None = None
@@ -164,6 +174,13 @@ class StreExamUpdate(BaseModel):
     def _validate_fee(cls, value: Decimal | None) -> Decimal | None:
         if value is not None and value < 0:
             raise ValueError("Fee cannot be negative.")
+        return value
+
+    @field_validator("negative_marking")
+    @classmethod
+    def _validate_negative_marking(cls, value: Decimal | None) -> Decimal | None:
+        if value is not None and value < 0:
+            raise ValueError("Negative marking cannot be below 0. Use 0 for no negative marking.")
         return value
 
     @field_validator("section_time_limits")
@@ -850,6 +867,8 @@ class StrePublicResultOut(BaseModel):
     accuracy: float | None = None
     award: str
     candidates: int
+    class_band: str = ""
+    review: dict | None = None
     father_name: str | None = None
     school_name: str | None = None
     class_level: str | None = None
@@ -990,6 +1009,9 @@ class StreExamStateOut(BaseModel):
     score: Decimal | None
     total_marks: int | None = None
     negative_marking: Decimal
+    warning_count: int = 0
+    max_warnings: int = 5
+    auto_submit_reason: str = ""
     correct_answers: int | None = None
     wrong_answers: int | None = None
     unanswered_answers: int | None = None
@@ -1020,6 +1042,7 @@ class StreExamCandidateOut(BaseModel):
     photo_url: str | None
     signature_url: str | None
     not_ready_reason: str | None = None
+    pattern: dict | None = None
 
 
 class StreFeedbackIn(BaseModel):

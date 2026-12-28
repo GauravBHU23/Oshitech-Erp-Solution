@@ -4,6 +4,8 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { ApiError, api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { Paginated } from "@/lib/types";
+import { toast } from "@/lib/toast";
+import Icon from "@/components/Icon";
 
 type SupportRequest = {
   id: string;
@@ -160,6 +162,22 @@ export default function SupportInboxPage() {
     }
   };
 
+  const deleteRequest = async (item: SupportRequest) => {
+    if (!window.confirm(`Delete “${item.subject}” and its chat permanently? This cannot be undone.`)) return;
+    setUpdating(item.id);
+    setError("");
+    try {
+      await api(`/support-requests/${item.id}/`, { method: "DELETE" });
+      setRequests((current) => current.filter((request) => request.id !== item.id));
+      if (activeChatIdRef.current === item.id) setActiveChatId("");
+      toast.success("Support request deleted.");
+    } catch (deleteError) {
+      setError(deleteError instanceof ApiError ? deleteError.message : "Could not delete this request.");
+    } finally {
+      setUpdating("");
+    }
+  };
+
   if (!isAdmin) return <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">This inbox is available to administrators only.</p>;
 
   return (
@@ -192,6 +210,7 @@ export default function SupportInboxPage() {
                 {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
+            <button type="button" className="mt-5 inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50" disabled={updating === item.id} onClick={() => void deleteRequest(item)}><Icon name="trash" size={14} />Delete</button>
           </div>
           {activeChatId !== item.id && <p className="mt-4 whitespace-pre-wrap border-t border-slate-100 pt-4 text-sm leading-6 text-slate-700">{item.message}</p>}
           <div className="mt-4 border-t border-slate-100 pt-4">

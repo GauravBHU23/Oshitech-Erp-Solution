@@ -7,6 +7,8 @@ import Icon from "@/components/Icon";
 import Modal from "@/components/Modal";
 import Spinner from "@/components/Spinner";
 
+const BANDS = [["3-5", "Classes 3–5"], ["6-8", "Classes 6–8"], ["9-12", "Classes 9–12"], ["higher", "Graduation / PG"], ["all", "All classes"]] as const;
+
 type Option = { id?: string; text: string; is_correct: boolean; order: number };
 type Question = Row & { id: string; subject: string; class_band: string; section: string; text: string; marks: string | number; order: number; is_active: boolean; options: Option[] };
 type QuestionPayload = { subject: string; class_band: string; section: string; text: string; marks: string; order: string; is_active: boolean; options: Option[] };
@@ -107,6 +109,8 @@ export default function StreQuestionsPage() {
   const [importing, setImporting] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
+  const [importSection, setImportSection] = useState("");
+  const [importBand, setImportBand] = useState("");
   const [importCheck, setImportCheck] = useState<{ total: number; valid: number; invalid: number; errors: string[]; preview: { question: string; subject?: string; class_band?: string; section?: string }[] } | null>(null);
 
   useEffect(() => {
@@ -151,6 +155,7 @@ export default function StreQuestionsPage() {
     try {
       const form = new FormData();
       form.set("exam", exam); form.set("file", importFile); form.set("dry_run", String(dryRun));
+      form.set("section", importSection); form.set("class_band", importBand);
       const result = await api<{ total: number; valid: number; invalid: number; errors: string[]; preview: { question: string; subject?: string; class_band?: string; section?: string }[]; imported?: number }>("/stre/admin/questions/import/", { method: "POST", body: form });
       if (dryRun) setImportCheck(result);
       else { toast.success(`${result.imported ?? 0} questions imported.`); setImporting(false); setImportFile(null); setImportCheck(null); await load(); }
@@ -176,6 +181,15 @@ export default function StreQuestionsPage() {
     return summary;
   }, {}));
 
+  const examRow = exams.find((e) => e.id === exam) as (Row & { section_time_limits?: Record<string, number> }) | undefined;
+  const sectionNames = Array.from(new Set([
+    ...Object.keys(examRow?.section_time_limits ?? {}),
+    ...(data?.results ?? []).map((q) => q.section || "General"),
+  ])).sort();
+  const sectionCount = (name: string, band?: string) => (data?.results ?? []).filter((q) => (q.section || "General") === name && (!band || q.class_band === band)).length;
+  const openImport = (section = "", band = "") => { setImportSection(section); setImportBand(band); setImportFile(null); setImportCheck(null); setImporting(true); };
+  const closeImport = () => { setImporting(false); setImportCheck(null); setImportFile(null); };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -185,7 +199,7 @@ export default function StreQuestionsPage() {
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">MCQ questions for the online exam. Candidates see them shuffled, with options shuffled too.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => setImporting(true)} disabled={!exam} className="btn-ghost"><Icon name="download" size={16} className="mr-2" />Bulk upload</button>
+          <button type="button" onClick={() => openImport()} disabled={!exam} className="btn-ghost"><Icon name="upload" size={16} className="mr-2" />Bulk upload</button>
           <button type="button" onClick={() => setAdding(true)} disabled={!exam} className="btn-primary"><Icon name="plus" size={16} className="mr-2" />Add question</button>
         </div>
       </div>
@@ -200,6 +214,20 @@ export default function StreQuestionsPage() {
         </label>
         {data && <div className="flex flex-wrap gap-2 text-xs text-slate-600">{bandSummary.map(([band, summary]) => <span key={band} className="rounded-full bg-slate-100 px-3 py-1.5">{band === "all" ? "All classes" : band === "higher" ? "Graduation / PG" : `Classes ${band}`} · {summary.count} questions · {summary.marks} marks</span>)}</div>}
       </div>
+
+      {data && sectionNames.length > 0 && (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {sectionNames.map((name) => (
+            <div key={name} className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">{name}</p>
+                <p className="mt-1 text-xs text-slate-500">{sectionCount(name)} questions{BANDS.map(([b, label]) => sectionCount(name, b) ? ` · ${label} ${sectionCount(name, b)}` : "").join("")}</p>
+              </div>
+              <button type="button" onClick={() => openImport(name)} className="btn-ghost w-full !py-2 text-xs"><Icon name="upload" size={14} className="mr-1.5" />Upload to this section</button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {!data ? (
         <p className="py-10 text-center text-sm text-slate-500"><Spinner className="mr-2" />Loading…</p>
@@ -236,8 +264,23 @@ export default function StreQuestionsPage() {
         </Modal>
       )}
       {importing && (
-        <Modal title="Bulk upload questions" onClose={() => { setImporting(false); setImportCheck(null); setImportFile(null); }}>
+        <Modal title={importSection ? `Bulk upload: ${importSection}` : "Bulk upload questions"} onClose={closeImport}>
           <div className="space-y-4 text-sm text-slate-700">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-semibold">Upload into section
+                <select className="input mt-1.5" value={importSection} onChange={(e) => { setImportSection(e.target.value); setImportCheck(null); }}>
+                  <option value="">Use the Section column in the file</option>
+                  {sectionNames.map((name) => <option key={name} value={name}>{name}</option>)}
+                </select>
+              </label>
+              <label className="block text-xs font-semibold">Class band
+                <select className="input mt-1.5" value={importBand} onChange={(e) => { setImportBand(e.target.value); setImportCheck(null); }}>
+                  <option value="">Use the Class Band column in the file</option>
+                  {BANDS.map(([b, label]) => <option key={b} value={b}>{label}</option>)}
+                </select>
+              </label>
+            </div>
+            {(importSection || importBand) && <p className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-900">Every question in the file goes to {importSection ? <b>{importSection}</b> : "its own section"}{importBand ? <> for <b>{BANDS.find(([b]) => b === importBand)?.[1]}</b></> : ""}. The file&rsquo;s {[importSection && "Section", importBand && "Class Band"].filter(Boolean).join(" and ")} column is ignored.</p>}
             <p>Use one workbook for multiple subjects, class bands and sections. Leave <b>Subject</b> blank for shared questions and <b>Class Band</b> blank for all classes. Class bands: 3-5, 6-8, 9-12, higher. Each candidate gets their matching band. Required columns: Question, Option A–D, Correct Option (A–D). Section and Marks are optional.</p>
             <a className="btn-ghost inline-flex" href={`/api/v1/stre/admin/questions/import-template/?exam=${exam}`}><Icon name="download" size={15} className="mr-2" />Download Excel template</a>
             <label className="block text-xs font-semibold">Question workbook (.xlsx or .csv)

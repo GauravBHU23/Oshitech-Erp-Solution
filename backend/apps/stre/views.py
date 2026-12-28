@@ -13,7 +13,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import parsers, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -21,6 +21,7 @@ from rest_framework.views import APIView
 
 from apps.accounts.authentication import OptionalCookieJWTAuthentication
 
+from apps.core import phonepe
 from apps.core.audit import get_client_ip, log_action
 from apps.core.roles import Role
 from apps.core.throttles import SharedNetworkThrottle, AtomicScopedRateThrottle
@@ -66,6 +67,7 @@ from .serializers import (
     StreSubjectSerializer,
 )
 from . import exam_engine
+from .placeholders import exam_values, fill
 
 CONTENT_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp"}
 
@@ -115,12 +117,16 @@ def current_exam():
     """Abhi registration le raha exam (sabse paas wala)."""
     today = timezone.localdate()
     return (
-        StreExam.objects.filter(registration_open=True, last_date__gte=today).order_by("exam_date").first()
+        StreExam.objects.filter(registration_open=True, last_date__gte=today).order_by("exam_date", "created_at").first()
     )
 
 
 def _by_token(token):
-    return get_object_or_404(StreRegistration.objects.select_related("exam"), access_token=str(token))
+    reg = StreRegistration.objects.select_related("exam").filter(access_token=str(token)).first() if token else None
+    if reg is None:
+        # Removed registration or a mistyped link: a clear message instead of the model name.
+        raise NotFound("This link is no longer valid. Contact the STRE exam cell if you think this is a mistake.")
+    return reg
 
 
 def _file_response(field):
@@ -159,7 +165,7 @@ def _auto_sync_worker(background=False):
     try:
         since = timezone.now() - datetime.timedelta(days=7)
         pending = StreRegistration.objects.select_related("exam").filter(
-            status=StreRegistration.Status.PAYMENT_PENDING, payment_method="cashfree", created_at__gte=since,
+            status=StreRegistration.Status.PAYMENT_PENDING, payment_method__in=payments.GATEWAY_METHODS, created_at__gte=since,
         ).exclude(gateway_order_id="").order_by("-updated_at")[:50]
         for reg in pending:
             try_auto_confirm(reg)
@@ -178,8 +184,8 @@ def _auto_sync_worker(background=False):
 
 
 def auto_sync_payments():
-    """Queue a guarded Cashfree sync; Celery Beat also runs it every two minutes."""
-    if not payments.cashfree_enabled() or not cache.add("stre-auto-sync-enqueue", 1, 120):
+    """Queue a guarded gateway (PhonePe / Cashfree) sync; Celery Beat also runs it every two minutes."""
+    if not payments.gateway_enabled() or not cache.add("stre-auto-sync-enqueue", 1, 120):
         return
     if getattr(settings, "STRE_EMAIL_SYNC", False):
         _auto_sync_worker()
@@ -293,8 +299,24 @@ class RegisterView(APIView):
         return Response(StrePublicRegistrationSerializer(reg).data, status=201)
 
 
+def mode_change_block(reg, target=None):
+    """Why this candidate cannot switch offline <-> online right now ("" = allowed)."""
+    exam = reg.exam
+    if reg.status == StreRegistration.Status.CANCELLED:
+        return "This registration was cancelled."
+    if exam.exam_date and exam.exam_date < timezone.localdate():
+        return "The exam date has passed."
+    if StreExamSession.objects.filter(registration=reg).exists():
+        return "The candidate has already opened the online exam. To change the mode, first reset their exam on the Attendance page (bin button)."
+    if StreExamAttendance.objects.filter(registration=reg).exists():
+        return "Attendance is already marked. To change the mode, first clear the mark on the Attendance page (bin button)."
+    if (target or ("online" if reg.exam_mode != "online" else "offline")) == "online" and not (exam.online_window_start and exam.online_window_end):
+        return "The online exam is not offered for this exam yet."
+    return ""
+
+
 class StatusView(APIView):
-    """Registration number + mobile se ya token se status dekho."""
+    """Registration number + date of birth se ya token se status dekho."""
 
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -307,6 +329,8 @@ class StatusView(APIView):
             "status_label": reg.get_status_display(),
             "access_token": reg.access_token,
             "registration_no": reg.registration_no,
+            "full_name": reg.full_name,
+            "date_of_birth": reg.date_of_birth.isoformat() if reg.date_of_birth else None,
             "amount": reg.amount,
             "payment_reference": reg.payment_reference,
             "payment_attempts": reg.payment_attempts,
@@ -326,10 +350,13 @@ class StatusView(APIView):
             request.data.get("turnstile_token"), get_client_ip(request),
         )
         reg_no = str(request.data.get("registration_no", "")).strip().upper()
-        mobile = re.sub(r"\D", "", str(request.data.get("mobile", "")))[-10:]
-        reg = StreRegistration.objects.select_related("exam").filter(registration_no=reg_no, mobile=mobile).first()
+        try:
+            dob = datetime.date.fromisoformat(str(request.data.get("date_of_birth", "")).strip())
+        except ValueError:
+            raise ValidationError({"date_of_birth": "Enter your date of birth."})
+        reg = StreRegistration.objects.select_related("exam").filter(registration_no=reg_no, date_of_birth=dob).first()
         if reg is None:
-            raise ValidationError({"detail": "No registration found with this registration number and mobile number."})
+            raise ValidationError({"detail": "No registration found with this registration number and date of birth."})
         reg, _ = try_auto_confirm(reg)
         return Response(self._status_data(reg))
 
@@ -345,6 +372,24 @@ class PayOrderView(APIView):
             raise ValidationError({"detail": "Online checkout is turned off. Please pay using the payment link shown on this page."})
         if reg.is_paid or reg.status == StreRegistration.Status.CANCELLED:
             raise ValidationError({"detail": "No payment is due for this registration."})
+        if payments.phonepe_enabled():
+            # PhonePe merchantOrderId pehle se pata hai, isliye return URL me seedha daal dete hain.
+            site = getattr(settings, "SITE_URL", "").rstrip("/")
+            try:
+                order_id, redirect_url = payments.create_phonepe_order(
+                    reg, return_url=f"{site}/stre/status?order={{order_id}}#token={reg.access_token}"
+                )
+            except payments.PaymentError as exc:
+                _record_payment_issue(reg, "failed", f"Could not start: {exc}")
+                raise ValidationError({"detail": f"Could not start the payment: {exc}"}) from exc
+            reg.gateway_order_id = order_id
+            reg.payment_method = "phonepe"
+            reg.payment_attempts += 1
+            reg.last_payment_status = "started"
+            reg.last_payment_error = ""
+            reg.status = StreRegistration.Status.PAYMENT_PENDING
+            reg.save(update_fields=["gateway_order_id", "payment_method", "payment_attempts", "last_payment_status", "last_payment_error", "status", "updated_at"])
+            return Response({"provider": "phonepe", "order_id": order_id, "redirect_url": redirect_url})
         if payments.cashfree_enabled():
             return_url = f"{getattr(settings, 'SITE_URL', '').rstrip('/')}/stre/status?cf_order={{order_id}}#token={reg.access_token}"
             try:
@@ -382,9 +427,9 @@ class PayVerifyView(APIView):
 
     def post(self, request):
         reg = _by_token(request.data.get("token", ""))
-        cf_order = str(request.data.get("cf_order_id", "") or "")
-        if cf_order or (payments.cashfree_enabled() and not request.data.get("razorpay_order_id")):
-            return Response(StrePublicRegistrationSerializer(confirm_cashfree(reg, cf_order or reg.gateway_order_id)).data)
+        gw_order = str(request.data.get("order_id", "") or request.data.get("cf_order_id", "") or "")
+        if gw_order or (reg.payment_method in payments.GATEWAY_METHODS and not request.data.get("razorpay_order_id")):
+            return Response(StrePublicRegistrationSerializer(confirm_cashfree(reg, gw_order or reg.gateway_order_id)).data)
         order_id = str(request.data.get("razorpay_order_id", ""))
         payment_id = str(request.data.get("razorpay_payment_id", ""))
         if not reg.razorpay_order_id or order_id != reg.razorpay_order_id or not payments.razorpay_enabled():
@@ -425,13 +470,15 @@ class PayFailedView(APIView):
 
 
 def confirm_cashfree(reg, order_id):
-    """Cashfree se order ka asli haal poochho (browser par bharosa nahi) aur PAID ho to seat confirm."""
+    """Gateway (PhonePe / Cashfree, reg.payment_method se) se order ka asli haal poochho
+    (browser par bharosa nahi) aur PAID ho to seat confirm."""
     if reg.is_paid:
         return reg
-    if not order_id or order_id != reg.gateway_order_id:
+    method = reg.payment_method if reg.payment_method in payments.GATEWAY_METHODS else ""
+    if not method or not order_id or order_id != reg.gateway_order_id or not payments.gateway_enabled(method):
         raise ValidationError({"detail": "Payment could not be verified for this registration. If money was deducted, contact the exam cell with your registration number."})
     try:
-        status, payment_id, amount = payments.fetch_cashfree_payment(order_id)
+        status, payment_id, amount = payments.fetch_gateway_payment(method, order_id)
     except payments.PaymentError as exc:
         raise ValidationError({"detail": f"Could not check the payment: {exc}"}) from exc
     if status != "PAID":
@@ -446,7 +493,7 @@ def confirm_cashfree(reg, order_id):
         reg.gateway_payment_id = payment_id
         reg.last_payment_status = "success"
         reg.last_payment_error = ""
-        reg.mark_paid("cashfree", payment_id or order_id)
+        reg.mark_paid(method, payment_id or order_id)
     after_payment(reg)
     reg.refresh_from_db()
     return reg
@@ -455,7 +502,7 @@ def confirm_cashfree(reg, order_id):
 def try_auto_confirm(reg, force=False):
     """Cashfree order bana tha par confirm nahi hua (UPI app / browser band / webhook nahi): gateway se poochh ke confirm karo.
     Errors chupchaap ignore; har registration ko 30 sec me ek hi baar check (force ho to hamesha)."""
-    if reg.is_paid or reg.payment_method != "cashfree" or not reg.gateway_order_id or not payments.cashfree_enabled():
+    if reg.is_paid or reg.payment_method not in payments.GATEWAY_METHODS or not reg.gateway_order_id or not payments.gateway_enabled(reg.payment_method):
         return reg, None
     key = f"stre-cf-check:{reg.pk}"
     if not force and cache.get(key):
@@ -490,6 +537,35 @@ class CashfreeWebhookView(APIView):
                 confirm_cashfree(reg, order_id)
             except ValidationError:
                 pass  # abhi PAID nahi; agla webhook / candidate verify karega
+        return Response({"ok": True})
+
+
+class PhonePeWebhookView(APIView):
+    """Oshitech PhonePe account ka webhook: STRE fee + ERP subscription (checkout.order.*, subscription.*). Authorization header =
+    SHA256(username:password) jo PhonePe dashboard me set hai. Payload par bharosa nahi: status API se confirm."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    parser_classes = [parsers.JSONParser]
+    throttle_classes = [CashfreeWebhookThrottle]
+
+    def post(self, request):
+        if not payments.phonepe_enabled() or not phonepe.verify_webhook(request.headers.get("Authorization", "")):
+            return Response({"detail": "Invalid signature."}, status=400)
+        payload = request.data.get("payload") if isinstance(request.data, dict) else None
+        order_id = str((payload or {}).get("merchantOrderId", "") or "")[:60]
+        if not order_id.startswith("STRE_"):
+            # Oshitech ke PhonePe account ka ek hi webhook: ERP subscription (Autopay) ki khabar wahan bhejo.
+            from apps.subscriptions.views import handle_phonepe_event
+
+            handle_phonepe_event(str(request.data.get("event", "")), payload)
+            return Response({"ok": True})
+        reg = StreRegistration.objects.select_related("exam").filter(gateway_order_id=order_id, payment_method="phonepe").first() if order_id else None
+        if reg and not reg.is_paid:
+            try:
+                confirm_cashfree(reg, order_id)
+            except ValidationError:
+                pass  # abhi COMPLETED nahi; auto-sync / candidate verify karega
         return Response({"ok": True})
 
 
@@ -619,10 +695,12 @@ class RegistrationDownloadView(APIView):
     def post(self, request):
         token = str(request.data.get("token", ""))
         reg = _by_token(token)
-        if reg.status not in self.PAID_STATUSES:
-            raise ValidationError({"detail": "Your payment has not been confirmed yet. Please complete payment first."})
+        if reg.status == StreRegistration.Status.CANCELLED:
+            raise ValidationError({"detail": "This registration was cancelled."})
+        # Before payment this is a registration slip (fee pending, no roll number); after, the confirmation.
         response = HttpResponse(create_registration_pdf(reg, getattr(settings, "SITE_URL", "")), content_type="application/pdf")
-        response["Content-Disposition"] = f'attachment; filename="STRE-Registration-{reg.registration_no}.pdf"'
+        kind = "Registration" if reg.status in self.PAID_STATUSES else "Registration-Slip"
+        response["Content-Disposition"] = f'attachment; filename="STRE-{kind}-{reg.registration_no}.pdf"'
         response["Cache-Control"] = "private, no-store"
         response["X-Content-Type-Options"] = "nosniff"
         return response
@@ -744,6 +822,7 @@ class StreQuestionAdminViewSet(viewsets.ModelViewSet):
         rows, header_error = question_import.parse_rows(upload)
         if header_error:
             raise ValidationError({"file": header_error})
+        question_import.apply_overrides(rows, request.data.get("section", ""), request.data.get("class_band", ""))
         valid, errors = question_import.validate_rows(rows)
         if dry_run or errors:
             return Response({
@@ -800,6 +879,22 @@ class ExamIssueReportView(APIView):
         return Response({"detail": "Your issue was sent to the exam cell.", "reported_at": session.issue_reported_at})
 
 
+class ExamWarningView(APIView):
+    """The exam page reports suspicious activity it saw (face missing, extra face, left the
+    window or full screen). The count lives on the server so a page reload cannot reset it."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ExamTrafficThrottle]
+
+    def post(self, request):
+        reg = _by_token(request.data.get("token", ""))
+        kind = str(request.data.get("kind", ""))
+        session, counted = exam_engine.record_warning(reg, kind)
+        return Response({**StreExamStateSerializer(exam_engine.session_state(session)).data,
+                         "counted": counted, "message": exam_engine.WARNING_KINDS[kind]})
+
+
 class StreOnlineMonitorView(APIView):
     permission_classes = [IsAuthenticated, IsStreAdmin]
     throttle_classes = [StreThrottle]
@@ -850,8 +945,15 @@ class StreOnlineMonitorView(APIView):
                            "opened_at": session.created_at if session else None, "system_check_at": session.system_check_passed_at if session else None,
                            "started_at": session.started_at if session else None, "last_seen_at": session.last_seen_at if session else None,
                            "submitted_at": session.submitted_at if session else None, "answered": answered, "total_questions": total_questions,
-                           "issue_note": session.issue_note if issue_open else "", "issue_reported_at": session.issue_reported_at if issue_open else None})
-        return Response({"counts": counts, "results": result})
+                           "issue_note": session.issue_note if issue_open else "", "issue_reported_at": session.issue_reported_at if issue_open else None,
+                           "warning_count": session.warning_count if session else 0,
+                           "last_warning": (session.warnings or [])[-1]["kind"] if session and session.warnings else "",
+                           "auto_submit_reason": session.auto_submit_reason if session else ""})
+        exams = StreExam.objects.filter(pk=exam_id) if exam_id else StreExam.objects.filter(
+            pk__in=StreRegistration.objects.filter(exam_mode="online").values("exam_id")
+        )
+        readiness = [exam_engine.exam_readiness(exam) for exam in exams.order_by("-exam_date")]
+        return Response({"counts": counts, "results": result, "readiness": readiness})
 
 
 class StreOnlineIssueResolveView(APIView):
@@ -866,6 +968,67 @@ class StreOnlineIssueResolveView(APIView):
         session.save(update_fields=["issue_resolved_at", "updated_at"])
         log_action(request, "stre_exam_issue_resolved", session.registration, {"registration_no": session.registration.registration_no})
         return Response({"detail": "Issue marked as resolved."})
+
+
+class StreOnlineAnswerSheetView(APIView):
+    """Which questions this candidate attempted, and the option they picked."""
+
+    permission_classes = [IsAuthenticated, IsStreAdmin]
+    throttle_classes = [StreThrottle]
+
+    def get(self, request, registration_id):
+        session = get_object_or_404(StreExamSession.objects.select_related("registration"), registration_id=registration_id)
+        rows = exam_engine.answer_sheet(exam_engine._question_payload(session))
+        return Response({"registration_no": session.registration.registration_no, "name": session.registration.full_name,
+                         "status": session.status, "answered": sum(r["answered"] for r in rows), "total": len(rows), "questions": rows})
+
+
+class StreOnlineAttemptResetView(APIView):
+    """Clear one candidate's online attempt (answers, camera photos, result, feedback) so they
+    can take the exam again — for test runs. The registration itself stays."""
+
+    permission_classes = [IsAuthenticated, IsStreAdmin]
+    throttle_classes = [StreThrottle]
+
+    def post(self, request, registration_id):
+        reg = get_object_or_404(StreRegistration, pk=registration_id, exam_mode="online")
+        session = getattr(reg, "exam_session", None)
+        if session is None:
+            raise ValidationError({"detail": "This candidate has not opened the exam, so there is nothing to reset."})
+        files = [row.image for row in StreProctorSnapshot.objects.filter(session=session) if row.image]
+        info = {"registration_no": reg.registration_no, "status": session.status, "score": str(session.score) if session.score is not None else None}
+        with transaction.atomic():
+            session.delete()
+            StreResult.objects.filter(registration=reg).delete()
+            StreFeedback.objects.filter(registration=reg).delete()
+        for f in files:
+            try:
+                f.delete(save=False)
+            except Exception:  # noqa: BLE001
+                pass
+        log_action(request, "stre_exam_attempt_reset", reg, info)
+        return Response({"detail": "Attempt cleared. The candidate can take the exam again."})
+
+
+class StreOnlineAttemptExtendView(APIView):
+    """Give one candidate extra minutes while their online exam is running."""
+
+    permission_classes = [IsAuthenticated, IsStreAdmin]
+    throttle_classes = [StreThrottle]
+
+    def post(self, request, registration_id):
+        reg = get_object_or_404(StreRegistration, pk=registration_id, exam_mode="online")
+        try:
+            minutes = int(request.data.get("minutes"))
+        except (TypeError, ValueError):
+            raise ValidationError({"minutes": "Enter between 1 and 60 minutes."})
+        with transaction.atomic():
+            session = StreExamSession.objects.select_for_update().filter(registration=reg).first()
+            if session is None:
+                raise ValidationError({"detail": "This candidate has not opened the exam."})
+            exam_engine.extend_time(session, minutes)
+        log_action(request, "stre_exam_time_extended", reg, {"registration_no": reg.registration_no, "minutes": minutes, "ends_at": session.ends_at.isoformat()})
+        return Response({"detail": f"{minutes} minute(s) added. New end time: {timezone.localtime(session.ends_at):%I:%M %p}.", "ends_at": session.ends_at})
 
 
 class SnapshotThrottle(StreThrottle):
@@ -932,6 +1095,7 @@ class ExamCandidateProfileView(APIView):
             "photo_url": f"/api/v1/stre/files/{reg.access_token}/photo/" if reg.photo else None,
             "signature_url": f"/api/v1/stre/files/{reg.access_token}/signature/" if reg.signature else None,
             "not_ready_reason": not_ready_reason,
+            "pattern": exam_engine.exam_pattern(reg),
         }
         return Response(StreExamCandidateSerializer(data).data)
 
@@ -997,17 +1161,23 @@ class ExamAdvanceSectionView(APIView):
 
 
 class ExamSubmitView(APIView):
-    """Candidate khud submit kare (time khatam hone se pehle)."""
+    """Exam page time khatam hone par submit karta hai. Time se pehle submit allowed nahi —
+    candidate poora time ka exam deta hai; server ka auto-submit sweep backstop hai."""
 
     permission_classes = [AllowAny]
     authentication_classes = []
     throttle_classes = [ExamSubmitThrottle]
+    # The page's countdown is synced to the server but can reach 0 a moment early.
+    EARLY_GRACE = datetime.timedelta(seconds=3)
 
     def post(self, request):
         reg = _by_token(request.data.get("token", ""))
         session = getattr(reg, "exam_session", None)
         if session is None:
             raise ValidationError({"detail": "Exam has not been started yet."})
+        if (session.status == StreExamSession.Status.IN_PROGRESS and session.ends_at
+                and timezone.now() + self.EARLY_GRACE < session.ends_at):
+            raise ValidationError({"detail": "The exam submits automatically when the time is over. You cannot submit it early."})
         session = exam_engine.grade_and_submit(session, auto=False)
         return Response(StreExamStateSerializer(exam_engine.session_state(session)).data)
 
@@ -1073,7 +1243,7 @@ def _send_admit(reg, connection=None, log_entry=None, batch=None):
 
 
 def after_payment(reg, send_receipt=True):
-    """Fee milte hi roll number aur payment receipt bhejo. Admit card admin se manually issue/send hoga."""
+    """Fee milte hi roll number aur payment receipt. Admit card admin issue karega."""
     assign_roll_no(reg)
     if send_receipt and reg.amount > 0:
         emails.send_payment_confirmed(reg)
@@ -1217,43 +1387,137 @@ class StreRegistrationAdminViewSet(viewsets.ReadOnlyModelViewSet):
         params = self.request.query_params
         if params.get("payment_issue") == "failed":
             return qs.filter(status=StreRegistration.Status.PAYMENT_PENDING, last_payment_status__in=["failed", "cancelled"])
-        # Bina payment wala registration confirm nahi: admin list me tabhi dikhe jab "Unpaid" filter chuna ho
-        if self.action in ("list", "stats", "export") and params.get("status") != StreRegistration.Status.PAYMENT_PENDING:
-            qs = qs.exclude(status=StreRegistration.Status.PAYMENT_PENDING)
+        # List/stats me har candidate dikhta hai (unpaid bhi, "Unpaid" pill + Record payment ke saath).
+        # Export me online ke adhoore (unpaid) attempt nahi; offline wale cash dete hain, isliye rehte hain.
+        if self.action == "export" and params.get("status") != StreRegistration.Status.PAYMENT_PENDING:
+            qs = qs.exclude(status=StreRegistration.Status.PAYMENT_PENDING, exam_mode="online")
         return qs
+
+    MANUAL_METHODS = ("cash", "upi", "bank", "cheque", "offline", "other")
+
+    ONLINE_METHODS = ("phonepe", "cashfree", "razorpay")
+
+    @action(detail=False, methods=["get"], url_path="payments")
+    def payments(self, request):
+        """Fee ledger: every received payment, who paid, how, when, and which admin recorded it.
+        Filters: exam, method (cash/upi/bank/cheque/other/offline/online), mode, from/to (paid date), q."""
+        from apps.core.models import AuditLog
+
+        p = request.query_params
+        qs = StreRegistration.objects.select_related("exam").filter(paid_at__isnull=False).exclude(status=StreRegistration.Status.CANCELLED)
+        if p.get("exam"):
+            qs = qs.filter(exam_id=p["exam"])
+        method = (p.get("method") or "").strip().lower()
+        if method == "online":
+            qs = qs.filter(payment_method__in=self.ONLINE_METHODS)
+        elif method == "manual":
+            qs = qs.exclude(payment_method__in=self.ONLINE_METHODS)
+        elif method:
+            qs = qs.filter(payment_method=method)
+        if p.get("mode") in ("online", "offline"):
+            qs = qs.filter(exam_mode=p["mode"])
+        for key, lookup in (("from", "paid_at__date__gte"), ("to", "paid_at__date__lte")):
+            if p.get(key):
+                try:
+                    qs = qs.filter(**{lookup: datetime.date.fromisoformat(p[key])})
+                except ValueError:
+                    raise ValidationError({key: "Use a date like 2027-01-31."})
+        q = (p.get("q") or "").strip()
+        if q:
+            qs = qs.filter(Q(first_name__icontains=q) | Q(last_name__icontains=q) | Q(registration_no__icontains=q)
+                           | Q(roll_no__icontains=q) | Q(mobile__icontains=q) | Q(payment_reference__icontains=q))
+        qs = qs.order_by("-paid_at")
+        totals = qs.aggregate(amount=Sum("amount"), count=Count("id"))
+        by_method = {row["payment_method"] or "other": {"count": row["n"], "amount": row["total"] or 0}
+                     for row in qs.values("payment_method").annotate(n=Count("id"), total=Sum("amount"))}
+        rows = list(qs if p.get("export") == "csv" else qs[:2000])
+        logs = AuditLog.objects.filter(action="stre_payment_verified", model="StreRegistration",
+                                       object_id__in=[str(r.pk) for r in rows]).select_related("user").order_by("created_at")
+        recorded = {}
+        for log in logs:
+            user = log.user
+            recorded[log.object_id] = (user.get_full_name() or user.email) if user else "Admin"
+        from .registration_slip_layout import METHOD_LABELS
+
+        results = [{
+            "id": str(r.pk), "registration_no": r.registration_no, "roll_no": r.roll_no, "name": r.full_name,
+            "mobile": r.mobile, "exam_title": r.exam.title, "exam_mode": r.exam_mode, "amount": r.amount,
+            "method": r.payment_method, "method_label": METHOD_LABELS.get(r.payment_method or "", (r.payment_method or "-").title()),
+            "reference": r.payment_reference or r.razorpay_payment_id or "", "paid_at": r.paid_at, "status": r.status,
+            "recorded_by": "Online gateway" if r.payment_method in self.ONLINE_METHODS else recorded.get(str(r.pk), "-"),
+        } for r in rows]
+        if p.get("export") == "csv":
+            from apps.core.csv_export import csv_download
+
+            return csv_download("stre-fee-payments.csv",
+                                ["Paid on", "Registration no", "Roll no", "Name", "Mobile", "Exam mode", "Amount", "Method", "Receipt / reference", "Recorded by"],
+                                [[timezone.localtime(r["paid_at"]).strftime("%d-%m-%Y %H:%M"), r["registration_no"], r["roll_no"], r["name"], r["mobile"],
+                                  r["exam_mode"], r["amount"], r["method_label"], r["reference"], r["recorded_by"]] for r in results])
+        return Response({"count": totals["count"] or 0, "total_amount": totals["amount"] or 0, "by_method": by_method,
+                         "truncated": (totals["count"] or 0) > len(rows), "results": results})
+
+    @action(detail=True, methods=["post"], url_path="change-mode")
+    def change_mode(self, request, pk=None):
+        """Only the exam cell moves a candidate between the centre (offline) and the online exam."""
+        reg = self.get_object()
+        target = str(request.data.get("exam_mode", "")).strip().lower()
+        if target not in ("online", "offline"):
+            raise ValidationError({"exam_mode": "Choose online or offline."})
+        if target != reg.exam_mode:
+            blocked = mode_change_block(reg, target)
+            if blocked:
+                raise ValidationError({"detail": blocked})
+            old = reg.exam_mode
+            reg.exam_mode = target
+            reg.save(update_fields=["exam_mode", "updated_at"])
+            log_action(request, "stre_exam_mode_changed", reg, {"from": old, "to": target})
+        return Response(self.get_serializer(reg).data)
 
     @action(detail=True, methods=["post"], url_path="mark-paid")
     def mark_paid(self, request, pk=None):
         reg = self.get_object()
         if reg.is_paid:
             raise ValidationError({"detail": "Already marked as paid."})
-        reg.mark_paid(reg.payment_method or "offline", str(request.data.get("reference", "")).strip()[:100])
-        log_action(request, "stre_payment_verified", reg)
+        method = str(request.data.get("method", "")).strip().lower()
+        if method and method not in self.MANUAL_METHODS:
+            raise ValidationError({"method": f"Choose one of: {', '.join(self.MANUAL_METHODS)}."})
+        reg.mark_paid(method or reg.payment_method or "offline", str(request.data.get("reference", "")).strip()[:100])
+        log_action(request, "stre_payment_verified", reg, {"method": reg.payment_method})
         after_payment(reg)
         reg.refresh_from_db()
-        return Response(self.get_serializer(reg).data)
+        sent = None
+        # "Issue admit card now": everything is ready the moment the exam cell takes the fee.
+        if str(request.data.get("issue_admit_card", "")).lower() in ("1", "true", "yes") and reg.status != StreRegistration.Status.ADMIT_CARD_ISSUED:
+            _issue_admit_card(reg)
+            sent = _send_admit(reg)
+            log_action(request, "stre_admit_card_issued", reg)
+            reg.refresh_from_db()
+        data = self.get_serializer(reg).data
+        data["email_sent"] = sent
+        return Response(data)
 
     @action(detail=True, methods=["post"], url_path="check-payment")
     def check_payment(self, request, pk=None):
-        """Cashfree se is registration ka payment abhi check karo."""
+        """Gateway (PhonePe / Cashfree) se is registration ka payment abhi check karo."""
         reg = self.get_object()
         if reg.is_paid:
             return Response({**self.get_serializer(reg).data, "message": "Payment is already confirmed."})
-        if reg.payment_method != "cashfree" or not reg.gateway_order_id:
-            raise ValidationError({"detail": "This candidate has not started an online (Cashfree) payment yet."})
+        if reg.payment_method not in payments.GATEWAY_METHODS or not reg.gateway_order_id:
+            raise ValidationError({"detail": "This candidate has not started an online payment yet."})
+        label = payments.gateway_label(reg.payment_method)
         reg, note = try_auto_confirm(reg, force=True)
         if reg.is_paid:
             log_action(request, "stre_payment_synced", reg, {"order": reg.gateway_order_id})
-            return Response({**self.get_serializer(reg).data, "message": "Payment found on Cashfree and confirmed. Confirmation email sent."})
-        raise ValidationError({"detail": note or "Payment is not completed on Cashfree yet."})
+            return Response({**self.get_serializer(reg).data, "message": f"Payment found on {label} and confirmed. Confirmation email sent."})
+        raise ValidationError({"detail": note or f"Payment is not completed on {label} yet."})
 
     @action(detail=False, methods=["post"], url_path="sync-payments")
     def sync_payments(self, request):
-        """Saare pending Cashfree orders ek saath check karo."""
-        if not payments.cashfree_enabled():
-            raise ValidationError({"detail": "Cashfree is not configured."})
+        """Saare pending gateway (PhonePe / Cashfree) orders ek saath check karo."""
+        if not payments.gateway_enabled():
+            raise ValidationError({"detail": "No online payment gateway is configured."})
         pending = StreRegistration.objects.select_related("exam").filter(
-            status=StreRegistration.Status.PAYMENT_PENDING, payment_method="cashfree"
+            status=StreRegistration.Status.PAYMENT_PENDING, payment_method__in=payments.GATEWAY_METHODS
         ).exclude(gateway_order_id="").order_by("-updated_at")[:100]
         confirmed = []
         for reg in pending:
@@ -1373,12 +1637,12 @@ class StreRegistrationAdminViewSet(viewsets.ReadOnlyModelViewSet):
         failed = unpaid_qs.filter(last_payment_status__in=["failed", "cancelled"]).count()
         by_status["payment_pending"] = unpaid_qs.count()
         email_failed = StreEmailLog.objects.filter(registration__in=qs, status=StreEmailLog.Status.FAILED).count()
-        total = qs.exclude(status=StreRegistration.Status.PAYMENT_PENDING).count()
+        total = qs.count()
         login_eligible_qs = qs.filter(status__in=[StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED])
         login_eligible = login_eligible_qs.count()
         login_enabled = login_eligible_qs.filter(login_enabled=True).count()
         return Response({"total": total, "by_status": by_status, "collected": collected, "payment_failed": failed, "email_failed": email_failed,
-                         "auto_sync": payments.cashfree_enabled(), "last_payment_check": cache.get("stre-auto-sync-last"),
+                         "auto_sync": payments.gateway_enabled(), "last_payment_check": cache.get("stre-auto-sync-last"),
                          "login_eligible": login_eligible, "login_enabled": login_enabled})
 
     @action(detail=False, methods=["get"])
@@ -1400,7 +1664,8 @@ class StreDashboardView(APIView):
     def get(self, request):
         auto_sync_payments()
         today = timezone.localdate()
-        regs = StreRegistration.objects.exclude(status=StreRegistration.Status.PAYMENT_PENDING)  # sirf confirmed (paid)
+        # Har registration gina jaata hai; bina fees wale "Fee pending" card me bhi dikhte hain.
+        regs = StreRegistration.objects.all()
         unpaid = StreRegistration.objects.filter(status=StreRegistration.Status.PAYMENT_PENDING)
         return Response({
             "exams": StreExam.objects.count(),
@@ -1437,7 +1702,7 @@ class StreEmailStatusView(APIView):
             "sends_real_email": real and bool(settings.EMAIL_HOST_USER and settings.EMAIL_HOST_PASSWORD),
             "host": settings.EMAIL_HOST if real else "",
             "user": settings.EMAIL_HOST_USER if real else "",
-            "from_email": settings.DEFAULT_FROM_EMAIL,
+            "from_email": getattr(settings, "STRE_FROM_EMAIL", None) or settings.DEFAULT_FROM_EMAIL,
             "site_url": getattr(settings, "SITE_URL", ""),
         }
 
@@ -1689,7 +1954,11 @@ class StrePublicNoticesView(APIView):
     throttle_scope = "stre_public_notices"
 
     def get(self, request):
-        return Response(StreNoticeSerializer(active_stre_notices()[:20], many=True).data)
+        values = exam_values(current_exam() or StreExam.objects.order_by("-exam_date").first())
+        data = StreNoticeSerializer(active_stre_notices()[:20], many=True).data
+        for row in data:
+            row["title"], row["body"] = fill(row["title"], values), fill(row["body"], values)
+        return Response(data)
 
 
 class StreNoticeFileView(APIView):

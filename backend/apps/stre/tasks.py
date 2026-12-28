@@ -17,7 +17,7 @@ def process_stre_email_logs(log_ids):
 
 @shared_task(ignore_result=True, acks_late=True, reject_on_worker_lost=True)
 def sync_stre_payments():
-    if not payments.cashfree_enabled():
+    if not payments.gateway_enabled():
         return
 
     lock_key = "stre-auto-sync"

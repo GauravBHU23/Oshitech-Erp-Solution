@@ -4,6 +4,8 @@ import { streExamDateText, streCasteCategoryLabel, streClassLabel, streGenderLab
 
 type Exam = { title: string; code: string; exam_date: string; exam_date_note?: string; exam_time: string; last_date: string; fee: string; venue: string; instructions: string };
 
+const PAYMENT_METHODS: Record<string, string> = { phonepe: "Online · PhonePe", cashfree: "Online · Cashfree", razorpay: "Online · Razorpay", manual: "UPI / bank transfer", upi: "UPI", cash: "Cash", bank: "Bank transfer", cheque: "Cheque / DD", other: "Other", free: "No payment required" };
+
 function Field({ label, value, wide = false }: { label: string; value?: string; wide?: boolean }) {
   return (
     <div className={wide ? "stre-form-field stre-form-field-wide" : "stre-form-field"}>
@@ -18,11 +20,13 @@ export default function StreOfflineForm({
   interests,
   exam,
   result,
+  signature,
 }: {
   values?: Record<string, string>;
   interests?: string[];
   exam: Exam;
   result?: StrePublicReg;
+  signature?: string;
 }) {
   const v = values ?? {};
   const confirmation = !!result;
@@ -82,13 +86,23 @@ export default function StreOfflineForm({
           <Field label="Reporting / exam time" value={exam.exam_time || "To be announced"} />
           <Field label="Registration closes" value={exam.last_date} />
           <Field label="Registration fee" value={Number(exam.fee) > 0 ? `Rs. ${Number(exam.fee).toLocaleString("en-IN")}` : "Free"} />
-          <Field label="Venue" value={exam.venue || "To be announced"} wide />
+          <Field label={result?.exam_mode === "online" ? "Exam mode / venue" : "Exam centre (school / college)"} value={result?.exam_mode === "online" ? "Online exam through the STRE website" : values?.school_name?.trim() || exam.venue || "To be announced"} wide />
         </div>
       </section>
 
+      {confirmation && <section>
+        <h2>Payment Details</h2>
+        <div className="stre-form-grid">
+          <Field label="Payment status" value={result.status_label} />
+          <Field label="Amount" value={`Rs. ${Number(result.amount || 0).toLocaleString("en-IN")}`} />
+          <Field label="Payment method" value={PAYMENT_METHODS[result.payment_method] || result.payment_method || "Not paid"} />
+          <Field label="Transaction / receipt number" value={result.payment_reference || "—"} />
+          <Field label="Payment date & time" value={result.paid_at ? `${new Date(result.paid_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST` : "Not paid"} wide />
+        </div>
+      </section>}
+
       <footer>
-        <div><span>Student signature</span></div>
-        <div><span>Parent / guardian signature</span></div>
+        <div className="stre-form-signature">{signature && <img src={signature} alt="Student signature" />}<span>Student signature</span></div>
       </footer>
     </article>
   );

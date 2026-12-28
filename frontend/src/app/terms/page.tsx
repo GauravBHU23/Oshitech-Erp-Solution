@@ -40,7 +40,7 @@ const sections: LegalSection[] = [
     ],
   ] },
   { id: "payments", title: "Fees, payments and refunds", body: [
-    "Online payments are processed by our payment partner (Cashfree Payments). We do not see or store your card, UPI PIN or net-banking password.",
+    "Online payments are processed by our payment partner (PhonePe, with Cashfree Payments as backup). We do not see or store your card, UPI PIN or net-banking password.",
     [
       "Fees once paid are non-refundable and non-transferable.",
       "A refund is considered only if the same fee was charged more than once, or if the exam is cancelled by the organisers.",

@@ -18,7 +18,6 @@ export default function AdminStudentDocumentsScreen() {
   const { state, refreshing, onRefresh } = useScreenData(fetchAllStudents);
   const [search, setSearch] = useState("");
   const [studentId, setStudentId] = useState<string | null>(null);
-  const [studentLabel, setStudentLabel] = useState("");
   const [record, setRecord] = useState<StudentRecordRow | null>(null);
   const [recordError, setRecordError] = useState("");
 
@@ -47,21 +46,11 @@ export default function AdminStudentDocumentsScreen() {
 
   const pickStudent = async (id: string, label: string) => {
     setStudentId(id);
-    setStudentLabel(label);
     setSearch(label);
     setRecord(null);
     setRecordError("");
     try {
       setRecord(await fetchStudentRecord(id));
-    } catch {
-      setRecordError("Could not load this student's records.");
-    }
-  };
-
-  const reloadRecord = async () => {
-    if (!studentId) return;
-    try {
-      setRecord(await fetchStudentRecord(studentId));
     } catch {
       setRecordError("Could not load this student's records.");
     }
@@ -216,7 +205,7 @@ export default function AdminStudentDocumentsScreen() {
           {!record.withdrawal && (
             <View style={shellStyles.card}>
               <Text style={styles.formLabel}>Record withdrawal</Text>
-              <Text style={styles.hint}>This deactivates the student's profile, ID card and parent links. It cannot be easily undone.</Text>
+              <Text style={styles.hint}>This deactivates the student&apos;s profile, ID card and parent links. It cannot be easily undone.</Text>
               <TextInput style={styles.input} placeholder="Left on (YYYY-MM-DD)" placeholderTextColor={colors.textMuted} value={leftOn} onChangeText={setLeftOn} />
               <TextInput style={[styles.input, styles.multiline]} placeholder="Reason" placeholderTextColor={colors.textMuted} value={reason} onChangeText={setReason} multiline />
               {withdrawalError ? <Text style={styles.formError}>{withdrawalError}</Text> : null}

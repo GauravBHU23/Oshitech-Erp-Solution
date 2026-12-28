@@ -13,8 +13,10 @@ import httpx
 
 from app.campus.payments import PaymentError, cashfree_request, verify_cashfree_webhook as _verify_cashfree_webhook
 from app.config import get_settings
+from app.core import phonepe
 
-__all__ =["PaymentError", "cashfree_enabled", "razorpay_enabled", "provider", "cashfree_mode",
+__all__ =["PaymentError", "phonepe_enabled", "gateway_enabled", "gateway_label", "GATEWAY_METHODS",
+           "create_phonepe_order", "fetch_phonepe_payment", "fetch_gateway_payment", "cashfree_enabled", "razorpay_enabled", "provider", "cashfree_mode",
            "create_cashfree_order", "fetch_cashfree_payment", "verify_cashfree_webhook",
            "check_cashfree_credentials", "create_order", "verify_signature"]
 
@@ -29,7 +31,29 @@ def razorpay_enabled() -> bool:
     return bool(settings.razorpay_key_id and settings.razorpay_key_secret)
 
 
+def phonepe_enabled() -> bool:
+    return phonepe.enabled()
+
+
+# Online gateways jinka order hum khud bana kar gateway se status poochte hain.
+GATEWAY_METHODS = ("phonepe", "cashfree")
+
+
+def gateway_enabled(method: str | None = None) -> bool:
+    if method == "phonepe":
+        return phonepe_enabled()
+    if method == "cashfree":
+        return cashfree_enabled()
+    return phonepe_enabled() or cashfree_enabled()
+
+
+def gateway_label(method: str) -> str:
+    return {"phonepe": "PhonePe", "cashfree": "Cashfree", "razorpay": "Razorpay"}.get(method, "the payment gateway")
+
+
 def provider() -> str | None:
+    if phonepe_enabled():
+        return "phonepe"
     if cashfree_enabled():
         return "cashfree"
     if razorpay_enabled():
@@ -48,6 +72,46 @@ def cashfree_mode() -> str:
 def _account() -> dict:
     settings = get_settings()
     return {"mode": cashfree_mode(), "app_id": settings.cashfree_app_id, "secret_key": settings.cashfree_secret_key}
+
+
+# ---------------------------------------------------------------- PhonePe
+
+
+async def create_phonepe_order(registration, exam, return_url: str) -> tuple[str, str]:
+    """Naya PhonePe order (har attempt ka alag merchantOrderId). Returns (order_id, redirect_url).
+    return_url me "{order_id}" ho to asli order id se badal diya jata hai."""
+    order_id = f"STRE_{re.sub(r'[^A-Za-z0-9]', '', registration.registration_no)}_{int(time.time())}"[:60]
+    try:
+        data = await phonepe.create_checkout(
+            order_id, phonepe.paise(registration.amount), return_url.replace("{order_id}", order_id),
+            message=f"{exam.title} fee - {registration.registration_no}",
+            udf={"udf1": registration.registration_no, "udf2": "stre"},
+        )
+    except phonepe.PhonePeError as exc:
+        raise PaymentError(str(exc), status=exc.status) from exc
+    return order_id, data["redirectUrl"]
+
+
+async def fetch_phonepe_payment(order_id: str) -> tuple[str, str, float]:
+    """Cashfree jaisa jawab: ('PAID' | 'ACTIVE' | 'FAILED', transaction_id, amount_rupees)."""
+    try:
+        order = await phonepe.order_status(order_id)
+    except phonepe.PhonePeError as exc:
+        raise PaymentError(str(exc), status=exc.status) from exc
+    if order is None:
+        return "ACTIVE", "", 0.0
+    state = order.get("state", "")
+    paid = phonepe.completed_payment(order)
+    if paid:
+        txn, amount_paise, _ = paid
+        return "PAID", txn, amount_paise / 100
+    return ("ACTIVE" if state == "PENDING" else state or "FAILED"), "", (order.get("amount") or 0) / 100
+
+
+async def fetch_gateway_payment(method: str, order_id: str) -> tuple[str, str, float]:
+    if method == "phonepe":
+        return await fetch_phonepe_payment(order_id)
+    return await fetch_cashfree_payment(order_id)
 
 
 # ---------------------------------------------------------------- Cashfree

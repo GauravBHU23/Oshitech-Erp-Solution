@@ -164,3 +164,47 @@ class ExamMonitoringRouteTests(unittest.TestCase):
         self.assertIn("/exam/report-issue/", candidate_paths)
         self.assertIn("/admin/online-monitor/", admin_paths)
         self.assertIn("/admin/online-monitor/{reg_id}/resolve/", admin_paths)
+
+
+class WarningTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.db = Mock(execute=AsyncMock(), commit=AsyncMock(), flush=AsyncMock())
+        now = datetime.now(exam_engine.IST)
+        self.reg = StreRegistration(id=uuid.uuid4(), exam_mode="online", status="paid")
+        self.session = StreExamSession(id=uuid.uuid4(), registration_id=self.reg.id, status="in_progress",
+                                       ends_at=now + timedelta(minutes=30), warnings=[], warning_count=0, auto_submit_reason="")
+
+    async def test_unknown_kind_and_not_started_are_rejected(self):
+        with self.assertRaises(ApiError):
+            await exam_engine.record_warning(self.db, self.reg, "dance")
+        self.session.status = "not_started"
+        self.db.execute.side_effect = [result(self.reg.id), result(self.session)]
+        with self.assertRaises(ApiError):
+            await exam_engine.record_warning(self.db, self.reg, "no_face")
+
+    async def test_duplicate_signal_counts_once(self):
+        self.db.execute.side_effect = [result(self.reg.id), result(self.session)] * 2
+        _, first = await exam_engine.record_warning(self.db, self.reg, "tab_switch")
+        _, second = await exam_engine.record_warning(self.db, self.reg, "fullscreen_exit")
+        self.assertEqual((first, second, self.session.warning_count), (True, False, 1))
+
+    async def test_sixth_warning_auto_submits(self):
+        old = (datetime.now(exam_engine.IST) - timedelta(minutes=1)).isoformat()
+        self.session.warnings = [{"kind": "tab_switch", "at": old}] * 5
+        self.session.warning_count = 5
+        self.db.execute.side_effect = [result(self.reg.id), result(self.session)]
+        with patch.object(exam_engine, "grade_and_submit", AsyncMock(return_value=self.session)) as submit:
+            _, counted = await exam_engine.record_warning(self.db, self.reg, "no_face")
+        self.assertTrue(counted)
+        self.assertEqual(self.session.warning_count, 6)
+        self.assertIn("suspicious", self.session.auto_submit_reason)
+        submit.assert_awaited_once_with(self.db, self.session, self.reg, auto=True)
+
+    async def test_fifth_warning_does_not_submit(self):
+        old = (datetime.now(exam_engine.IST) - timedelta(minutes=1)).isoformat()
+        self.session.warnings = [{"kind": "tab_switch", "at": old}] * 4
+        self.db.execute.side_effect = [result(self.reg.id), result(self.session)]
+        with patch.object(exam_engine, "grade_and_submit", AsyncMock()) as submit:
+            await exam_engine.record_warning(self.db, self.reg, "no_face")
+        self.assertEqual(self.session.warning_count, 5)
+        submit.assert_not_awaited()

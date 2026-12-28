@@ -22,6 +22,9 @@ MAX_IMAGE_DIMENSION = 4000  # pixels, either side
 User = get_user_model()
 
 
+
+TEACHER_CLASS_LEVELS = ["Nursery", "LKG", "UKG", *[f"Class {n}" for n in range(1, 13)]]
+
 class UserSerializer(serializers.ModelSerializer):
     profile_photo = serializers.SerializerMethodField()
 
@@ -239,6 +242,11 @@ class RegistrationRequestCreateSerializer(serializers.Serializer):
     previous_school = serializers.CharField(max_length=200, required=False, allow_blank=True)
     qualification_certificate = serializers.FileField(required=False, write_only=True)
     course_ids = serializers.ListField(child=serializers.UUIDField(), required=False, allow_empty=True)
+    # Courses typed or picked by name (standard school levels or the teacher's own), so a
+    # teacher can apply even when the school has not created any course yet.
+    course_names = serializers.ListField(child=serializers.CharField(max_length=100), required=False, allow_empty=True, max_length=20)
+    # Classes are common to every school (Nursery to Class 12), so a teacher never waits for the school to set anything up.
+    class_levels = serializers.ListField(child=serializers.ChoiceField(choices=TEACHER_CLASS_LEVELS), required=False, allow_empty=True, max_length=len(TEACHER_CLASS_LEVELS))
 
     def validate_qualification_certificate(self, value):
         if value.size > 3 * 1024 * 1024:
@@ -322,12 +330,21 @@ class RegistrationRequestCreateSerializer(serializers.Serializer):
             missing = [name for name in ("date_of_birth", "teaching_subjects", "permanent_address", "teaching_medium", "phone", "qualification", "experience", "gender", "caste_category", "state_code") if not attrs.get(name)]
             if missing:
                 raise serializers.ValidationError({name: "This field is required." for name in missing})
-            courses = Course.objects.filter(pk__in=attrs.get("course_ids", []), school=school, is_active=True)
-            if school and (not attrs.get("course_ids") or courses.count() != len(set(attrs["course_ids"]))):
-                raise serializers.ValidationError({"course_ids": "Select at least one active course from this school."})
-            if not school and attrs.get("course_ids"):
+            requested_ids = set(attrs.get("course_ids") or [])
+            if requested_ids and not school:
                 raise serializers.ValidationError({"course_ids": "Choose courses after your school is linked."})
-            details = {"qualification": attrs["qualification"].strip(), "experience": attrs["experience"], "gender": attrs["gender"], "caste_category": attrs["caste_category"], "state_code": attrs["state_code"], "course_ids": [str(course.pk) for course in courses], "course_names": [course.name for course in courses]}
+            courses = list(Course.objects.filter(pk__in=requested_ids, school=school, is_active=True)) if requested_ids else []
+            if len(courses) != len(requested_ids):
+                raise serializers.ValidationError({"course_ids": "Select active courses from this school."})
+            course_names = [course.name for course in courses]
+            for name in attrs.get("course_names") or []:
+                name = " ".join(name.split())
+                if name and name.casefold() not in {n.casefold() for n in course_names}:
+                    course_names.append(name)
+            class_levels = [level for level in TEACHER_CLASS_LEVELS if level in set(attrs.get("class_levels") or [])]
+            if school and not course_names and not class_levels:
+                raise serializers.ValidationError({"class_levels": "Select at least one class you can teach."})
+            details = {"qualification": attrs["qualification"].strip(), "experience": attrs["experience"], "gender": attrs["gender"], "caste_category": attrs["caste_category"], "state_code": attrs["state_code"], "course_ids": [str(course.pk) for course in courses], "course_names": course_names, "class_levels": class_levels}
             details.update(date_of_birth=attrs["date_of_birth"].isoformat(), teaching_subjects=attrs["teaching_subjects"])
             details.update(
                 teaching_medium=attrs["teaching_medium"], permanent_address=attrs["permanent_address"],

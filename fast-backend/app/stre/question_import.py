@@ -161,3 +161,15 @@ def template_file() -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def apply_overrides(rows, section="", class_band=""):
+    """Bulk upload into one section / class band: the admin's choice replaces the file's column."""
+    section = str(section or "").strip()
+    class_band = str(class_band or "").strip().lower()
+    for row in rows:
+        if section:
+            row["section"] = section
+        if class_band:
+            row["class_band"] = class_band
+    return rows

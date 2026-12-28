@@ -25,8 +25,10 @@ const CATEGORIES = [
 
 // Deployment ke hisaab se .env.local me set karein; khali ho to card nahi dikhta.
 const CONTACT = {
-  email: "admin@oshitech.in",
-  phone: process.env.NEXT_PUBLIC_CONTACT_PHONE ?? "",
+  email: "contact@oshitech.in",
+  support: "support@oshitech.in",
+  sales: "sales@oshitech.in",
+  phone: process.env.NEXT_PUBLIC_CONTACT_PHONE || "+91 83189 29166",
   address: "5th Floor, AIC BHU, Varanasi, Uttar Pradesh 221005",
   hours: process.env.NEXT_PUBLIC_CONTACT_HOURS ?? "Monday – Saturday, 9:00 AM – 5:00 PM",
 };
@@ -71,6 +73,8 @@ export default function ContactPage() {
   const cards = [
     CONTACT.phone && { icon: "bell", label: "Call us", value: CONTACT.phone, href: `tel:${CONTACT.phone.replace(/\s/g, "")}`, tone: "bg-indigo-50 text-indigo-700" },
     CONTACT.email && { icon: "external", label: "Email", value: CONTACT.email, href: `mailto:${CONTACT.email}`, tone: "bg-emerald-50 text-emerald-700" },
+    { icon: "key", label: "Account & login help", value: CONTACT.support, href: `mailto:${CONTACT.support}`, tone: "bg-rose-50 text-rose-700" },
+    { icon: "chart", label: "Sales & demo", value: CONTACT.sales, href: `mailto:${CONTACT.sales}`, tone: "bg-fuchsia-50 text-fuchsia-700" },
     { icon: "school", label: "Office", value: CONTACT.address, href: "", tone: "bg-sky-50 text-sky-700" },
     { icon: "school", label: "Residential address", value: "Seer Goverdhan Pur, BHU, Varanasi, Uttar Pradesh 221005", href: "", tone: "bg-violet-50 text-violet-700" },
     { icon: "clock", label: "Office hours", value: CONTACT.hours, href: "", tone: "bg-amber-50 text-amber-700" },

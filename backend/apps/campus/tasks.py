@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 @shared_task(ignore_result=True)
 def reconcile_school_fee_checkouts():
-    if not settings.SCHOOL_FEE_CASHFREE_ACCOUNTS:
+    if not settings.SCHOOL_FEE_CASHFREE_ACCOUNTS and not getattr(settings, "SCHOOL_FEE_PHONEPE_ACCOUNTS", None):
         return
     lock_key = "school-fee-checkout-reconciliation"
     token = uuid.uuid4().hex

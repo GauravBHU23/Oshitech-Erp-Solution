@@ -322,6 +322,24 @@ class SupportRequestApiTests(APITestCase):
         cache.clear()
         self.data = make_school("support")
 
+    def test_admin_can_delete_support_request_of_own_school_only(self):
+        from apps.core.models import AuditLog, SupportMessage
+
+        own = SupportRequest.objects.create(school=self.data["school"], email="a@example.com", category="question", subject="Own school", message="Question from my school.")
+        SupportMessage.objects.create(conversation=own, sender_type="visitor", sender_name="A", body="hello")
+        guest = SupportRequest.objects.create(email="g@example.com", category="contact", subject="Guest", message="Guest website enquiry.")
+        self.client.force_authenticate(self.data["admin"])
+
+        self.assertEqual(self.client.delete(f"/api/v1/support-requests/{guest.pk}/").status_code, 404)
+        self.assertTrue(SupportRequest.objects.filter(pk=guest.pk).exists())
+
+        response = self.client.delete(f"/api/v1/support-requests/{own.pk}/")
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(SupportRequest.objects.filter(pk=own.pk).exists())
+        self.assertFalse(SupportMessage.objects.filter(conversation_id=own.pk).exists())
+        log = AuditLog.objects.get(model="SupportRequest", object_id=str(own.pk), action="delete")
+        self.assertEqual(log.changes["subject"], "Own school")
+
     def test_guest_can_send_custom_erp_project_enquiry(self):
         from datetime import timedelta
 
@@ -730,6 +748,74 @@ class AuthTests(APITestCase):
             (teacher.gender, teacher.caste_category, teacher.state_code),
             ("F", "obc", "9"),
         )
+
+    def test_teacher_can_apply_with_course_names_when_school_has_no_courses(self):
+        from apps.accounts.testutils import registration_email_token
+        from apps.stre.security import make_test_captcha_fields
+        from apps.accounts.models import RegistrationRequest
+
+        Course.objects.filter(school=self.data["school"]).update(is_active=False)
+        fields = {
+            "school_id": str(self.data["school"].pk), "role": Role.TEACHER,
+            "email": "names-teacher@example.com", "email_token": registration_email_token("names-teacher@example.com"),
+            "password": PW, "first_name": "Asha", "last_name": "Verma", "phone": "9876543210",
+            "date_of_birth": "1995-04-15", "teaching_subjects": "Math", "teaching_medium": "Hindi",
+            "permanent_address": "Varanasi", "qualification": "B.Ed", "experience": "0",
+            "gender": "F", "caste_category": "general", "state_code": "9",
+        }
+        missing = self.client.post("/api/v1/auth/register/", {**fields, **make_test_captcha_fields()}, format="json")
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn("class_levels", missing.data)
+        response = self.client.post("/api/v1/auth/register/", {
+            **fields, "course_names": ["  Computer   Science ", "computer science"],
+            **make_test_captcha_fields(),
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        details = RegistrationRequest.objects.get(pk=response.data["id"]).details
+        self.assertEqual(details["course_ids"], [])
+        self.assertEqual(details["course_names"], ["Computer Science"])
+
+    def test_teacher_can_apply_with_class_levels_when_school_has_no_courses(self):
+        from apps.accounts.testutils import registration_email_token
+        from apps.stre.security import make_test_captcha_fields
+        from apps.accounts.models import RegistrationRequest
+
+        Course.objects.filter(school=self.data["school"]).update(is_active=False)
+        fields = {
+            "school_id": str(self.data["school"].pk), "role": Role.TEACHER,
+            "email": "classes-teacher@example.com", "email_token": registration_email_token("classes-teacher@example.com"),
+            "password": PW, "first_name": "Asha", "last_name": "Verma", "phone": "9876543210",
+            "date_of_birth": "1995-04-15", "teaching_subjects": "Math", "teaching_medium": "Hindi",
+            "permanent_address": "Varanasi", "qualification": "B.Ed", "experience": "0",
+            "gender": "F", "caste_category": "general", "state_code": "9",
+        }
+        response = self.client.post("/api/v1/auth/register/", {
+            **fields, "class_levels": ["Class 1", "UKG"],
+            **make_test_captcha_fields(),
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        details = RegistrationRequest.objects.get(pk=response.data["id"]).details
+        self.assertEqual(details["class_levels"], ["UKG", "Class 1"])
+        self.assertEqual(details["course_names"], [])
+
+    def test_teacher_registration_rejects_unknown_class_level(self):
+        from apps.accounts.testutils import registration_email_token
+        from apps.stre.security import make_test_captcha_fields
+
+        fields = {
+            "school_id": str(self.data["school"].pk), "role": Role.TEACHER,
+            "email": "badclass-teacher@example.com", "email_token": registration_email_token("badclass-teacher@example.com"),
+            "password": PW, "first_name": "Asha", "last_name": "Verma", "phone": "9876543210",
+            "date_of_birth": "1995-04-15", "teaching_subjects": "Math", "teaching_medium": "Hindi",
+            "permanent_address": "Varanasi", "qualification": "B.Ed", "experience": "0",
+            "gender": "F", "caste_category": "general", "state_code": "9",
+        }
+        response = self.client.post("/api/v1/auth/register/", {
+            **fields, "class_levels": ["Class 99"],
+            **make_test_captcha_fields(),
+        }, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("class_levels", response.data)
 
     def test_teacher_can_apply_with_unlisted_school(self):
         from apps.accounts.testutils import registration_email_token

@@ -9,8 +9,9 @@ import Modal from "@/components/Modal";
 import Spinner from "@/components/Spinner";
 import StreCaptcha, { type CaptchaValue } from "@/components/StreCaptcha";
 import TurnstileWidget from "@/components/TurnstileWidget";
+import { imageErrorMessage, shrinkPhoto } from "@/lib/image";
 
-type Testimonial = { id: string; name: string; designation: string; rating: number; message: string; created_at: string };
+type Testimonial = { id: string; name: string; designation: string; rating: number; message: string; photo_url?: string | null; created_at: string };
 type FeedbackList = { count: number; average: number | null; results: Testimonial[] };
 
 function Stars({ value, size = 14 }: { value: number; size?: number }) {
@@ -27,7 +28,7 @@ function TestimonialCard({ item }: { item: Testimonial }) {
     {long && <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1 self-start text-xs font-semibold text-indigo-600 hover:underline">{expanded ? "Show less" : "Read more"}</button>}
     <span className="flex-1" />
     <div className="mt-4 flex items-center gap-3 border-t border-slate-100 pt-4">
-      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 text-sm font-semibold text-white">{item.name.slice(0, 1).toUpperCase()}</span>
+      <span className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-full border border-indigo-100 bg-gradient-to-br from-indigo-500 to-violet-500 text-sm font-semibold text-white shadow-sm">{item.photo_url ? <img src={item.photo_url} alt={`${item.name} photo`} loading="lazy" className="h-full w-full object-cover" /> : item.name.slice(0, 1).toUpperCase()}</span>
       <div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-900">{item.name}</p>{item.designation && <p className="truncate text-xs text-slate-500">{item.designation}</p>}</div>
     </div>
   </article>;
@@ -40,11 +41,27 @@ function FeedbackForm({ onDone }: { onDone: (item: Testimonial) => void }) {
   const [rating, setRating] = useState(0);
   const [hover, setHover] = useState(0);
   const [message, setMessage] = useState("");
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState("");
   const [captcha, setCaptcha] = useState<CaptchaValue>({ captcha_id: "", captcha: "" });
   const [turnstileToken, setTurnstileToken] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => () => { if (photoPreview) URL.revokeObjectURL(photoPreview); }, [photoPreview]);
+
+  const choosePhoto = async (file?: File) => {
+    if (!file) return;
+    try {
+      const resized = await shrinkPhoto(file);
+      setPhoto(resized);
+      setPhotoPreview((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(resized); });
+      setError("");
+    } catch (err) {
+      setError(imageErrorMessage(err));
+    }
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -56,7 +73,16 @@ function FeedbackForm({ onDone }: { onDone: (item: Testimonial) => void }) {
     if (!user && !turnstileToken) return setError("Please complete the verification check.");
     setSaving(true);
     try {
-      const item = await api<Testimonial>("/website-feedback/", { method: "POST", body: { name, designation, rating, message, ...captcha, turnstile_token: turnstileToken } });
+      const body = new FormData();
+      body.append("name", name.trim());
+      body.append("designation", designation.trim());
+      body.append("rating", String(rating));
+      body.append("message", message.trim());
+      body.append("captcha_id", captcha.captcha_id);
+      body.append("captcha", captcha.captcha);
+      body.append("turnstile_token", turnstileToken);
+      if (photo) body.append("photo", photo);
+      const item = await api<Testimonial>("/website-feedback/", { method: "POST", body });
       toast.success("Thank you! Your feedback is now live.");
       onDone(item);
     } catch (err) {
@@ -82,9 +108,18 @@ function FeedbackForm({ onDone }: { onDone: (item: Testimonial) => void }) {
       <label className="block text-sm font-medium text-slate-700">You are <span className="font-normal text-slate-400">(optional)</span><input className="input mt-1" value={designation} onChange={(e) => setDesignation(e.target.value)} maxLength={100} placeholder="e.g. Parent, Varanasi" /></label>
     </div>
     <label className="block text-sm font-medium text-slate-700">Your feedback<textarea className="input mt-1 min-h-[110px]" value={message} onChange={(e) => setMessage(e.target.value)} maxLength={600} placeholder="What did you like? What can we improve?" required /><span className="mt-1 block text-right text-[11px] font-normal text-slate-400">{message.length}/600</span></label>
+    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+      <label className="flex cursor-pointer items-center gap-3 text-sm font-medium text-slate-700">
+        <span className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full border border-indigo-100 bg-white text-indigo-600">{photoPreview ? <img src={photoPreview} alt="Selected photo preview" className="h-full w-full object-cover" /> : <Icon name="student" size={18} />}</span>
+        <span className="min-w-0 flex-1"><span className="block">Add your photo <span className="font-normal text-slate-400">(optional)</span></span><span className="mt-0.5 block text-xs font-normal text-slate-500">A clear face photo makes your testimonial more personal.</span></span>
+        <span className="rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700">{photo ? "Change" : "Choose photo"}</span>
+        <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={(event) => { const file = event.target.files?.[0]; event.currentTarget.value = ""; void choosePhoto(file); }} />
+      </label>
+      {photo && <button type="button" className="ml-[52px] mt-2 text-xs font-semibold text-red-600 hover:underline" onClick={() => { setPhoto(null); setPhotoPreview((old) => { if (old) URL.revokeObjectURL(old); return ""; }); }}>Remove photo</button>}
+    </div>
     {!user && <StreCaptcha value={captcha} onChange={setCaptcha} reloadKey={reloadKey} />}
     {!user && <TurnstileWidget token={turnstileToken} onChange={setTurnstileToken} reloadKey={reloadKey} />}
-    <p className="text-xs text-slate-500">Your name, rating and feedback will be shown publicly on this website.</p>
+    <p className="text-xs text-slate-500">Your name, rating and feedback will be shown publicly. Your photo appears with your review if you add one.</p>
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
     <button type="submit" disabled={saving} className="btn-primary w-full !py-3">{saving ? <><Spinner className="mr-2" />Sending…</> : <>Submit feedback<Icon name="arrow" size={16} className="ml-2" /></>}</button>
   </form>;

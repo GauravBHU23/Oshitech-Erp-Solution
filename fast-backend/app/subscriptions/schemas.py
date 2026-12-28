@@ -43,8 +43,10 @@ class PublicCheckoutIn(CheckoutIn):
 
 
 class CheckoutOut(BaseModel):
+    provider: str = "cashfree"
     checkout_id: str
     subscription_id: str
-    subscription_session_id: str
-    mode: str
+    subscription_session_id: str | None = None
+    mode: str | None = None
+    redirect_url: str | None = None
     plan: str

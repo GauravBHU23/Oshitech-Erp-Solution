@@ -8,6 +8,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.core import phonepe
 from apps.core.roles import Role
 from apps.stre.payments import PaymentError, verify_cashfree_webhook
 
@@ -98,3 +99,30 @@ class FeeCashfreeWebhookView(APIView):
         if result["status"] != "paid":
             raise PaymentUnavailable()
         return Response({"detail": "Payment verified."})
+
+
+class FeePhonePeWebhookView(APIView):
+    """School ke apne PhonePe merchant ka webhook. Authorization = SHA256(username:password) us school ke
+    account ka; payload par bharosa nahi, order status API se confirm."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = []
+
+    def post(self, request):
+        try:
+            payload = json.loads(request.body)
+            order_id = (payload.get("payload") or {}).get("merchantOrderId")
+            if not isinstance(order_id, str) or not re.fullmatch(r"fee_[0-9a-f]{32}", order_id):
+                return Response({"detail": "Ignored."})
+        except (AttributeError, TypeError, ValueError):
+            raise ValidationError("Invalid webhook body.") from None
+        checkout = FeeCheckout.objects.select_related("invoice").filter(pk=order_id[4:]).first()
+        if checkout is None:
+            return Response({"detail": "Ignored."})
+        account = merchant_account(checkout.invoice.school_id)
+        if account is None or account.get("provider") != "phonepe":
+            raise PaymentUnavailable()
+        if not phonepe.verify_webhook(request.headers.get("Authorization", ""), account=account):
+            raise PermissionDenied("Invalid webhook signature.")
+        result = payment_status(checkout, account, request)
+        return Response({"detail": "Payment verified." if result["status"] == "paid" else "Recorded."})

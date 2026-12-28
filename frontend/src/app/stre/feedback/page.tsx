@@ -38,6 +38,7 @@ export default function StreFeedbackPage() {
   const [comments, setComments] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
+  const [invalid, setInvalid] = useState(false);
 
   useEffect(() => {
     const hashParams = new URLSearchParams(window.location.hash.slice(1));
@@ -53,7 +54,13 @@ export default function StreFeedbackPage() {
         const data = await api<{ already_submitted: boolean }>(`/stre/exam/feedback/?token=${encodeURIComponent(token)}`, { silent: true });
         setAlreadySubmitted(data.already_submitted);
       } catch (err) {
-        setError(err instanceof ApiError ? err.message : "Could not load this feedback form.");
+        // A link whose registration was removed (or a mistyped link): show a clear message, not the form.
+        if (err instanceof ApiError && err.status === 404) {
+          setInvalid(true);
+          setError("This feedback link is no longer valid. The registration it belongs to is not available any more. If you think this is a mistake, contact the STRE exam cell.");
+        } else {
+          setError(err instanceof ApiError ? err.message : "Could not load this feedback form.");
+        }
       } finally {
         setLoading(false);
       }
@@ -78,13 +85,14 @@ export default function StreFeedbackPage() {
     return <><SiteHeader /><main className="grid min-h-[70vh] place-items-center bg-[#f6f7fb] px-4"><p className="text-sm text-slate-500"><Spinner className="mr-2" />Loading…</p></main><MarketingFooter /></>;
   }
 
-  if (error && !token) {
+  if (error && (!token || invalid)) {
     return (
       <><SiteHeader /><main className="grid min-h-[70vh] place-items-center bg-[#f6f7fb] p-4 sm:p-6">
         <div className="w-full max-w-md overflow-hidden rounded-[28px] border border-red-200 bg-white p-6 text-center shadow-xl shadow-slate-200/70 sm:p-8">
           <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-red-100 text-red-600"><Icon name="close" size={22} strokeWidth={2.2} /></span>
-          <p className="mt-4 text-sm text-red-700">{error}</p>
-          <Link href="/stre/status" className="btn-primary mt-4 inline-flex w-full sm:w-auto">Go to status page</Link>
+          <h1 className="mt-4 text-lg font-semibold text-slate-900">Link not valid</h1>
+          <p className="mt-2 text-sm leading-6 text-slate-600">{error}</p>
+          <Link href="/stre" className="btn-primary mt-5 inline-flex w-full sm:w-auto">Go to the STRE exam page</Link>
         </div>
       </main><MarketingFooter /></>
     );

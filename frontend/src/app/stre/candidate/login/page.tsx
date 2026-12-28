@@ -68,7 +68,7 @@ export default function StreCandidateLoginPage() {
     if (!registrationNo.trim()) e.registration_no = "Enter your registration number.";
     if (!/^\d{8}$/.test(password.trim())) e.password = "Enter your date of birth as 8 digits, DDMMYYYY.";
     if (captcha.captcha.length !== 5) e.captcha = "Type the 5 characters shown in the image.";
-    else if (!turnstileToken) e.captcha = "Please complete the verification check.";
+    else if (!turnstileToken) e.captcha = "Tick “Verify you are human” below the image, then sign in.";
     setErrors(e);
     if (Object.keys(e).length) return;
     setBusy(true);
@@ -93,8 +93,13 @@ export default function StreCandidateLoginPage() {
         setReloadKey((k) => k + 1);
         return;
       }
-      const msg = err instanceof ApiError ? err.message.replace(/^captcha:\s*/, "") : "Could not sign in. Please try again.";
-      if (err instanceof ApiError && /captcha/i.test(err.message)) setErrors((x) => ({ ...x, captcha: msg }));
+      const isCaptcha = err instanceof ApiError && /captcha|verification/i.test(err.message);
+      // One generic message for unknown or wrong details, so it never reveals which part was wrong.
+      const msg = isCaptcha ? "The security check expired. Type the new letters, tick “Verify you are human”, and sign in again."
+        : err instanceof ApiError && err.status === 401 ? "We could not find a registration with these details. Check your registration number and date of birth (DDMMYYYY), then try again."
+        : err instanceof ApiError && err.status !== 0 && err.status < 500 ? err.message
+        : "Could not sign in right now. Check your internet connection and try again.";
+      if (isCaptcha) setErrors((x) => ({ ...x, captcha: msg }));
       setError(msg);
       setReloadKey((k) => k + 1);
     } finally {

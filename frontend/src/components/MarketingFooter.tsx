@@ -25,7 +25,7 @@ function useSiteUpdatedLabel() {
 const FOOTER_COLUMNS: [string, [string, string][]][] = [
   ["Explore", [["About Us", "/about"], ["Education ERP", "/education-erp"], ["Modules", "/modules"], ["Custom ERP project", "/custom-erp"],["Notice Board", "/notices"], ["Web Team", "/web-team"], ["Contact us", "/contact"]]],
   ["Portal login", [["Student Portal", "/login/student"], ["Teacher Portal", "/login/teacher"], ["Parent Portal", "/login/parent"], ["School Admin Portal", "/login/school-admin"], ["All portals", "/login"]]],
-  ["Register", [["Student Registration", "/register/student"], ["Teacher Application", "/register/teacher"], ["STRE Exam Registration", "/stre"], ["Check STRE Status", "/stre/status"]]],
+  ["Register", [["Student Registration", "/register/student"], ["Teacher Application", "/register/teacher"], ["STRE Exam Registration", "/stre"], ["Check STRE Status", "/stre/status"], ["Verify STRE Certificate", "/stre/verify-certificate"]]],
 ];
 
 export default function MarketingFooter() {

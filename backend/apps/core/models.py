@@ -118,6 +118,7 @@ class WebsiteFeedback(BaseModel):
     designation = models.CharField(max_length=100, blank=True)  # e.g. "Parent, Varanasi"
     rating = models.PositiveSmallIntegerField()
     message = models.TextField(max_length=600)
+    photo = models.ImageField(upload_to="website-feedback/", blank=True)
     is_published = models.BooleanField(default=True)
 
     class Meta:

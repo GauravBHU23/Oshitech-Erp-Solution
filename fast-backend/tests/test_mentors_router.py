@@ -60,5 +60,12 @@ class MentorRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((mentor.name, mentor.is_published), ("Kept", False))
 
     def test_routes_registered(self):
-        paths = set(app.openapi()["paths"])
+        schema = app.openapi()
+        paths = set(schema["paths"])
         self.assertTrue({"/api/v1/mentors/", "/api/v1/mentors/{mentor_id}/photo/", "/api/v1/manage/mentors/", "/api/v1/manage/mentors/{mentor_id}/"} <= paths)
+        operation_ids = [
+            schema["paths"][path][method]["operationId"]
+            for path in ("/api/v1/manage/mentors/{mentor_id}/", "/api/v1/manage/web-team/{member_id}/")
+            for method in ("patch", "put")
+        ]
+        self.assertEqual(len(operation_ids), len(set(operation_ids)))

@@ -49,6 +49,9 @@ from app.schools.models import School
 from app.students.models import Student
 from app.teachers.models import Teacher
 
+
+TEACHER_CLASS_LEVELS = ["Nursery", "LKG", "UKG", *[f"Class {n}" for n in range(1, 13)]]
+
 router = APIRouter(tags=["accounts-registration"])
 
 REGISTRATION_EMAIL_TOKEN_SALT = "portal-registration-email-verified"
@@ -216,6 +219,8 @@ async def register(
     qualification: str = Form(""),
     experience: str = Form(""),
     course_ids: str = Form(""),  # comma-separated UUIDs (multipart form has no native list)
+    course_names: str = Form(""),  # newline-separated names; also accepts course_names[i] form keys
+    class_levels: str = Form(""),  # newline-separated classes; also accepts class_levels[i] form keys
     profile_photo: UploadFile | None = File(None),
     db: AsyncSession = Depends(get_db_session),
 ):
@@ -326,11 +331,31 @@ async def register(
         missing = [name for name in TEACHER_REQUIRED_FIELDS if not str(required_values.get(name) or "").strip()]
         if missing:
             raise ApiError(status.HTTP_400_BAD_REQUEST, {name: ["This field is required."] for name in missing})
+        if requested_course_ids and not school:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"course_ids": ["Choose courses after your school is linked."]})
         courses = []
-        if requested_course_ids and school:
+        if requested_course_ids:
             courses = (await db.execute(select(Course).where(Course.id.in_(requested_course_ids), Course.school_id == school.id, Course.is_active.is_(True)))).scalars().all()
-        if (school and not requested_course_ids) or len(courses) != len(set(requested_course_ids)):
-            raise ApiError(status.HTTP_400_BAD_REQUEST, {"course_ids": ["Select at least one active course from this school."]})
+        if len(courses) != len(set(requested_course_ids)):
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"course_ids": ["Select active courses from this school."]})
+        # Courses picked or typed by name (standard school levels or the teacher's own), so a
+        # teacher can apply even when the school has not created any course yet.
+        typed_names = course_names.split("\n") if course_names else [str(v) for k, v in form.multi_items() if k.startswith("course_names[") and k.endswith("]")]
+        if len(typed_names) > 20 or any(len(n) > 100 for n in typed_names):
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"course_names": ["Add up to 20 courses, each up to 100 characters."]})
+        all_course_names = [c.name for c in courses]
+        for name in typed_names:
+            name = " ".join(name.split())
+            if name and name.casefold() not in {n.casefold() for n in all_course_names}:
+                all_course_names.append(name)
+        # Classes are common to every school (Nursery to Class 12), so a teacher never waits for the school.
+        picked_classes = class_levels.split("\n") if class_levels else [str(v) for k, v in form.multi_items() if k.startswith("class_levels[") and k.endswith("]")]
+        picked_classes = [c.strip() for c in picked_classes if c.strip()]
+        if any(c not in TEACHER_CLASS_LEVELS for c in picked_classes):
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"class_levels": ["Select classes from the list."]})
+        all_class_levels = [c for c in TEACHER_CLASS_LEVELS if c in set(picked_classes)]
+        if school and not all_course_names and not all_class_levels:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"class_levels": ["Select at least one class you can teach."]})
         try:
             phone = normalize_mobile(phone)
         except ValueError as exc:
@@ -347,7 +372,8 @@ async def register(
             "previous_school": previous_school.strip(), "has_qualification_certificate": certificate is not None,
             "qualification": qualification.strip(), "experience": experience, "gender": gender,
             "caste_category": caste_category, "state_code": state_code,
-            "course_ids": [str(c.id) for c in courses], "course_names": [c.name for c in courses],
+            "course_ids": [str(c.id) for c in courses], "course_names": all_course_names,
+            "class_levels": all_class_levels,
         }
 
     photo_path = ""

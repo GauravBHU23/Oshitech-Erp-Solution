@@ -14,11 +14,16 @@ ABSENT_WORDS = {"ab", "absent", "a", "abs"}
 
 
 async def candidates(db: AsyncSession, exam: StreExam) -> list[StreRegistration]:
-    """Jinke admit card issue hue — wahi exam me baithe."""
+    """Jinke admit card issue hue, ya jinhone online exam diya — wahi exam me baithe."""
+    from sqlalchemy import or_
+
+    from app.stre.models import StreExamSession
+
+    took_online = select(StreExamSession.registration_id).where(StreExamSession.registration_id == StreRegistration.id).exists()
     return (await db.execute(
         select(StreRegistration).where(
             StreRegistration.exam_id == exam.id,
-            StreRegistration.status == StreRegistration.Status.ADMIT_CARD_ISSUED,
+            or_(StreRegistration.status == StreRegistration.Status.ADMIT_CARD_ISSUED, took_online),
             StreRegistration.roll_no != "",
         ).order_by(StreRegistration.roll_no)
     )).scalars().all()
@@ -28,20 +33,29 @@ async def recompute_ranks(db: AsyncSession, exam: StreExam) -> None:
     """Competition ranking: 95, 90, 90, 85 -> 1, 2, 2, 4. Absent / bina marks = rank nahi.
     Percentile = jitne % candidates is candidate ke marks ke barabar ya usse kam score kiye
     (ties ko aadha-aadha baant kar) — standard competitive-exam definition (JEE/CAT style)."""
+    from app.stre.exam_engine import class_band_for_level
+
     results = (await db.execute(select(StreResult).where(StreResult.exam_id == exam.id))).scalars().all()
-    scored = sorted((r for r in results if not r.is_absent and r.marks is not None), key=lambda r: r.marks, reverse=True)
-    total = len(scored)
+    levels = dict((await db.execute(select(StreRegistration.id, StreRegistration.class_level).where(StreRegistration.exam_id == exam.id))).all())
+    # Each class band writes a different paper, so ranks and percentiles are counted per band.
+    bands: dict = {}
+    for r in results:
+        if not r.is_absent and r.marks is not None:
+            bands.setdefault(class_band_for_level(levels.get(r.registration_id, "")), []).append(r)
     ranks: dict = {}
     percentiles: dict = {}
-    prev, rank = None, 0
-    for position, r in enumerate(scored, start=1):
-        if r.marks != prev:
-            rank, prev = position, r.marks
-        ranks[r.id] = rank
-    for r in scored:
-        below = sum(1 for other in scored if other.marks < r.marks)
-        equal = sum(1 for other in scored if other.marks == r.marks)
-        percentiles[r.id] = round((below + Decimal(equal) / 2) / total * 100, 2) if total else None
+    for group in bands.values():
+        scored = sorted(group, key=lambda r: r.marks, reverse=True)
+        total = len(scored)
+        prev, rank = None, 0
+        for position, r in enumerate(scored, start=1):
+            if r.marks != prev:
+                rank, prev = position, r.marks
+            ranks[r.id] = rank
+        for r in scored:
+            below = sum(1 for other in scored if other.marks < r.marks)
+            equal = sum(1 for other in scored if other.marks == r.marks)
+            percentiles[r.id] = round((below + Decimal(equal) / 2) / total * 100, 2) if total else None
     for r in results:
         new_rank = ranks.get(r.id)
         new_percentile = percentiles.get(r.id)
@@ -115,6 +129,15 @@ async def apply_rows(db: AsyncSession, exam: StreExam, rows: list[dict]) -> tupl
     return len(clean), []
 
 
+BAND_LABELS = {"3-5": "Classes 3–5", "6-8": "Classes 6–8", "9-12": "Classes 9–12", "higher": "Graduation / PG"}
+
+
+def band_label(class_level) -> str:
+    from app.stre.exam_engine import class_band_for_level
+
+    return BAND_LABELS.get(class_band_for_level(class_level), "")
+
+
 def result_payload(result: StreResult, reg: StreRegistration, exam: StreExam, candidate_count: int, *, full: bool = True) -> dict:
     data = {
         "roll_no": reg.roll_no, "registration_no": reg.registration_no, "full_name": reg.full_name,
@@ -126,6 +149,7 @@ def result_payload(result: StreResult, reg: StreRegistration, exam: StreExam, ca
         "unanswered_answers": result.unanswered_answers,
         "accuracy": None if result.accuracy is None else float(result.accuracy),
         "candidates": candidate_count,
+        "class_band": band_label(reg.class_level),
     }
     if full:
         award = result.award(exam)

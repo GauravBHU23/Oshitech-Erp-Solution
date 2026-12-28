@@ -75,7 +75,7 @@ export default function ParentAppointmentsScreen() {
           <View style={shellStyles.card}>
             <Text style={styles.formLabel}>Request a meeting</Text>
             {state.data.teachers.length === 0 ? (
-              <EmptyText>No teachers are assigned to your children's classes yet.</EmptyText>
+              <EmptyText>No teachers are assigned to your children&apos;s classes yet.</EmptyText>
             ) : (
               <View style={styles.chipRow}>
                 {state.data.teachers.map((teacher) => (

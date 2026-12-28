@@ -129,7 +129,8 @@ def _when_text(moment):
 
 def _send_email(user, subject, text_lines, html):
     text = "\n\n".join([*text_lines, "— Oshitech Education ERP"])
-    message = EmailMultiAlternatives(subject, text, getattr(settings, "DEFAULT_FROM_EMAIL", None), [user.email])
+    message = EmailMultiAlternatives(subject, text, getattr(settings, "NOREPLY_FROM_EMAIL", None) or getattr(settings, "DEFAULT_FROM_EMAIL", None), [user.email],
+                                     reply_to=[r for r in [getattr(settings, "NOREPLY_REPLY_TO", "")] if r])
     message.attach_alternative(html, "text/html")
     try:
         message.send(fail_silently=False)
@@ -234,10 +235,10 @@ def start_challenge(request, user):
 
 
 def record_signin(request, user):
-    """Save the sign-in, return the previous one (for "last signed in") and email the alert."""
+    """Save the sign-in and return the previous one (for "last signed in"). No alert email:
+    every admin sign-in already needs the emailed OTP, and the history is shown in the portal."""
     previous = AdminLoginRecord.objects.filter(user=user).first()
     record = AdminLoginRecord.objects.create(user=user, **describe_request(request))
-    send_signin_alert(user, record)
     return record, previous
 
 

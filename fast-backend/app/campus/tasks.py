@@ -27,7 +27,8 @@ async def reconcile_school_fee_checkouts(db: AsyncSession) -> None:
     On success the lock just expires naturally after 120s; only deleted early on
     exception so a failed pass can retry immediately instead of waiting out the
     full window — same convention as app/stre/public_router.py's auto_sync_payments."""
-    if get_settings().school_fee_cashfree_accounts in ("", "{}"):
+    settings = get_settings()
+    if settings.school_fee_cashfree_accounts in ("", "{}") and not settings.school_fee_phonepe_accounts_dict:
         return
     redis = get_redis()
     if not await redis.set(RECONCILE_LOCK_KEY, b"1", nx=True, ex=120):

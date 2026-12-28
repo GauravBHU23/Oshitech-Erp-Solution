@@ -37,6 +37,8 @@ export default function StreRegistrationsPage() {
   const [selected, setSelected] = useState<Row | null>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState("");
+  const [paying, setPaying] = useState<Row | null>(null);
+  const [payForm, setPayForm] = useState({ method: "cash", reference: "", issue_admit_card: true });
 
   useEffect(() => {
     api<Paginated<Row>>("/stre/admin/exams/?page_size=200").then((d) => { setExams(d.results); if (d.results[0]) setExam(d.results[0].id); }).catch(() => {});
@@ -75,7 +77,7 @@ export default function StreRegistrationsPage() {
   }, [params, page]);
 
   useEffect(() => { lastTotal.current = null; void load(); }, [load]);
-  // Har minute apne aap refresh (server har 2 minute Cashfree se payments khud confirm karta hai)
+  // Har minute apne aap refresh (server har 2 minute PhonePe / Cashfree se payments khud confirm karta hai)
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible" && !busy && !editing) void load(true);
@@ -186,11 +188,12 @@ export default function StreRegistrationsPage() {
     <div className="flex flex-wrap justify-end gap-1.5">
       <button className="resource-action-btn" onClick={() => { setEditing(false); setSelected(r); }}>View</button>
       {r.status !== "cancelled" && <button className="resource-action-btn" onClick={() => { setSelected(r); setEditing(true); }}>Edit</button>}
-      {r.status === "payment_pending" && r.payment_method === "cashfree" && r.gateway_order_id && (
+      {r.status !== "cancelled" && <button className="resource-action-btn" disabled={!!busy} title="Move this candidate between the exam centre and the online exam" onClick={() => { const to = r.exam_mode === "online" ? "offline" : "online"; void run(`mode-${r.id}`, async () => { await act(r, "change-mode", { exam_mode: to }); return `${r.registration_no} will now take the exam ${to === "online" ? "online" : "at the exam centre"}.`; }, `Change ${r.full_name}'s exam mode to ${to === "online" ? "ONLINE" : "OFFLINE (exam centre)"}?`); }}>{busy === `mode-${r.id}` ? <Spinner /> : r.exam_mode === "online" ? "Make offline" : "Make online"}</button>}
+      {r.status === "payment_pending" && (r.payment_method === "phonepe" || r.payment_method === "cashfree") && r.gateway_order_id && (
         <button className="resource-action-btn" disabled={!!busy} onClick={() => run(`check-${r.id}`, async () => { const u = await act(r, "check-payment"); return String(u.message || "Payment confirmed."); })}>{busy === `check-${r.id}` ? <Spinner /> : "Check payment"}</button>
       )}
       {(r.status === "payment_pending" || r.status === "payment_submitted") && (
-        <button className="resource-action-btn resource-action-btn--primary" disabled={!!busy} onClick={() => run(`paid-${r.id}`, async () => { const u = await act(r, "mark-paid", { reference: r.payment_reference }); return `Payment verified for ${r.registration_no}. Roll number assigned; admit card is not issued automatically.`; }, `Mark fee as received for ${r.full_name}?${r.payment_reference ? `\nTransaction ID: ${r.payment_reference}` : ""}`)}>Verify payment</button>
+        <button className="resource-action-btn resource-action-btn--primary" disabled={!!busy} onClick={() => { setPayForm({ method: r.status === "payment_submitted" ? "upi" : "cash", reference: String(r.payment_reference || ""), issue_admit_card: true }); setPaying(r); }}>{r.status === "payment_submitted" ? "Verify payment" : "Record payment"}</button>
       )}
       {r.status === "paid" && (
         <button className="resource-action-btn resource-action-btn--primary" disabled={!!busy} onClick={() => run(`issue-${r.id}`, async () => { const u = await act(r, "issue-admit-card", { send: true }); return u.email_sent ? `Admit card ${u.roll_no} issued and emailed.` : `Admit card ${u.roll_no} issued (email could not be sent).`; })}>Issue admit card</button>
@@ -214,7 +217,7 @@ export default function StreRegistrationsPage() {
         </div>
         <div className="flex flex-wrap gap-2">
         {stats?.auto_sync && (
-          <span className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800" title="Paid Cashfree payments are confirmed automatically every 2 minutes. This page refreshes itself every minute.">
+          <span className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800" title="Paid online (PhonePe) payments are confirmed automatically every 2 minutes. This page refreshes itself every minute.">
             <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
             Auto payment check ON{stats.last_payment_check ? ` · last ${new Date(stats.last_payment_check).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}` : ""}
           </span>
@@ -334,7 +337,7 @@ export default function StreRegistrationsPage() {
                 <td className="px-4 py-3 text-xs"><span className="block break-all text-slate-700">{r.email}</span><span className="text-slate-500">{r.mobile}</span></td>
                 <td className="px-4 py-3 text-xs text-slate-700">{r.subject}</td>
                 <td className="px-4 py-3 text-xs"><span className="block font-semibold text-slate-800">₹{Number(r.amount).toLocaleString("en-IN")}</span><span className="font-mono text-slate-500">{r.payment_reference || r.razorpay_payment_id || r.payment_method || "—"}</span></td>
-                <td className="px-4 py-3"><span className={`status-pill status-pill--${STRE_STATUS_TONE[r.status] ?? "slate"}`}>{r.status_label}</span></td>
+                <td className="px-4 py-3"><span className={`status-pill status-pill--${STRE_STATUS_TONE[r.status] ?? "slate"}`}>{r.status_label}</span><span className="mt-1 block text-[11px] font-medium text-slate-500">{r.exam_mode === "online" ? "Online exam" : r.status === "payment_pending" ? "Offline · pay in cash" : "Offline exam"}</span></td>
                 <td className="px-4 py-3">{rowActions(r)}</td>
               </tr>
             ))}
@@ -372,6 +375,33 @@ export default function StreRegistrationsPage() {
             {busy === "clear-exam" ? <Spinner /> : "Clear all exam data"}
           </button>
         </section>
+      )}
+
+      {paying && (
+        <Modal title={`Record fee · ${paying.full_name} · ${paying.registration_no}`} onClose={() => setPaying(null)}>
+          <form className="space-y-4" onSubmit={(event) => {
+            event.preventDefault();
+            const reg = paying;
+            setPaying(null);
+            void run(`paid-${reg.id}`, async () => {
+              const u = await act(reg, "mark-paid", payForm);
+              if (!payForm.issue_admit_card) return `Fee recorded for ${reg.registration_no}. Roll number ${u.roll_no} assigned.`;
+              return u.email_sent ? `Fee recorded. Admit card ${u.roll_no} issued and emailed.` : `Fee recorded. Admit card ${u.roll_no} issued (email could not be sent).`;
+            });
+          }}>
+            <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700">Amount: <b>₹{Number(paying.amount).toLocaleString("en-IN")}</b> · Exam mode: <b>{paying.exam_mode === "online" ? "Online" : "Offline (exam centre)"}</b></p>
+            <label className="block text-xs font-semibold text-slate-800">How was the fee paid?
+              <select className="input mt-1.5" value={payForm.method} onChange={(e) => setPayForm((f) => ({ ...f, method: e.target.value }))}>
+                <option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank transfer</option><option value="cheque">Cheque / DD</option><option value="other">Other</option>
+              </select>
+            </label>
+            <label className="block text-xs font-semibold text-slate-800">Receipt / transaction number <span className="font-normal text-slate-500">(optional)</span>
+              <input className="input mt-1.5" maxLength={100} value={payForm.reference} onChange={(e) => setPayForm((f) => ({ ...f, reference: e.target.value }))} placeholder={payForm.method === "cash" ? "Cash receipt number" : "UTR / transaction ID"} />
+            </label>
+            <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm text-slate-700"><input type="checkbox" className="mt-1 h-4 w-4 accent-indigo-600" checked={payForm.issue_admit_card} onChange={(e) => setPayForm((f) => ({ ...f, issue_admit_card: e.target.checked }))} /><span>Issue the admit card now and email it to the candidate</span></label>
+            <div className="flex justify-end gap-2"><button type="button" className="btn-ghost" onClick={() => setPaying(null)}>Cancel</button><button className="btn-primary">Mark as paid</button></div>
+          </form>
+        </Modal>
       )}
 
       {selected && (

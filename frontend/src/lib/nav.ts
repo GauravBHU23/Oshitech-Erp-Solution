@@ -127,7 +127,7 @@ export function navFor(role: Role): NavItem[] {
     case "exam_controller":
       return [dash, m("exams", "Exams"), m("schedules", "Exam Schedule"), cards, m("results", "Review Marks"), marksEntry, reportCards, m("students", "Students"), idCards, notices, weekly, leaves, profile, passwordReset];
     case "stre_admin":
-      return [dash, { href: "/stre-admin/registrations", label: "STRE Registrations" }, { href: "/stre-admin/attendance", label: "Exam Attendance" }, { href: "/stre-admin/online-monitor", label: "Online Exam Monitor" }, { href: "/stre-admin/results", label: "Results & Merit" }, { href: "/stre-admin/feedback", label: "Exam Feedback" }, { href: "/stre-admin/support", label: "STRE Support" }, m("stre-notices", "STRE Notices"), m("stre-exams", "Exams & Fees"), m("stre-exam-slots", "Exam Slots"), { href: "/stre-admin/questions", label: "Online Exam Question Bank" }, m("stre-subjects", "STRE Subjects"), profile, passwordReset];
+      return [dash, { href: "/stre-admin/exam-center", label: "Exam Control Center" }, { href: "/stre-admin/registrations", label: "STRE Registrations" }, { href: "/stre-admin/payments", label: "STRE Fee Payments" }, { href: "/stre-admin/attendance", label: "Exam Attendance" }, { href: "/stre-admin/online-monitor", label: "Online Exam Monitor" }, { href: "/stre-admin/results", label: "Results & Merit" }, { href: "/stre-admin/feedback", label: "Exam Feedback" }, { href: "/stre-admin/support", label: "STRE Support" }, m("stre-notices", "STRE Notices"), m("stre-exams", "Exams & Fees"), m("stre-exam-slots", "Exam Slots"), { href: "/stre-admin/questions", label: "Online Exam Question Bank" }, m("stre-subjects", "STRE Subjects"), profile, passwordReset];
     case "student":
       return [dash, m("students", "My Student Details"), myIdCard, myAttendance, myTimetable, homework, libraryLoans, notices, myFees, { href: "/manage/leave-requests", label: "Leave Applications" }, m("teacher-feedback", "Rate Teachers"), m("exams", "Exams"), m("schedules", "Exam Schedule"), cards, m("results", "My Results"), myReportCard, profile, passwordReset];
     case "parent":
@@ -182,7 +182,7 @@ export function navGroupsFor(role: Role): { dashboard: NavItem; groups: NavGroup
   if (role === "accountant") return { dashboard, groups: [group("Fees", "wallet", ["Fees Overview", "Fee Invoices", "Fee Payments"]), group("My Account", "settings", ["My Profile", "Password Reset"])] };
   if (role === "stre_admin") {
     return { dashboard, groups: [
-      group("Talent Exam (STRE)", "award", ["STRE Registrations", "Exam Attendance", "Online Exam Monitor", "Results & Merit", "Exam Feedback", "STRE Support", "STRE Notices", "Exams & Fees", "Exam Slots", "Online Exam Question Bank", "STRE Subjects"]),
+      group("Talent Exam (STRE)", "award", ["Exam Control Center", "STRE Registrations", "STRE Fee Payments", "Exam Attendance", "Online Exam Monitor", "Results & Merit", "Exam Feedback", "STRE Support", "STRE Notices", "Exams & Fees", "Exam Slots", "Online Exam Question Bank", "STRE Subjects"]),
       group("My Account", "settings", ["My Profile", "Password Reset"]),
     ] };
   }

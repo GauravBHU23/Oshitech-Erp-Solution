@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import StreGatedLink from "@/components/StreGatedLink";
 import Icon from "@/components/Icon";
+import StreLiveDates from "@/components/StreLiveDates";
 import MarketingFooter from "@/components/MarketingFooter";
 import SiteHeader from "@/components/SiteHeader";
 import WhatsAppFloatingButton from "@/components/WhatsAppFloatingButton";
@@ -17,8 +18,11 @@ const distribution = [
 ] as const;
 
 
+// Awards are hidden for now; set to true to show the tab and section again.
+const SHOW_AWARDS = false;
+
 const links = [
-  ["pattern", "Exam pattern", "layers"], ["dates", "Important dates", "calendar"], ["awards", "Awards", "award"],
+  ["pattern", "Exam pattern", "layers"], ["dates", "Important dates", "calendar"], ...(SHOW_AWARDS ? [["awards", "Awards", "award"]] : []),
   ["learning", "Free learning", "book"], ["careers", "Internships", "idcard"], ["gallery", "Gallery", "eye"],
 ];
 
@@ -38,7 +42,6 @@ export default function AboutStrePage() {
             <p className={styles.copy}>STRE helps students in rural and urban communities discover their strengths. Students from Class 3 through postgraduation can compete at their own level and explore programming, innovation and entrepreneurship.</p>
             <div className={styles.actions}>
               <Link href="/stre">Register for STRE <Icon name="arrow" size={16} /></Link>
-              <Link href="/stre/status">Check status</Link>
             </div>
             <p className="mt-6 max-w-lg text-xs leading-5 text-[var(--muted)]">An initiative by Oshitech under the aegis of Atal Incubation Centre, Banaras Hindu University (AIC-BHU), Varanasi.</p>
           </div>
@@ -77,7 +80,7 @@ export default function AboutStrePage() {
             <Image src="/oshitech/06-icon-stre-trophy.svg" width={50} height={50} alt="" className="mb-4" />
             <h3>Who do you compete with?</h3>
             <p>Each class or academic category has its own assessment, rankings and merit list. For example, Class 8 students compete only with other Class 8 students.</p>
-            <p>Your performance within your group and the published selection criteria determine your eligibility for awards.</p>
+            <p>Your performance within your group and the published selection criteria determine your rank in the merit list.</p>
           </article>
         </div>
       </section>
@@ -87,8 +90,7 @@ export default function AboutStrePage() {
         <div className="mt-6 grid gap-4 md:grid-cols-3">
           <article className={styles.panel}>
             <h3>Registration window</h3>
-            <p>Opens<br /><strong>31 January 2026</strong></p>
-            <p>Last day to register<br /><strong>26 January 2027</strong></p>
+            <StreLiveDates />
             <Link href="/stre" className={`mt-5 ${styles.link}`}>Registration form <Icon name="arrow" size={16} /></Link>
           </article>
           <article className={styles.panel}>
@@ -103,7 +105,7 @@ export default function AboutStrePage() {
         </div>
       </section>
 
-      <section className={styles.section} id="awards">
+      {SHOW_AWARDS && <section className={styles.section} id="awards">
         <div className="grid items-center overflow-hidden rounded-3xl bg-[var(--lilac)] md:grid-cols-[2fr_3fr]">
           <Image src="/oshitech/54-stre-awards-recognition.svg" alt="Trophy, medals and certificates for STRE winners" width={640} height={440} className="w-full" />
           <div className="p-6 sm:p-10">
@@ -111,7 +113,7 @@ export default function AboutStrePage() {
             <p className={styles.copy}>Class-wise awards include gold, silver and bronze medals, merit certificates for outstanding performers and special recognition for exceptional talent. Eligible participants receive participation certificates.</p>
           </div>
         </div>
-      </section>
+      </section>}
 
       <section className={styles.section} id="learning">
         <div className="flex items-center justify-between gap-6"><div><Heading label="Free learning">What can you learn after STRE?</Heading>
@@ -169,7 +171,6 @@ export default function AboutStrePage() {
           <p className={styles.copy}>We want every student to discover what they do well, practise those skills and turn an idea into a project or a career.</p>
           <div className={styles.actions}>
             <Link href="/stre">Register for STRE <Icon name="arrow" size={16} /></Link>
-            <Link href="/stre/status">Check status</Link>
             <StreGatedLink href="/stre/admit-card">Admit card</StreGatedLink>
             <StreGatedLink href="/stre/result">Results</StreGatedLink>
           </div>

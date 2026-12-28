@@ -298,9 +298,13 @@ class StreResult(Base):
     def award(self, exam: "StreExam") -> str:
         if self.is_absent or self.marks is None:
             return ""
-        if self.rank and self.rank <= exam.merit_count:
-            return "Certificate of Merit"
+        # Ranks 1-3 are the toppers; a top rank with 0 marks is not a topper.
+        if self.rank in TOPPER_AWARDS and self.marks > 0:
+            return TOPPER_AWARDS[self.rank]
         return "Certificate of Participation"
+
+
+TOPPER_AWARDS = {1: "First Topper Certificate", 2: "Second Topper Certificate", 3: "Third Topper Certificate"}
 
 
 class StreQuestion(Base):
@@ -348,6 +352,9 @@ class StreExamSession(Base):
     issue_reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     issue_note: Mapped[str] = mapped_column(String(500), default="")
     issue_resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    warning_count: Mapped[int] = mapped_column(Integer, default=0)
+    warnings: Mapped[list] = mapped_column(JSONB, default=list)
+    auto_submit_reason: Mapped[str] = mapped_column(String(120), default="")
     question_order: Mapped[list] = mapped_column(JSONB, default=list)
     section_plan: Mapped[list] = mapped_column(JSONB, default=list)
     score: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)

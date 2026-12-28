@@ -41,7 +41,7 @@ class AdminEmailOtpTests(APITestCase):
         self.assertIn("Windows", mail.outbox[-1].body)
 
     @override_settings(TRUST_CLOUDFLARE_CLIENT_IP=True)
-    def test_right_code_signs_in_records_device_and_sends_alert(self):
+    def test_right_code_signs_in_and_records_device_without_alert_email(self):
         challenge, code = self.start()
         res = self.client.post("/api/v1/auth/login/verify-otp/", {"challenge_id": challenge, "code": code}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
@@ -50,7 +50,8 @@ class AdminEmailOtpTests(APITestCase):
         record = AdminLoginRecord.objects.get()
         self.assertEqual((record.browser, record.os, record.device), ("Chrome", "Windows", "Desktop"))
         self.assertEqual(record.location, "Varanasi, Uttar Pradesh, IN")
-        self.assertIn("New sign-in", mail.outbox[-1].subject)
+        # Only the OTP email; no separate "new sign-in" alert.
+        self.assertFalse(any("New sign-in" in m.subject for m in mail.outbox))
         self.assertEqual(self.client.get("/api/v1/auth/me/").status_code, 200)
         # The code is single-use.
         again = self.client.post("/api/v1/auth/login/verify-otp/", {"challenge_id": challenge, "code": code}, format="json")

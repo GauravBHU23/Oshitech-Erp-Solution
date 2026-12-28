@@ -216,4 +216,5 @@ class WebsiteFeedback(Base, BaseModel):
     designation: Mapped[str] = mapped_column(String(100), default="")
     rating: Mapped[int] = mapped_column(SmallInteger)
     message: Mapped[str] = mapped_column(Text)
+    photo: Mapped[str] = mapped_column(String(255), default="")
     is_published: Mapped[bool] = mapped_column(Boolean, default=True)

@@ -14,8 +14,37 @@ from app.core.audit import log_action
 from app.core.errors import ApiError
 
 
+async def verify_phonepe_refund(payment: FeePayment, checkout: FeeCheckout, refund_id: str, account: dict) -> dict:
+    from app.campus.fee_checkout import _order_id
+    from app.core import phonepe
+
+    try:
+        refund = await phonepe.refund_status(refund_id, account=account)
+    except phonepe.PhonePeError as error:
+        if error.status in (400, 404):
+            raise ApiError(400, "PhonePe could not find this refund for the receipt. Use the merchant refund ID.") from None
+        raise PaymentUnavailable() from error
+    if not isinstance(refund, dict) or refund.get("originalMerchantOrderId") != _order_id(checkout.id):
+        raise ApiError(400, "The refund details do not match this receipt.")
+    if refund.get("state") != "COMPLETED":
+        raise ApiError(400, "PhonePe has not confirmed this refund as successful.")
+    try:
+        amount = (Decimal(int(refund.get("amount"))) / 100).quantize(Decimal("0.01"))
+        if not Decimal("0") < amount <= payment.amount:
+            raise ValueError
+        effective_date = datetime.fromtimestamp(int(refund.get("timestamp")) / 1000, tz=timezone.utc).date()
+    except (InvalidOperation, TypeError, ValueError, OverflowError, OSError):
+        raise ApiError(400, "PhonePe returned an invalid refund amount or date.") from None
+    return {"kind": "cashfree_refund", "amount": amount, "effective_date": effective_date, "reference": refund_id}
+
+
 async def verify_cashfree_refund(payment: FeePayment, checkout: FeeCheckout, refund_id: str) -> dict:
+    """Online (gateway) refund: checkout jis gateway ka tha (PhonePe / Cashfree) usi se verify."""
     account = merchant_account(payment.school_id)
+    if checkout.merchant_key.startswith("phonepe:"):
+        if not account or checkout.merchant_key != merchant_key(account):
+            raise ApiError(400, "The original PhonePe account must be configured to verify this refund.")
+        return await verify_phonepe_refund(payment, checkout, refund_id, account)
     if not account or checkout.merchant_key != merchant_key(account):
         raise ApiError(400, "The original Cashfree account must be configured to verify this refund.")
     from app.campus.fee_checkout import _order_id

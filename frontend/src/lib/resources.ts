@@ -837,7 +837,7 @@ const list: Resource[] = [
           const result = await api<{ status: "paid" | "expired" | "pending" }>(`/fee-checkouts/${row.pending_checkout_id}/verify/`, { method: "POST" });
           if (result.status === "paid") return "Payment verified. Open Fee Payments to see the receipt.";
           if (result.status === "expired") return "Checkout expired. You can now record a payment for this invoice.";
-          return "Cashfree confirmation is pending. Check again shortly.";
+          return "Online payment confirmation is pending. Check again shortly.";
         },
       },
     ],
@@ -866,16 +866,16 @@ const list: Resource[] = [
     fields: [],
     actions: [
       {
-        label: "Verify Cashfree refund",
+        label: "Verify online refund",
         roles: ADMIN,
         show: (row) => Boolean(row.cashfree_payment) && Number(row.amount) > Number(row.adjustment_total),
         fields: [
-          { name: "refund_id", label: "Cashfree merchant refund ID", required: true },
+          { name: "refund_id", label: "Merchant refund ID (from PhonePe / Cashfree)", required: true },
           { name: "reason", label: "Reason for refund", required: true },
         ],
         run: async (row, values) => {
           const result = await api<{ recorded: boolean }>(`/fee-payments/${row.id}/record-adjustment/`, { method: "POST", body: values, silent: true });
-          return result.recorded ? "Cashfree refund verified and recorded." : "This refund is already recorded.";
+          return result.recorded ? "Online refund verified and recorded." : "This refund is already recorded.";
         },
       },
       {
@@ -928,7 +928,7 @@ const list: Resource[] = [
       { name: "venue", label: "Exam centre / venue", type: "textarea" },
       { name: "instructions", label: "Instructions for admit card (one per line)", type: "textarea" },
       { name: "total_marks", label: "Total marks (for result)", type: "number", default: "100" },
-      { name: "merit_count", label: "Top ranks that get a Certificate of Merit", type: "number", default: "10" },
+      { name: "negative_marking", label: "Negative marking (marks cut for each wrong answer, 0 = none)", type: "number", default: "0", help: "Online exam only. Example: 0.25 cuts a quarter mark for every wrong answer. Blank answers never lose marks." },
       { name: "registration_open", label: "Registration open", type: "checkbox", default: true },
       { name: "online_window_start", label: "Online exam window start (leave blank to not offer online mode)", type: "time" },
       { name: "online_window_end", label: "Online exam window end", type: "time" },
@@ -977,7 +977,7 @@ const list: Resource[] = [
     ],
     fields: [
       { name: "title", label: "Title", required: true },
-      { name: "body", label: "Details (shown on STRE pages)", type: "textarea" },
+      { name: "body", label: "Details (shown on STRE pages)", type: "textarea", help: "Don't type dates by hand. Write {exam_date}, {last_date}, {exam_time}, {fee} or {reporting_time} and the website fills them from Exams & Fees, so changing the date there changes it here too. Works in the title as well." },
       { name: "attachment", label: "Attach PDF (optional, max 10 MB) — anyone who sees this notice can open it", type: "pdf" },
       { name: "remove_attachment", label: "Remove the attached PDF", type: "checkbox", editOnly: true },
       { name: "publish_on", label: "Publish on", type: "date", required: true, default: today() },

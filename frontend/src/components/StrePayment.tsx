@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import { loadCashfree, loadRazorpay, type StrePaymentInfo, type StrePaymentReg, type StrePublicReg } from "@/lib/stre";
+import { loadCashfree, loadRazorpay, openPhonePe, type StrePaymentInfo, type StrePaymentReg, type StrePublicReg } from "@/lib/stre";
 import { toast } from "@/lib/toast";
 import Icon from "@/components/Icon";
 import Spinner from "@/components/Spinner";
@@ -41,7 +41,7 @@ export default function StrePayment({ reg, payment, onUpdate, autoStart = false 
 
   const verifyCashfree = async (orderId: string) => {
     try {
-      const updated = await api<StrePublicReg>("/stre/pay/verify/", { method: "POST", body: { token: reg.access_token, cf_order_id: orderId }, silent: true });
+      const updated = await api<StrePublicReg>("/stre/pay/verify/", { method: "POST", body: { token: reg.access_token, order_id: orderId }, silent: true });
       if (updated.status !== "payment_pending") { setFailure(""); toast.success("Payment successful. A confirmation email has been sent."); }
       onUpdate(updated);
     } catch (e) {
@@ -79,7 +79,31 @@ export default function StrePayment({ reg, payment, onUpdate, autoStart = false 
     }
   };
 
+  const payPhonePe = async () => {
+    setBusy(true);
+    setFailure("");
+    try {
+      const order = await api<{ order_id: string; redirect_url: string }>("/stre/pay/order/", { method: "POST", body: { token: reg.access_token } });
+      const result = await openPhonePe(order.redirect_url);
+      if (result === "redirected") return; // PhonePe page par gaya; wapas aane par status page verify karega
+      if (result === "cancelled") {
+        const reason = "Payment window was closed before paying.";
+        reportFailure(reason);
+        toast.info(reason);
+        return;
+      }
+      await verifyCashfree(order.order_id);
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : "Could not start the payment.";
+      reportFailure(reason);
+      if (!(e instanceof ApiError)) toast.error(reason);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const payOnline = async () => {
+    if (payment.provider === "phonepe") return payPhonePe();
     if (payment.provider === "cashfree") return payCashfree();
     setBusy(true);
     try {

@@ -186,7 +186,11 @@ export async function api<T = any>(
   }
 
   // Access token expire hua: ek baar refresh karke dobara try
-  if (res.status === 401 && !opts.retried && !["/auth/login/", "/auth/logout/"].includes(path)) {
+  // Sign-in style requests carry a one-time captcha: a 401 there means wrong details, and
+  // resending would only burn the captcha and hide the real message.
+  const oneTime = path.endsWith("/login/") || (opts.body && typeof opts.body === "object" && !(opts.body instanceof FormData)
+    && ("captcha_id" in (opts.body as Record<string, unknown>) || "turnstile_token" in (opts.body as Record<string, unknown>)));
+  if (res.status === 401 && !opts.retried && !oneTime && !["/auth/login/", "/auth/logout/"].includes(path)) {
     const result = path === "/auth/refresh/" ? false : await refresh();
     if (result === true) return api<T>(path, { ...opts, retried: true });
     if (result instanceof ApiError) {

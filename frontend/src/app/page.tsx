@@ -19,8 +19,8 @@ import { streExamDateText } from "@/lib/stre";
 export default function Home() {
   const { user } = useAuth();
   const streVisibility = useStreVisibility();
-  const streServiceCount = 1 + Number(streVisibility.admitCard) + Number(streVisibility.result);
-  const streServiceCols = streServiceCount === 3 ? "md:grid-cols-3" : streServiceCount === 2 ? "md:grid-cols-2" : "";
+  const streServiceCount = 1 + Number(streVisibility.admitCard) + Number(streVisibility.candidatePortal) + Number(streVisibility.result);
+  const streServiceCols = streServiceCount === 4 ? "md:grid-cols-2 xl:grid-cols-4" : streServiceCount === 3 ? "md:grid-cols-3" : streServiceCount === 2 ? "md:grid-cols-2" : "";
   const noticeData = usePublicNotices();
   return <main className="home-page home-landing overflow-hidden bg-white text-slate-900">
     <SiteHeader />
@@ -73,11 +73,14 @@ export default function Home() {
           {[
             { title: "Check status", image: "13-stre-icon-check-status", href: "/stre/status", action: "Track application", tone: "bg-blue-700", description: "Check your registration and payment status." },
             { title: "Admit card", image: "14-stre-icon-admit-card", href: "/stre/admit-card", action: "Get admit card", tone: "bg-violet-700", description: "Download your admit card and review exam details." },
+            { title: "Candidate portal", icon: "exam", href: "/stre/candidate/login", action: "Sign in to exam portal", tone: "bg-emerald-700", description: "Sign in to see your exam steps and take your online exam." },
             { title: "Results", image: "15-stre-icon-results", href: "/stre/result", action: "View results", tone: "bg-orange-700", description: "View your score once results are published." },
           ].filter((service) => isStreLinkVisible(service.href, streVisibility)).map((service) => (
-            <Link key={service.href} href={service.href} className={`public-info-card group flex flex-col rounded-2xl border border-slate-200 p-5 shadow-sm transition-shadow ${streServiceCount === 1 ? "sm:flex-row sm:items-center sm:gap-6 sm:p-6" : ""} first:[--card-hue:207] [&:nth-child(2)]:[--card-hue:258] last:[--card-hue:35] hover:shadow-lg`}>
+            <Link key={service.href} href={service.href} className={`public-info-card group flex flex-col rounded-2xl border border-slate-200 p-5 shadow-sm transition-shadow ${streServiceCount === 1 ? "sm:flex-row sm:items-center sm:gap-6 sm:p-6" : ""} first:[--card-hue:207] [&:nth-child(2)]:[--card-hue:258] [&:nth-child(3)]:[--card-hue:160] last:[--card-hue:35] hover:shadow-lg`}>
               <div className={`mb-5 flex items-center gap-4 ${streServiceCount === 1 ? "sm:mb-0 sm:flex-1" : "md:flex-col md:items-start lg:flex-row lg:items-center"}`}>
-                <Image src={`/oshitech/${service.image}.svg`} width={80} height={80} alt="" className="w-16 shrink-0 xl:w-20" />
+                {"image" in service && service.image
+                  ? <Image src={`/oshitech/${service.image}.svg`} width={80} height={80} alt="" className="w-16 shrink-0 xl:w-20" />
+                  : <span aria-hidden="true" className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 text-white shadow-md xl:h-20 xl:w-20"><Icon name={"icon" in service && service.icon ? service.icon : "exam"} size={30} /></span>}
                 <div>
                   <h3 className="text-xl font-semibold tracking-tight text-slate-900">{service.title}</h3>
                   <p className="mt-1 text-sm leading-6 text-slate-600">{service.description}</p>
@@ -115,6 +118,11 @@ export default function Home() {
           </article>
         ))}
       </div>
+      {/* Price range for now; per-service prices will be added later. */}
+      <p className="mx-auto mt-6 w-fit rounded-full border border-indigo-100 bg-indigo-50 px-5 py-2 text-center text-sm text-slate-700">
+        All services start from <span className="font-semibold text-indigo-700">₹2,000</span> and go up to approximately <span className="font-semibold text-indigo-700">₹10,000</span>.{" "}
+        <Link href="/contact" className="font-semibold text-indigo-700 underline-offset-2 hover:underline">Contact us for a quote</Link>
+      </p>
     </div></section>
 
     <WebsiteTestimonials />
