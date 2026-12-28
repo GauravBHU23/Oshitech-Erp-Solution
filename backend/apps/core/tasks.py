@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from celery import shared_task
 from django.conf import settings
-from django.core.mail import EmailMessage, send_mail
+from django.core.mail import EmailMultiAlternatives
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -42,13 +42,22 @@ def send_pending_student_parent_notification_emails():
             f"Open your Oshitech portal: {url}\n"
         )
         try:
-            sent = send_mail(
-                subject=f"Oshitech: {notification.title}",
-                message=message,
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[notification.user.email],
-                fail_silently=False,
+            from apps.stre.emails import render as render_email
+
+            html = render_email(
+                brand="erp", preheader=notification.title, badge="Notification", badge_color="#4f46e5",
+                title=notification.title, greeting=f"Hello {notification.user.first_name or 'there'},",
+                intro=notification.body or notification.title, cta=("Open your Oshitech portal", url),
             )
+            email = EmailMultiAlternatives(
+                subject=f"Oshitech: {notification.title}",
+                body=message,
+                from_email=getattr(settings, "NOREPLY_FROM_EMAIL", None) or settings.DEFAULT_FROM_EMAIL,
+                to=[notification.user.email],
+                reply_to=[r for r in [getattr(settings, "NOREPLY_REPLY_TO", "")] if r],
+            )
+            email.attach_alternative(html, "text/html")
+            sent = email.send(fail_silently=False)
             if sent != 1:
                 raise RuntimeError("Email backend did not accept the message.")
         except Exception:  # noqa: BLE001 - retries are bounded and tracked per notification
@@ -166,11 +175,27 @@ def deliver_scheduled_reports():
                 writer = csv.writer(output)
                 writer.writerow(["school", "report", "generated_at", "records"])
                 writer.writerow([locked.school.name, locked.get_report_type_display(), timezone.now().isoformat(), total])
-                message = EmailMessage(
-                    subject=f"Oshitech {locked.get_report_type_display()} report",
-                    body="Your scheduled Oshitech report is attached.",
-                    to=[locked.recipient_email],
+                from django.core.mail import EmailMultiAlternatives
+
+                from apps.stre.emails import render as render_email
+
+                label = locked.get_report_type_display()
+                generated = timezone.now()
+                html = render_email(
+                    brand="erp", preheader=f"Your scheduled {label} report for {locked.school.name} is attached.", badge="Scheduled report", badge_color="#4f46e5",
+                    title=f"{label} report", greeting="Hello,",
+                    intro=f"Your scheduled {label.lower()} report for {locked.school.name} is attached to this email as a CSV file.",
+                    rows=[("School", locked.school.name), ("Report", label), ("Records", str(total)), ("Generated", f"{generated:%d %b %Y, %H:%M} UTC")],
+                    note=["You receive this because a scheduled report was set up in Oshitech ERP. Change or stop it from the Reports page."],
                 )
+                message = EmailMultiAlternatives(
+                    subject=f"Oshitech {label} report",
+                    body=f"Hello,\n\nYour scheduled {label.lower()} report for {locked.school.name} is attached.\nRecords: {total}\n\n— Oshitech Education ERP",
+                    from_email=getattr(settings, "NOREPLY_FROM_EMAIL", None) or settings.DEFAULT_FROM_EMAIL,
+                    to=[locked.recipient_email],
+                    reply_to=[r for r in [getattr(settings, "NOREPLY_REPLY_TO", "")] if r],
+                )
+                message.attach_alternative(html, "text/html")
                 message.attach("oshitech-report.csv", output.getvalue(), "text/csv")
                 message.send(fail_silently=False)
                 locked.last_run_at = timezone.now()

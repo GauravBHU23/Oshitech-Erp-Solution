@@ -40,6 +40,8 @@ class PublicTeacherDirectoryView(APIView):
             rating_average=Avg("ratings__rating"),
             rating_count=Count("ratings", distinct=True),
         ).select_related("user", "school").prefetch_related("assignments__subject__course").distinct().order_by("-is_mentor", "mentor_order", "user__first_name", "user__last_name")
+        if request.query_params.get("role") == "teacher":
+            teachers = teachers.filter(is_mentor=False)
         paginator = TeacherDirectoryPagination()
         page = paginator.paginate_queryset(teachers, request, view=self)
         results = []

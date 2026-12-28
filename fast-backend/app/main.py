@@ -17,6 +17,7 @@ from app.academics.router import (
 from app.accounts.admin_mfa import router as admin_mfa_router
 from app.accounts.password_reset import router as accounts_password_reset_router
 from app.accounts.router_auth import router as auth_router
+from app.accounts.admin_login_otp import router as admin_login_otp_router
 from app.accounts.router_profile import router as accounts_profile_router
 from app.accounts.router_registration import router as accounts_registration_router
 from app.attendance.router import router as attendance_router
@@ -52,6 +53,9 @@ from app.core.router import communication_router, scheduled_report_router
 from app.core.router_admin import router as admin_router
 from app.core.router_notifications import router as notifications_router
 from app.core.router_public import router as core_public_router
+from app.core.router_mentors import router as core_mentors_router
+from app.core.router_webteam import router as core_webteam_router
+from app.core.router_feedback import router as core_feedback_router
 from app.core.router_support import router as support_router
 from app.students.router_parent import router as students_parent_router
 from app.students.router_parent_portal import router as parent_portal_router
@@ -158,6 +162,7 @@ app.add_middleware(
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts_list)
 
 app.include_router(auth_router, prefix="/api/v1/auth", tags=["auth"])
+app.include_router(admin_login_otp_router, prefix="/api/v1/auth", tags=["auth"])
 app.include_router(accounts_profile_router, prefix="/api/v1/auth")
 app.include_router(accounts_registration_router, prefix="/api/v1/auth")
 app.include_router(accounts_password_reset_router, prefix="/api/v1/auth")
@@ -211,6 +216,9 @@ app.include_router(scheduled_report_router, prefix="/api/v1")
 app.include_router(support_router, prefix="/api/v1")
 app.include_router(admin_router, prefix="/api/v1")
 app.include_router(core_public_router, prefix="/api/v1")
+app.include_router(core_mentors_router, prefix="/api/v1")
+app.include_router(core_webteam_router, prefix="/api/v1")
+app.include_router(core_feedback_router, prefix="/api/v1")
 app.include_router(notifications_router, prefix="/api/v1")
 app.include_router(students_parent_router, prefix="/api/v1")
 app.include_router(parent_portal_router, prefix="/api/v1")

@@ -395,8 +395,9 @@ async def delete_account(
         await db.rollback()
         raise ApiError(
             status.HTTP_400_BAD_REQUEST,
-            "This account can't be deleted because it has related records (e.g. sent messages) "
-            "that must be kept. Block the account instead to remove its portal access.",
+            "This account can't be deleted because it is linked to official records "
+            "(for example issued certificates, admission documents or a withdrawal record). "
+            "These must be kept. Block the account instead to remove its portal access.",
         )
     await log_action(db, request, "account_deleted", user_id=current.user.id, model_name="User", object_id=target.id, school_id=target.school_id, changes={"role": target.role, "email": target.email})
 

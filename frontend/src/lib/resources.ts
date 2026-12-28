@@ -49,7 +49,7 @@ function auditFieldNames(fields: string[]) {
 export interface Field {
   name: string;
   label: string;
-  type?: "text" | "email" | "password" | "date" | "time" | "number" | "select" | "checkbox" | "textarea" | "file" | "pdf";
+  type?: "text" | "email" | "password" | "date" | "time" | "number" | "select" | "checkbox" | "textarea" | "json" | "file" | "pdf";
   required?: boolean;
   optionalOnEdit?: boolean;
   createOnly?: boolean; // edit form me nahi dikhega
@@ -58,6 +58,7 @@ export interface Field {
   from?: string; // dropdown options endpoint
   options?: { value: string; label: string }[];
   default?: string | boolean;
+  help?: string;
   roles?: Role[]; // sirf in roles ko field dikhega (super admin ko hamesha)
 }
 
@@ -836,7 +837,7 @@ const list: Resource[] = [
           const result = await api<{ status: "paid" | "expired" | "pending" }>(`/fee-checkouts/${row.pending_checkout_id}/verify/`, { method: "POST" });
           if (result.status === "paid") return "Payment verified. Open Fee Payments to see the receipt.";
           if (result.status === "expired") return "Checkout expired. You can now record a payment for this invoice.";
-          return "Cashfree confirmation is pending. Check again shortly.";
+          return "Online payment confirmation is pending. Check again shortly.";
         },
       },
     ],
@@ -865,16 +866,16 @@ const list: Resource[] = [
     fields: [],
     actions: [
       {
-        label: "Verify Cashfree refund",
+        label: "Verify online refund",
         roles: ADMIN,
         show: (row) => Boolean(row.cashfree_payment) && Number(row.amount) > Number(row.adjustment_total),
         fields: [
-          { name: "refund_id", label: "Cashfree merchant refund ID", required: true },
+          { name: "refund_id", label: "Merchant refund ID (from PhonePe / Cashfree)", required: true },
           { name: "reason", label: "Reason for refund", required: true },
         ],
         run: async (row, values) => {
           const result = await api<{ recorded: boolean }>(`/fee-payments/${row.id}/record-adjustment/`, { method: "POST", body: values, silent: true });
-          return result.recorded ? "Cashfree refund verified and recorded." : "This refund is already recorded.";
+          return result.recorded ? "Online refund verified and recorded." : "This refund is already recorded.";
         },
       },
       {
@@ -908,16 +909,18 @@ const list: Resource[] = [
     canDelete: true,
     columns: [
       { key: "title", label: "Exam", render: (r) => createElement("span", null, createElement("b", { className: "block font-medium" }, r.title), createElement("span", { className: "block text-xs text-slate-500" }, r.code)) },
-      { key: "exam_date", label: "Exam date" },
+      { key: "exam_date", label: "Exam date", render: (r) => r.exam_date_note ? `${r.exam_date} (${r.exam_date_note})` : String(r.exam_date ?? "") },
       { key: "last_date", label: "Last date to apply" },
       { key: "fee", label: "Fee", render: (r) => (Number(r.fee) > 0 ? rupees(r.fee) : "Free") },
       { key: "registration_count", label: "Registrations" },
+      { key: "section_time_limits", label: "Section timers", render: (r) => Object.keys((r.section_time_limits as Record<string, number>) || {}).length ? `${Object.keys((r.section_time_limits as Record<string, number>) || {}).length} timed` : "One total timer" },
       { key: "is_accepting", label: "Registration", render: (r) => (r.is_accepting ? statusPill("Open", "green") : statusPill("Closed", "slate")) },
     ],
     fields: [
       { name: "title", label: "Exam title", required: true, default: "Student Talent Recognition Exam" },
       { name: "code", label: "Exam code (used in registration & roll numbers, e.g. STRE26)", required: true },
       { name: "exam_date", label: "Exam date", type: "date", required: true },
+      { name: "exam_date_note", label: "Note shown next to the exam date (e.g. Tentative, Confirmed — blank shows only the date)", default: "Tentative" },
       { name: "exam_time", label: "Exam time (e.g. 10:00 AM – 12:00 PM)" },
       { name: "reporting_time", label: "Reporting time", type: "time" },
       { name: "last_date", label: "Last date to register", type: "date", required: true },
@@ -925,11 +928,12 @@ const list: Resource[] = [
       { name: "venue", label: "Exam centre / venue", type: "textarea" },
       { name: "instructions", label: "Instructions for admit card (one per line)", type: "textarea" },
       { name: "total_marks", label: "Total marks (for result)", type: "number", default: "100" },
-      { name: "merit_count", label: "Top ranks that get a Certificate of Merit", type: "number", default: "10" },
+      { name: "negative_marking", label: "Negative marking (marks cut for each wrong answer, 0 = none)", type: "number", default: "0", help: "Online exam only. Example: 0.25 cuts a quarter mark for every wrong answer. Blank answers never lose marks." },
       { name: "registration_open", label: "Registration open", type: "checkbox", default: true },
       { name: "online_window_start", label: "Online exam window start (leave blank to not offer online mode)", type: "time" },
       { name: "online_window_end", label: "Online exam window end", type: "time" },
       { name: "online_duration_minutes", label: "Online exam duration (minutes)", type: "number", default: "90" },
+      { name: "section_time_limits", label: "Section timers (exact section label to minutes)", type: "json", default: "{}", help: 'Example: {"Section A — Mathematics": 30, "Section B — Science": 30}. All sections in the paper need a time; total must fit the exam duration.' },
     ],
   },
   {
@@ -973,7 +977,7 @@ const list: Resource[] = [
     ],
     fields: [
       { name: "title", label: "Title", required: true },
-      { name: "body", label: "Details (shown on STRE pages)", type: "textarea" },
+      { name: "body", label: "Details (shown on STRE pages)", type: "textarea", help: "Don't type dates by hand. Write {exam_date}, {last_date}, {exam_time}, {fee} or {reporting_time} and the website fills them from Exams & Fees, so changing the date there changes it here too. Works in the title as well." },
       { name: "attachment", label: "Attach PDF (optional, max 10 MB) — anyone who sees this notice can open it", type: "pdf" },
       { name: "remove_attachment", label: "Remove the attached PDF", type: "checkbox", editOnly: true },
       { name: "publish_on", label: "Publish on", type: "date", required: true, default: today() },

@@ -118,8 +118,8 @@ class ResultModelMethodTests(unittest.TestCase):
     def test_award_merit_within_merit_count(self):
         from app.stre.models import StreResult
 
-        result = StreResult(marks=Decimal("95.00"), is_absent=False, rank=5)
-        self.assertEqual(result.award(self._exam(merit_count=10)), "Certificate of Merit")
+        for rank, award in ((1, "First Topper Certificate"), (2, "Second Topper Certificate"), (3, "Third Topper Certificate"), (4, "Certificate of Participation")):
+            self.assertEqual(StreResult(marks=Decimal("95.00"), is_absent=False, rank=rank).award(self._exam()), award)
 
     def test_award_participation_outside_merit_count(self):
         from app.stre.models import StreResult
@@ -157,6 +157,40 @@ class QuestionImportTests(unittest.TestCase):
         self.assertEqual(len(valid), 1)
         self.assertEqual(valid[0]["marks"], Decimal("2"))
         self.assertEqual(valid[0]["correct"], "B")
+
+    def test_subject_and_section_columns_are_preserved(self):
+        from app.stre.question_import import parse_rows, validate_rows
+
+        import io
+        from openpyxl import Workbook
+        wb = Workbook(); ws = wb.active
+        ws.append(["Subject", "Section", "Question", "Option A", "Option B", "Option C", "Option D", "Correct Option", "Marks"])
+        ws.append(["Mathematics", "Algebra", "2 + 2?", "3", "4", "5", "6", "B", 1])
+        buf = io.BytesIO(); wb.save(buf)
+        rows, header_error = parse_rows("questions.xlsx", buf.getvalue())
+        valid, errors = validate_rows(rows)
+        self.assertIsNone(header_error)
+        self.assertEqual(errors, [])
+        self.assertEqual((valid[0]["subject"], valid[0]["section"]), ("Mathematics", "Algebra"))
+
+    def test_class_band_is_preserved_and_validated(self):
+        from app.stre.question_import import parse_rows, validate_rows
+
+        import io
+        from openpyxl import Workbook
+        wb = Workbook(); ws = wb.active
+        ws.append(["Subject", "Class Band", "Section", "Question", "Option A", "Option B", "Option C", "Option D", "Correct Option", "Marks"])
+        ws.append(["", "6-8", "Section A", "2 + 2?", "3", "4", "5", "6", "B", 2])
+        buf = io.BytesIO(); wb.save(buf)
+        rows, header_error = parse_rows("questions.xlsx", buf.getvalue())
+        valid, errors = validate_rows(rows)
+        self.assertIsNone(header_error)
+        self.assertEqual(errors, [])
+        self.assertEqual(valid[0]["class_band"], "6-8")
+        rows[0]["class_band"] = "class-8"
+        valid, errors = validate_rows(rows)
+        self.assertEqual(valid, [])
+        self.assertTrue(any("Class Band" in e for e in errors))
 
     def test_blank_marks_default_to_one(self):
         from app.stre.question_import import parse_rows, validate_rows
@@ -210,7 +244,7 @@ class RouteRegistrationTests(unittest.TestCase):
         expected = {
             "/admin/results/", "/admin/results/save/", "/admin/results/upload/",
             "/admin/results/template/", "/admin/results/publish/", "/admin/results/export/",
-            "/result/", "/certificate/verify/{code}/",
+            "/admin/results/{registration_id}/", "/result/", "/certificate/verify/{code}/", "/result/objection/", "/admin/results/regrade/",
         }
         self.assertEqual(paths, expected)
 
@@ -218,8 +252,10 @@ class RouteRegistrationTests(unittest.TestCase):
         from app.main import app
         from app.stre.results_router import router as stre_results_router
 
-        wrapper_routers = [w.original_router for w in app.routes if getattr(w, "original_router", None) is not None]
-        self.assertIn(stre_results_router, wrapper_routers)
+        from tests.route_paths import route_paths
+        paths = set(route_paths(app))
+        self.assertIn("/api/v1/stre/result/", paths)
+        self.assertIn("/api/v1/stre/admin/results/", paths)
 
 
 if __name__ == "__main__":

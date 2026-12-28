@@ -41,7 +41,7 @@ class ProctorTests(unittest.IsolatedAsyncioTestCase):
         self.db = Mock(execute=AsyncMock(), commit=AsyncMock(), flush=AsyncMock())
         self.now = datetime.now(exam_engine.IST)
         self.exam = SimpleNamespace(id=uuid.uuid4(), exam_date=self.now.date(),
-            online_window_start=time.min, online_window_end=time.max, negative_marking=0)
+            online_window_start=time.min, online_window_end=time.max, online_exam_open=True, negative_marking=0)
         self.reg = StreRegistration(id=uuid.uuid4(), exam_id=self.exam.id, exam_mode="online", status="paid")
         self.session = StreExamSession(id=uuid.uuid4(), registration_id=self.reg.id, status="not_started")
         self.admin = SimpleNamespace(user=SimpleNamespace(role="stre_admin"))
@@ -69,9 +69,47 @@ class ProctorTests(unittest.IsolatedAsyncioTestCase):
             await exam_engine.grade_and_submit(self.db, self.session, self.reg)
         self.session.system_check_passed_at = self.now
         self.exam.online_duration_minutes = 60
-        self.db.execute.side_effect = [result(self.session), result([SimpleNamespace(id=uuid.uuid4())]), result([])]
+        self.db.execute.side_effect = [result(self.session), result([SimpleNamespace(id=uuid.uuid4())]), result(None), result([])]
         started = await exam_engine.start_session(self.db, self.reg, self.exam)
         self.assertEqual(started.status, "in_progress")
+
+    async def test_start_filters_questions_to_registration_class_band(self):
+        self.reg.class_level = "8"
+        self.reg.subject = "Math"
+        self.exam.online_duration_minutes = 60
+        self.session.system_check_passed_at = self.now
+        question = SimpleNamespace(id=uuid.uuid4(), subject="", section="Math", order=1, created_at=self.now)
+        self.db.execute.side_effect = [result(self.session), result([question]), result(None), result([])]
+
+        await exam_engine.start_session(self.db, self.reg, self.exam)
+
+        question_query = self.db.execute.call_args_list[1].args[0]
+        self.assertIn("6-8", question_query.compile().params.values())
+        self.assertEqual(self.session.question_order, [str(question.id)])
+
+    async def test_section_plan_is_server_timed_and_advance_moves_next_deadline(self):
+        self.exam.online_duration_minutes = 60
+        self.exam.section_time_limits = {"Section A": 30, "Section B": 30}
+        self.session.system_check_passed_at = self.now
+        first = SimpleNamespace(id=uuid.uuid4(), subject="", section="Section A", order=1, created_at=self.now)
+        second = SimpleNamespace(id=uuid.uuid4(), subject="", section="Section B", order=2, created_at=self.now)
+        self.db.execute.side_effect = [result(self.session), result([first, second]), result(None), result([])]
+
+        started = await exam_engine.start_session(self.db, self.reg, self.exam)
+
+        self.assertEqual([part["label"] for part in started.section_plan], ["Section A", "Section B"])
+        self.assertEqual(started.section_plan[0]["question_ids"], [str(first.id)])
+        self.assertEqual(started.section_plan[1]["question_ids"], [str(second.id)])
+        old_total = datetime.fromisoformat(started.section_plan[-1]["ends_at"]) - datetime.fromisoformat(started.section_plan[0]["starts_at"])
+        self.assertEqual(old_total, timedelta(minutes=60))
+        self.db.execute.side_effect = None
+        self.db.execute.return_value = result(started)
+        with self.assertRaises(ApiError):
+            await exam_engine.save_answer(self.db, started, second.id, None)
+
+        moved = await exam_engine.advance_section(self.db, started)
+        self.assertEqual(exam_engine._active_section(moved)[1]["label"], "Section B")
+        self.assertLessEqual(abs((datetime.fromisoformat(moved.section_plan[1]["starts_at"]) - datetime.now(exam_engine.IST)).total_seconds()), 2)
 
     async def test_wrong_token_or_inactive_session(self):
         for reg in (None, self.reg):
@@ -116,3 +154,57 @@ class ProctorTests(unittest.IsolatedAsyncioTestCase):
         for content in (b"not jpeg", b"\xff\xd8\xffbad", bytes(1024 * 1024 + 1)):
             with self.assertRaises(ApiError):
                 await files.validate_snapshot(jpeg(content))
+
+
+class ExamMonitoringRouteTests(unittest.TestCase):
+    def test_candidate_and_admin_monitor_routes_are_registered(self):
+        candidate_paths = {route.path for route in exam_router.router.routes}
+        admin_paths = {route.path for route in admin_router.router.routes}
+        self.assertIn("/exam/ping/", candidate_paths)
+        self.assertIn("/exam/report-issue/", candidate_paths)
+        self.assertIn("/admin/online-monitor/", admin_paths)
+        self.assertIn("/admin/online-monitor/{reg_id}/resolve/", admin_paths)
+
+
+class WarningTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.db = Mock(execute=AsyncMock(), commit=AsyncMock(), flush=AsyncMock())
+        now = datetime.now(exam_engine.IST)
+        self.reg = StreRegistration(id=uuid.uuid4(), exam_mode="online", status="paid")
+        self.session = StreExamSession(id=uuid.uuid4(), registration_id=self.reg.id, status="in_progress",
+                                       ends_at=now + timedelta(minutes=30), warnings=[], warning_count=0, auto_submit_reason="")
+
+    async def test_unknown_kind_and_not_started_are_rejected(self):
+        with self.assertRaises(ApiError):
+            await exam_engine.record_warning(self.db, self.reg, "dance")
+        self.session.status = "not_started"
+        self.db.execute.side_effect = [result(self.reg.id), result(self.session)]
+        with self.assertRaises(ApiError):
+            await exam_engine.record_warning(self.db, self.reg, "no_face")
+
+    async def test_duplicate_signal_counts_once(self):
+        self.db.execute.side_effect = [result(self.reg.id), result(self.session)] * 2
+        _, first = await exam_engine.record_warning(self.db, self.reg, "tab_switch")
+        _, second = await exam_engine.record_warning(self.db, self.reg, "fullscreen_exit")
+        self.assertEqual((first, second, self.session.warning_count), (True, False, 1))
+
+    async def test_sixth_warning_auto_submits(self):
+        old = (datetime.now(exam_engine.IST) - timedelta(minutes=1)).isoformat()
+        self.session.warnings = [{"kind": "tab_switch", "at": old}] * 5
+        self.session.warning_count = 5
+        self.db.execute.side_effect = [result(self.reg.id), result(self.session)]
+        with patch.object(exam_engine, "grade_and_submit", AsyncMock(return_value=self.session)) as submit:
+            _, counted = await exam_engine.record_warning(self.db, self.reg, "no_face")
+        self.assertTrue(counted)
+        self.assertEqual(self.session.warning_count, 6)
+        self.assertIn("suspicious", self.session.auto_submit_reason)
+        submit.assert_awaited_once_with(self.db, self.session, self.reg, auto=True)
+
+    async def test_fifth_warning_does_not_submit(self):
+        old = (datetime.now(exam_engine.IST) - timedelta(minutes=1)).isoformat()
+        self.session.warnings = [{"kind": "tab_switch", "at": old}] * 4
+        self.db.execute.side_effect = [result(self.reg.id), result(self.session)]
+        with patch.object(exam_engine, "grade_and_submit", AsyncMock()) as submit:
+            await exam_engine.record_warning(self.db, self.reg, "no_face")
+        self.assertEqual(self.session.warning_count, 5)
+        submit.assert_not_awaited()

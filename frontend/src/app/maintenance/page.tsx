@@ -24,7 +24,7 @@ export default function MaintenancePage() {
 
       <header className="relative mx-auto flex max-w-6xl items-center justify-between px-5 py-5 sm:px-8 sm:py-7">
         <div className="flex items-center gap-3">
-          <span className="grid h-11 w-11 place-items-center rounded-xl bg-[#20274a] text-lg font-bold text-white shadow-lg shadow-indigo-200/60">O</span>
+          <img src="/logo-oshitech-96.png" alt="Oshitech" className="h-11 w-11 shrink-0 rounded-full bg-white object-contain shadow-md" />
           <span>
             <span className="block text-sm font-bold tracking-tight">Oshitech</span>
             <span className="mt-0.5 block text-[9px] font-medium uppercase tracking-[.2em] text-slate-500">Education ERP</span>
@@ -49,7 +49,7 @@ export default function MaintenancePage() {
             Oshitech is temporarily unavailable while we make platform updates. Please check back in a little while; we&apos;ll be ready for you as soon as the work is complete.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
-            <Link href="/maintenance" className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#20274a] px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-900/15 transition hover:-translate-y-0.5 hover:bg-indigo-700">
+            <Link href="/maintenance" className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-900/15 transition hover:-translate-y-0.5 hover:bg-indigo-700">
               Check again <Icon name="arrow" size={16} />
             </Link>
             <Link href="/support" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white/80 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-indigo-200 hover:bg-white">

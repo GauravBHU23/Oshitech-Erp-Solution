@@ -40,9 +40,9 @@ const SOCIAL_LINKS = [
 
 export default function SocialIcons({ className = "" }: { className?: string }) {
   return (
-    <ul className={`flex items-center gap-2 ${className}`}>
+    <ul className={`social-icons flex items-center gap-2 ${className}`}>
       {SOCIAL_LINKS.map((social) => (
-        <li key={social.name}>
+        <li key={social.name} className="m-0 flex shrink-0 items-center">
           <a
             href={social.href}
             target="_blank"

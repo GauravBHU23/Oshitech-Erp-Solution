@@ -70,6 +70,26 @@ class SchoolViewSet(TenantModelViewSet):
             instance = serializer.save()
         log_action(self.request, "create", instance)
 
+    def perform_destroy(self, instance):
+        """Deleting a whole school also removes the student records that normally block a delete.
+
+        Issued certificates, admission documents and withdrawal records are protected so a single
+        student can't be deleted while they exist. Once the school itself is being removed there is
+        nothing left for them to belong to, so they go with it (in one transaction).
+        """
+        from apps.students.models import AdmissionDocument, StudentCertificate, StudentWithdrawal
+
+        if self.request.user.role != Role.SUPER_ADMIN:
+            raise PermissionDenied("Only a platform Super Admin can delete a school.")
+        with transaction.atomic():
+            removed = {
+                "student_certificates": StudentCertificate.objects.filter(school=instance).delete()[0],
+                "admission_documents": AdmissionDocument.objects.filter(school=instance).delete()[0],
+                "student_withdrawals": StudentWithdrawal.objects.filter(school=instance).delete()[0],
+            }
+            log_action(self.request, "delete", instance, {"kept_records_removed": removed})
+            instance.delete()
+
     @action(detail=True, methods=["post"], url_path="create-admin")
     def create_admin(self, request, pk=None):
         school = self.get_object()

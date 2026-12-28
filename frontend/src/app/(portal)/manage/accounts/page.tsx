@@ -27,6 +27,7 @@ export default function AccountAccessPage() {
   useToastMessage(notice, "success");
   const [busy, setBusy] = useState(false);
   const [applications, setApplications] = useState<Row[]>([]);
+  const [applicationSchools, setApplicationSchools] = useState<Record<string, string>>({});
   const [applicationError, setApplicationError] = useState("");
   const [refreshingApplications, setRefreshingApplications] = useState(false);
   const [refreshCountdown, setRefreshCountdown] = useState(30);
@@ -64,6 +65,15 @@ export default function AccountAccessPage() {
     return () => window.clearInterval(countdownTimer);
   }, [loadApplications]);
 
+  const [schoolsReload, setSchoolsReload] = useState(0);
+  const normSchool = (text: unknown) => String(text ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join(" ");
+  /** Existing school with the same name as typed on the application, else "create new". */
+  const defaultSchoolFor = (application: Row) => {
+    const typed = normSchool((application.details as Record<string, unknown> | undefined)?.school_name);
+    const match = typed ? schools.find((school) => normSchool(school.name) === typed) : undefined;
+    return match ? String(match.id) : typed ? "__new__" : "";
+  };
+
   useEffect(() => {
     if (user?.role !== "super_admin") return;
     let active = true;
@@ -79,7 +89,7 @@ export default function AccountAccessPage() {
         if (active) setSchoolsLoading(false);
       });
     return () => { active = false; };
-  }, [user?.role]);
+  }, [user?.role, schoolsReload]);
 
   const createExamController = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -103,9 +113,10 @@ export default function AccountAccessPage() {
   const review = async (application: Row, action: "approve" | "reject") => {
     setReviewing(application.id); setNotice(""); setApplicationError("");
     try {
-      const response = await api<{ detail: string }>(`/auth/registration-requests/${application.id}/${action}/`, { method: "POST" });
+      const response = await api<{ detail: string }>(`/auth/registration-requests/${application.id}/${action}/`, { method: "POST", body: !application.school && action === "approve" ? { school_id: applicationSchools[application.id] ?? defaultSchoolFor(application) } : {} });
       setNotice(response.detail);
       await loadApplications();
+      setSchoolsReload((n) => n + 1); // a new school may have been created by this approval
     } catch (err) { setApplicationError(err instanceof ApiError ? err.message : "Unable to review the application."); }
     finally { setReviewing(""); }
   };
@@ -126,6 +137,13 @@ export default function AccountAccessPage() {
             <p className="whitespace-pre-wrap sm:col-span-2"><span className="text-slate-400">Permanent address:</span> {details.permanent_address || "—"}</p>
             {details.has_qualification_certificate && <a href={`/api/v1/auth/registration-requests/${application.id}/certificate/`} className="mt-2 font-semibold text-indigo-700 underline">Download qualification certificate (PDF)</a>}
           </div>}
+          {!application.school && <label className="mt-4 block text-sm font-medium text-slate-700">School to link before approval
+            <select className="input mt-2" value={applicationSchools[application.id] ?? defaultSchoolFor(application)} onChange={(event) => setApplicationSchools((prev) => ({...prev, [application.id]: event.target.value}))}>
+              <option value="">Select the verified school</option>
+              {!!details.school_name && <option value="__new__">➕ Create new school: {String(details.school_name)}</option>}
+              {schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}
+            </select><span className="mt-1 block text-xs text-slate-500">{(applicationSchools[application.id] ?? defaultSchoolFor(application)) === "__new__" ? "This school is not on Oshitech yet. Approving will add it as a new school and link this application." : "Check the school the applicant typed, then approve."}</span>
+          </label>}
           <div className="mt-4 flex justify-end gap-2 border-t border-slate-200 pt-3"><button className="btn-ghost inline-flex items-center !px-3 !py-2 text-xs" disabled={!!reviewing} onClick={() => review(application, "reject")}>{reviewing === application.id ? <><Spinner className="mr-1.5 h-3.5 w-3.5" />Working…</> : "Reject"}</button><button className="btn-primary inline-flex items-center !px-3 !py-2 text-xs" disabled={!!reviewing} onClick={() => review(application, "approve")}>{reviewing === application.id ? <><Spinner className="mr-1.5 h-3.5 w-3.5" />Working…</> : "Approve registration"}</button></div>
         </article>;
       })}</div> : !applicationError && <div className="mt-5 rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center"><span className="mx-auto grid h-10 w-10 place-items-center rounded-xl bg-slate-100 text-slate-500"><Icon name="check" /></span><p className="mt-3 text-sm font-medium text-slate-700">No applications waiting for review</p><p className="mt-1 text-xs text-slate-400">New student and teacher registrations will appear here.</p></div>}

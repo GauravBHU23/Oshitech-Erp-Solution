@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.campus.models import FeeCheckout, FeeInvoice, FeePayment
 from app.campus.payments import PaymentError, cashfree_request
 from app.config import get_settings
+from app.core import phonepe
 from app.core.audit import log_action
 from app.core.errors import ApiError
 from app.core.validators import normalize_mobile
@@ -25,7 +26,13 @@ class PaymentUnavailable(Exception):
 
 
 def merchant_account(school_id) -> dict | None:
+    """School ka apna merchant: PhonePe (pehle) ya Cashfree (backup)."""
     settings = get_settings()
+    if not settings.site_url.startswith("https://"):
+        return None
+    pp = settings.school_fee_phonepe_accounts_dict.get(str(school_id))
+    if isinstance(pp, dict) and phonepe.valid_account({**pp, "mode": pp.get("mode", "production")}):
+        return {**pp, "mode": pp.get("mode", "production"), "client_version": str(pp.get("client_version") or "1"), "provider": "phonepe"}
     accounts = settings.school_fee_cashfree_accounts_dict
     account = accounts.get(str(school_id)) if isinstance(accounts, dict) else None
     if (
@@ -33,13 +40,14 @@ def merchant_account(school_id) -> dict | None:
         and account.get("mode") in ("sandbox", "production")
         and account.get("app_id")
         and account.get("secret_key")
-        and settings.site_url.startswith("https://")
     ):
         return account
     return None
 
 
 def merchant_key(account: dict) -> str:
+    if account.get("provider") == "phonepe":
+        return f"phonepe:{account['mode']}:{account['client_id']}"
     return f"{account['mode']}:{account['app_id']}"
 
 
@@ -114,6 +122,7 @@ def _matches_amount(value, expected: Decimal) -> bool:
 
 
 async def _settle_checkout(db: AsyncSession, checkout: FeeCheckout, gateway_payment: dict, request) -> FeePayment:
+    """gateway_payment: Cashfree payment dict, ya PhonePe ke liye {"cf_payment_id": txn, "payment_completion_time": iso}."""
     invoice = (await db.execute(select(FeeInvoice).where(FeeInvoice.id == checkout.invoice_id).with_for_update())).scalar_one()
     checkout = (await db.execute(select(FeeCheckout).where(FeeCheckout.id == checkout.id))).scalar_one()
     if checkout.payment_id:
@@ -168,6 +177,57 @@ async def _close_checkout(db: AsyncSession, checkout: FeeCheckout) -> None:
         await db.flush()
 
 
+def _phonepe_url_key(checkout: FeeCheckout) -> str:
+    return f"fee-phonepe-url:{checkout.id}"
+
+
+async def _phonepe_status(db: AsyncSession, checkout: FeeCheckout, account: dict, request, result: dict, *, start: bool) -> dict:
+    from app.core.security.sessions import get_redis
+
+    now = datetime.now(timezone.utc)
+    order_id = _order_id(checkout.id)
+    try:
+        order = await phonepe.order_status(order_id, account=account)
+        if order is None:
+            if checkout.expires_at <= now:
+                await _close_checkout(db, checkout)
+                return {**result, "status": "expired"}
+            if not start:
+                return {**result, "status": "pending"}
+            seconds = int((checkout.expires_at - now).total_seconds())
+            created = await phonepe.create_checkout(
+                order_id, phonepe.paise(checkout.amount), f"{get_settings().site_url.rstrip('/')}/parent-dashboard?fee_checkout={checkout.id}",
+                account=account, message="School fee", expire_after=max(300, min(seconds, 3600)),
+            )
+            await get_redis().set(_phonepe_url_key(checkout), created["redirectUrl"].encode(), ex=max(60, seconds))
+            return {**result, "status": "ready", "provider": "phonepe", "redirect_url": created["redirectUrl"]}
+    except phonepe.PhonePeError as error:
+        raise PaymentError(str(error), status=error.status) from error
+    if not isinstance(order, dict) or not _matches_amount(Decimal(int(order.get("amount") or 0)) / 100, checkout.amount):
+        raise PaymentError("The order details do not match the invoice.")
+    state = order.get("state")
+    if state == "COMPLETED":
+        paid = phonepe.completed_payment(order)
+        if not paid or paid[1] != phonepe.paise(checkout.amount):
+            raise PaymentError("The confirmed payment amount does not match the invoice.")
+        completed = ""
+        if paid[2]:
+            try:
+                completed = datetime.fromtimestamp(int(paid[2]) / 1000, tz=timezone.utc).isoformat()
+            except (TypeError, ValueError, OverflowError):
+                completed = ""
+        receipt = await _settle_checkout(db, checkout, {"cf_payment_id": paid[0], "payment_completion_time": completed}, request)
+        await get_redis().delete(_phonepe_url_key(checkout))
+        return {**result, "status": "paid", "payment_id": str(receipt.id)}
+    if state == "FAILED" or checkout.expires_at <= now - timedelta(minutes=10):
+        await _close_checkout(db, checkout)
+        return {**result, "status": "expired"}
+    url = await get_redis().get(_phonepe_url_key(checkout)) if start else None
+    if url:
+        return {**result, "status": "ready", "provider": "phonepe", "redirect_url": url.decode() if isinstance(url, bytes) else str(url)}
+    return {**result, "status": "pending"}
+
+
 async def checkout_status(db: AsyncSession, checkout: FeeCheckout, account: dict, request, *, start: bool = False) -> dict:
     result = {"checkout_id": str(checkout.id)}
     if checkout.payment_id:
@@ -176,6 +236,8 @@ async def checkout_status(db: AsyncSession, checkout: FeeCheckout, account: dict
         raise PaymentError("The order belongs to a different merchant account.")
     if checkout.closed and start:
         return {**result, "status": "expired"}
+    if account.get("provider") == "phonepe":
+        return await _phonepe_status(db, checkout, account, request, result, start=start)
 
     order = await _gateway_order(checkout, account)
     if order is None:

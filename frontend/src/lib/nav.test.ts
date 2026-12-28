@@ -99,6 +99,8 @@ describe("STRE exam portal admin is separate from school modules", () => {
   });
   it.each([
     ["stre_admin", "/stre-admin/registrations", true],
+    ["stre_admin", "/stre-admin/attendance", true],
+    ["stre_admin", "/stre-admin/online-monitor", true],
     ["stre_admin", "/manage/stre-exams", true],
     ["stre_admin", "/manage/stre-exam-slots", true],
     ["stre_admin", "/manage/students", false],

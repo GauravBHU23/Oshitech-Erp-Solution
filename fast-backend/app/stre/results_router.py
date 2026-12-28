@@ -6,7 +6,7 @@ import csv
 import io
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, Request, UploadFile, status
 from fastapi.responses import JSONResponse, Response
@@ -19,6 +19,7 @@ from app.core.deps import AuthenticatedUser, get_current_user, get_db_session
 from app.core.emails import deliver
 from app.core.errors import ApiError
 from app.core.security.rate_limit import shared_ip_rate_limit
+from app.stre import exam_engine
 from app.stre.admin_router import _get_exam_or_404, _require_admin
 from app.stre.models import StreEmailLog, StreExam, StreRegistration, StreResult, class_level_label
 from app.stre.public_router import _check_captcha_and_turnstile, _pydantic_errors_to_dict
@@ -46,12 +47,16 @@ async def _exam_from_query(db: AsyncSession, exam_id: str | uuid.UUID | None) ->
     return await _get_exam_or_404(db, exam_uuid)
 
 
-async def _candidate_count(db: AsyncSession, exam: StreExam) -> int:
-    from sqlalchemy import func
+async def _candidate_count(db: AsyncSession, exam: StreExam, reg: StreRegistration) -> int:
+    """Candidates with marks in the same class band: ranks are counted within the band."""
+    from app.stre.exam_engine import class_band_for_level
 
-    return await db.scalar(
-        select(func.count()).select_from(StreResult).where(StreResult.exam_id == exam.id, StreResult.is_absent.is_(False), StreResult.marks.is_not(None))
-    ) or 0
+    band = class_band_for_level(reg.class_level)
+    levels = (await db.execute(
+        select(StreRegistration.class_level).join(StreResult, StreResult.registration_id == StreRegistration.id).where(
+            StreResult.exam_id == exam.id, StreResult.is_absent.is_(False), StreResult.marks.is_not(None))
+    )).scalars().all()
+    return sum(1 for level in levels if class_band_for_level(level) == band)
 
 
 # ---------------------------------------------------------------- admin
@@ -100,6 +105,22 @@ async def result_save(request: Request, current: AuthenticatedUser = Depends(get
         return JSONResponse(status_code=400, content={"detail": f"{len(errors)} row(s) have problems. Nothing was saved.", "errors": errors})
     await log_action(db, request, "stre_results_saved", user_id=current.user.id, model_name="StreExam", object_id=exam.id, changes={"exam": exam.code, "rows": saved})
     return {"saved": saved, "detail": f"Marks saved for {saved} candidate(s)."}
+
+
+@router.delete("/admin/results/{registration_id}/", status_code=status.HTTP_204_NO_CONTENT)
+async def result_delete(request: Request, registration_id: uuid.UUID, current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session)):
+    _require_admin(current)
+    result = (await db.execute(select(StreResult).where(StreResult.registration_id == registration_id))).scalar_one_or_none()
+    if result is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "Not found.")
+    reg = await db.get(StreRegistration, registration_id)
+    exam = await db.get(StreExam, result.exam_id)
+    await log_action(db, request, "stre_result_deleted", user_id=current.user.id, model_name="StreRegistration", object_id=registration_id,
+                     changes={"exam": exam.code if exam else "", "registration_no": reg.registration_no if reg else ""})
+    await db.delete(result)
+    await db.flush()
+    if exam is not None:
+        await recompute_ranks(db, exam)
 
 
 def _read_table(filename: str, raw: bytes) -> list[list]:
@@ -206,12 +227,17 @@ async def result_publish(request: Request, current: AuthenticatedUser = Depends(
     if publish:
         from sqlalchemy import func
 
-        total = len(await candidates(db, exam))
-        absent_count = await db.scalar(select(func.count()).select_from(StreResult).where(StreResult.exam_id == exam.id, StreResult.is_absent.is_(True))) or 0
-        marked_count = await db.scalar(select(func.count()).select_from(StreResult).where(StreResult.exam_id == exam.id, StreResult.marks.is_not(None))) or 0
-        done = absent_count + marked_count
-        if total == 0 or done == 0:
+        from sqlalchemy import or_
+
+        pool_ids = [r.id for r in await candidates(db, exam)]
+        total = len(pool_ids)
+        if total == 0:
             raise ApiError(status.HTTP_400_BAD_REQUEST, {"detail": "Enter marks before publishing the result."})
+        done = await db.scalar(select(func.count()).select_from(StreResult).where(
+            StreResult.exam_id == exam.id, StreResult.registration_id.in_(pool_ids),
+            or_(StreResult.is_absent.is_(True), StreResult.marks.is_not(None)))) or 0
+        if done < total:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"detail": f"Marks are missing for {total - done} of {total} candidates. Enter marks (or mark absent) for every candidate, then publish the result."})
         await recompute_ranks(db, exam)
 
     exam.results_published = publish
@@ -289,7 +315,7 @@ async def _published_result(db: AsyncSession, reg: StreRegistration, exam: StreE
 
 @router.post("/result/", response_model=StrePublicResultOut, dependencies=[Depends(shared_ip_rate_limit(scope="stre", limit=150, window_seconds=3600))])
 async def public_result(request: Request, db: AsyncSession = Depends(get_db_session)):
-    """Roll no + mobile + captcha se, ya POST body token se result."""
+    """Roll no + date of birth + captcha se, ya POST body token se result."""
     body = await request.json()
     token = str(body.get("token", ""))
     if token:
@@ -299,15 +325,97 @@ async def public_result(request: Request, db: AsyncSession = Depends(get_db_sess
     else:
         await _check_captcha_and_turnstile(db, request, body.get("captcha_id"), body.get("captcha"), body.get("turnstile_token"))
         roll = str(body.get("roll_no", "")).strip().upper()
-        mobile = re.sub(r"\D", "", str(body.get("mobile", "")))[-10:]
-        reg = (await db.execute(select(StreRegistration).where(StreRegistration.roll_no == roll, StreRegistration.mobile == mobile))).scalar_one_or_none()
+        try:
+            dob = date.fromisoformat(str(body.get("date_of_birth", "")).strip())
+        except ValueError:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"date_of_birth": ["Enter your date of birth."]})
+        reg = (await db.execute(select(StreRegistration).where(StreRegistration.roll_no == roll, StreRegistration.date_of_birth == dob))).scalar_one_or_none()
         if reg is None:
-            raise ApiError(status.HTTP_400_BAD_REQUEST, "No candidate found with this roll number and mobile number.")
+            raise ApiError(status.HTTP_400_BAD_REQUEST, "No candidate found with this roll number and date of birth.")
 
     exam = (await db.execute(select(StreExam).where(StreExam.id == reg.exam_id))).scalar_one()
     result = await _published_result(db, reg, exam)
-    count = await _candidate_count(db, exam)
-    return StrePublicResultOut(**result_payload(result, reg, exam, count))
+    count = await _candidate_count(db, exam, reg)
+    payload = result_payload(result, reg, exam, count)
+    payload["review"] = await exam_engine.result_review(db, reg, exam, await _objected(db, reg))
+    return StrePublicResultOut(**payload)
+
+
+async def _objected(db: AsyncSession, reg: StreRegistration) -> set[int]:
+    from app.stre.models import StreSupportTicket
+    from app.stre.result_review import objection_number
+
+    subjects = (await db.execute(select(StreSupportTicket.subject).where(StreSupportTicket.registration_id == reg.id))).scalars().all()
+    return {objection_number(t) for t in subjects} - {None}
+
+
+@router.post("/result/objection/", status_code=201, dependencies=[Depends(shared_ip_rate_limit(scope="stre", limit=150, window_seconds=3600))])
+async def result_objection(request: Request, db: AsyncSession = Depends(get_db_session)):
+    """After results: the candidate disputes the answer key for one question (saved as a support ticket)."""
+    from app.stre.models import StreSupportTicket
+    from app.stre.public_router import _next_ticket_no
+    from app.stre.result_review import OBJECTION_PREFIX
+
+    body = await request.json()
+    token = str(body.get("token", "")).strip()
+    if token:
+        reg = (await db.execute(select(StreRegistration).where(StreRegistration.access_token == token))).scalar_one_or_none()
+        if reg is None:
+            raise ApiError(status.HTTP_404_NOT_FOUND, "Not found.")
+    else:
+        roll = str(body.get("roll_no", "")).strip().upper()
+        try:
+            dob = date.fromisoformat(str(body.get("date_of_birth", "")).strip())
+        except ValueError:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"date_of_birth": ["Enter your date of birth."]})
+        reg = (await db.execute(select(StreRegistration).where(StreRegistration.roll_no == roll, StreRegistration.date_of_birth == dob))).scalar_one_or_none()
+        if reg is None:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, "No candidate found with this roll number and date of birth.")
+    exam = (await db.execute(select(StreExam).where(StreExam.id == reg.exam_id))).scalar_one()
+    await _published_result(db, reg, exam)
+    try:
+        number = int(body.get("question_number"))
+    except (TypeError, ValueError):
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"question_number": ["Choose the question."]})
+    reason = str(body.get("reason", "")).strip()
+    if len(reason) < 10:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"reason": ["Write at least 10 characters: why do you think the answer is wrong?"]})
+    review = await exam_engine.result_review(db, reg, exam)
+    if review is None:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "Answer-key objections are only for the online exam.")
+    if not 1 <= number <= len(review["questions"]):
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"question_number": ["Choose a question from your paper."]})
+    existing = await _objected(db, reg)
+    if number in existing:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, f"You have already sent an objection for question {number}.")
+    if len(existing) >= 10:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "You can send up to 10 answer-key objections.")
+    q = review["questions"][number - 1]
+    options = "\n".join(f"{o['letter']}. {o['text']}" for o in q["options"])
+    ticket = StreSupportTicket(
+        id=uuid.uuid4(), registration_id=reg.id, registration_no=reg.registration_no, name=reg.full_name, email=reg.email, mobile=reg.mobile,
+        category=StreSupportTicket.Category.OTHER, subject=f"{OBJECTION_PREFIX}{number} ({q['section']})"[:160],
+        message=(f"Roll no: {reg.roll_no}\nQuestion {number}: {q['text']}\n{options}\n"
+                 f"Answer key: {q['correct_answer'] or '-'} · Candidate's answer: {q['your_answer'] or 'not answered'}\n\n"
+                 f"Candidate's reason:\n{reason[:1500]}")[:3000],
+    )
+    ticket.ticket_no = await _next_ticket_no(db)
+    db.add(ticket)
+    await db.commit()
+    return {"ticket_no": ticket.ticket_no, "detail": f"Objection {ticket.ticket_no} received. The exam cell will review it and reply on {reg.email}."}
+
+
+@router.post("/admin/results/regrade/")
+async def results_regrade(request: Request, current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session)):
+    """Re-score all online attempts with the current answer key, then recompute ranks."""
+    _require_admin(current)
+    body = await request.json()
+    exam = await _exam_from_query(db, body.get("exam"))
+    count = await exam_engine.regrade_exam(db, exam)
+    await recompute_ranks(db, exam)
+    await log_action(db, request, "stre_results_regraded", user_id=current.user.id, model_name="StreExam", object_id=exam.id, changes={"exam": exam.code, "attempts": count})
+    await db.commit()
+    return {"regraded": count, "detail": f"{count} online attempt(s) re-scored with the current answer key. Ranks updated."}
 
 
 @router.get("/certificate/verify/{code}/", response_model=StreCertificateVerifyOut, dependencies=[Depends(shared_ip_rate_limit(scope="stre", limit=150, window_seconds=3600))])
@@ -324,6 +432,6 @@ async def certificate_verify(code: str, db: AsyncSession = Depends(get_db_sessio
     if not result.award(exam):
         return StreCertificateVerifyOut(valid=False)
     reg = (await db.execute(select(StreRegistration).where(StreRegistration.id == result.registration_id))).scalar_one()
-    count = await _candidate_count(db, exam)
+    count = await _candidate_count(db, exam, reg)
     payload = result_payload(result, reg, exam, count, full=False)
     return StreCertificateVerifyOut(valid=True, certificate_code=result.certificate_code, **payload)

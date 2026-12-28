@@ -1,8 +1,46 @@
 import unittest
-from unittest.mock import MagicMock, patch
+from datetime import date
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.stre import public_router
 from app.stre.public_router import _pydantic_errors_to_dict, manual_payment_enabled, online_checkout_enabled, payment_mode
+
+
+class RegistrationDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_confirmation_uses_queued_entry_and_new_session(self):
+        entry = MagicMock(status="queued", kind="registration")
+        reg, exam = MagicMock(), MagicMock()
+        db = AsyncMock()
+        db.get.side_effect = [entry, reg, exam]
+        with patch.object(public_router, "async_session_maker") as sessions, patch.object(public_router, "deliver") as send:
+            sessions.return_value.__aenter__.return_value = db
+            await public_router._deliver_registration(entry.id)
+            send.assert_awaited_once_with(db, reg, exam, "registration", log_entry=entry)
+
+    async def test_completed_confirmation_is_not_sent_again(self):
+        db = AsyncMock()
+        db.get.return_value = MagicMock(status="sent")
+        with patch.object(public_router, "async_session_maker") as sessions, patch.object(public_router, "deliver") as send:
+            sessions.return_value.__aenter__.return_value = db
+            await public_router._deliver_registration(MagicMock())
+            send.assert_not_awaited()
+
+
+class StatusDataTests(unittest.IsolatedAsyncioTestCase):
+    async def test_status_includes_candidate_name_and_date_of_birth(self):
+        registration = SimpleNamespace(
+            status="payment_pending", status_label=lambda: "Payment pending", access_token="token",
+            registration_no="STRE2027-000123", full_name="Riya Verma", date_of_birth=date(2010, 8, 15),
+            amount=200, payment_reference="", payment_attempts=0, last_payment_status="",
+            last_payment_error="", exam_mode="offline",
+        )
+        exam = SimpleNamespace(results_published=False)
+
+        data = await public_router._status_data(AsyncMock(), registration, exam)
+
+        self.assertEqual(data["full_name"], "Riya Verma")
+        self.assertEqual(data["date_of_birth"], "2010-08-15")
 
 
 def _settings(**overrides):
@@ -99,7 +137,7 @@ class RouteRegistrationTests(unittest.TestCase):
         paths = {r.path for r in router.routes}
         expected = {
             "/public/", "/register/", "/status/", "/pay/order/", "/pay/verify/", "/pay/failed/",
-            "/pay/manual/", "/pay/cashfree-webhook/", "/admit-card/", "/admit-card/download/",
+            "/pay/manual/", "/pay/cashfree-webhook/", "/pay/phonepe-webhook/", "/admit-card/", "/admit-card/download/",
             "/registration/download/", "/question-paper/download/", "/files/{token}/{kind}/", "/verify/{roll_no}/", "/otp/send/",
             "/otp/verify/", "/captcha/", "/notices/", "/notice-files/{notice_id}/", "/support/",
         }
@@ -109,8 +147,10 @@ class RouteRegistrationTests(unittest.TestCase):
         from app.main import app
         from app.stre.public_router import router as stre_router
 
-        wrapper_routers = [w.original_router for w in app.routes if getattr(w, "original_router", None) is not None]
-        self.assertIn(stre_router, wrapper_routers)
+        from tests.route_paths import route_paths
+        paths = set(route_paths(app))
+        self.assertIn("/api/v1/stre/register/", paths)
+        self.assertIn("/api/v1/stre/public/", paths)
 
 
 if __name__ == "__main__":

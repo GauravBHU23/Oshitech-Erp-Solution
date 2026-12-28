@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { colors } from "../../theme/colors";
 import {
-  ApiError,
   SupportMessageRow,
   SupportRequestRow,
   fetchSupportMessages,

@@ -11,9 +11,11 @@ auto-confirm the same way, so bulk actions here just do the work inline."""
 import logging
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from io import BytesIO
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile, status
-from sqlalchemy import delete, func, or_, select
+from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, Response, UploadFile, status
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import log_action
@@ -26,6 +28,8 @@ from app.core.pagination import Page, PageParams, paginate
 from app.core.pii import decrypt_aadhaar, encrypt_aadhaar
 from app.core.roles import Role
 from app.stre import payments
+from app.stre.placeholders import window_label
+from app.stre.exam_engine import _question_payload, answer_sheet, class_band_for_level, exam_readiness
 from app.stre.files import (
     delete_notice_attachment,
     delete_registration_file,
@@ -40,11 +44,15 @@ from app.stre.models import (
     StreExam,
     StreExamSlot,
     StreExamSession,
+    StreExamAttendance,
+    StreExamAnswer,
+    StreFeedback,
     StreProctorSnapshot,
     StreNotice,
     StreQuestion,
     StreQuestionOption,
     StreRegistration,
+    StreResult,
     StreSubject,
     StreSupportTicket,
     class_level_label,
@@ -149,6 +157,7 @@ async def create_exam(
     if await db.scalar(select(StreExam.id).where(StreExam.code == body.code)):
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"code": ["An exam with this code already exists."]})
     exam = StreExam(id=uuid.uuid4(), **body.model_dump())
+    exam.exam_time = window_label(exam.online_window_start, exam.online_window_end) or exam.exam_time
     db.add(exam)
     await db.flush()
     await log_action(db, request, "create", user_id=current.user.id, model_name="StreExam", object_id=exam.id)
@@ -173,8 +182,15 @@ async def update_exam(
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"last_date": ["The last date to register must be on or before the exam date."]})
     if "code" in data and data["code"] != exam.code and await db.scalar(select(StreExam.id).where(StreExam.code == data["code"])):
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"code": ["An exam with this code already exists."]})
+    section_limits = data.get("section_time_limits", exam.section_time_limits or {}) or {}
+    duration = data.get("online_duration_minutes", exam.online_duration_minutes)
+    if sum(section_limits.values()) > duration:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"section_time_limits": ["The sum of section times cannot exceed the online exam duration."]})
+    if data.get("section_time_limits", {}) is None:
+        data["section_time_limits"] = {}
     for field, value in data.items():
         setattr(exam, field, value)
+    exam.exam_time = window_label(exam.online_window_start, exam.online_window_end) or exam.exam_time
     await db.flush()
     await log_action(db, request, "update", user_id=current.user.id, model_name="StreExam", object_id=exam.id)
     await db.refresh(exam)
@@ -187,10 +203,37 @@ async def delete_exam(request: Request, exam_id: uuid.UUID, current: Authenticat
     _require_admin(current)
     exam = await _get_exam_or_404(db, exam_id)
     if await db.scalar(select(StreRegistration.id).where(StreRegistration.exam_id == exam.id)):
-        raise ApiError(status.HTTP_400_BAD_REQUEST, {"detail": "This exam has registrations and cannot be deleted. Close registration instead."})
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"detail": "This exam has registrations and cannot be deleted. Use \"Clear all exam data\" first."})
     await db.delete(exam)
     await db.flush()
     await log_action(db, request, "delete", user_id=current.user.id, model_name="StreExam", object_id=exam_id)
+
+
+@router.post("/exams/{exam_id}/clear-data/")
+async def clear_exam_data(request: Request, exam_id: uuid.UUID, body: dict | None = None, current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session)):
+    _require_admin(current)
+    exam = await _get_exam_or_404(db, exam_id)
+    if str((body or {}).get("confirm", "")).strip().upper() != exam.code.upper():
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"detail": f"Type the exam code {exam.code} to confirm."})
+    reg_ids = select(StreRegistration.id).where(StreRegistration.exam_id == exam.id)
+    session_ids = select(StreExamSession.id).where(StreExamSession.registration_id.in_(reg_ids))
+    regs = (await db.execute(select(StreRegistration).where(StreRegistration.exam_id == exam.id))).scalars().all()
+    files = [f for reg in regs for f in (reg.photo, reg.signature) if f]
+    files.extend(img for img in (await db.execute(select(StreProctorSnapshot.image).where(StreProctorSnapshot.session_id.in_(session_ids)))).scalars() if img)
+    await db.execute(delete(StreExamAnswer).where(StreExamAnswer.session_id.in_(session_ids)))
+    await db.execute(delete(StreProctorSnapshot).where(StreProctorSnapshot.session_id.in_(session_ids)))
+    await db.execute(delete(StreExamSession).where(StreExamSession.registration_id.in_(reg_ids)))
+    for model in (StreExamAttendance, StreResult, StreFeedback, StreEmailLog):
+        await db.execute(delete(model).where(model.registration_id.in_(reg_ids)))
+    tickets = (await db.execute(delete(StreSupportTicket).where(StreSupportTicket.registration_id.in_(reg_ids)))).rowcount or 0
+    await db.execute(delete(StreResult).where(StreResult.exam_id == exam.id))
+    await db.execute(delete(StreRegistration).where(StreRegistration.exam_id == exam.id))
+    await db.flush()
+    counts = {"registrations": len(regs), "support_tickets": tickets}
+    await log_action(db, request, "stre_exam_data_cleared", user_id=current.user.id, model_name="StreExam", object_id=exam.id, changes=counts)
+    for f in files:
+        delete_registration_file(f)
+    return {"detail": f"Cleared {len(regs)} registrations and {tickets} support tickets for {exam.code}.", **counts}
 
 
 @router.get("/subjects/", response_model=Page[StreSubjectOut])
@@ -305,7 +348,7 @@ async def delete_exam_slot(request: Request, slot_id: uuid.UUID, current: Authen
 async def _question_out(db: AsyncSession, question: StreQuestion) -> StreQuestionOut:
     options = (await db.execute(select(StreQuestionOption).where(StreQuestionOption.question_id == question.id).order_by(StreQuestionOption.order))).scalars().all()
     return StreQuestionOut(
-        id=question.id, exam_id=question.exam_id, text=question.text, marks=question.marks, order=question.order,
+        id=question.id, exam_id=question.exam_id, subject=question.subject, class_band=question.class_band, section=question.section, text=question.text, marks=question.marks, order=question.order,
         is_active=question.is_active, created_at=question.created_at,
         options=[StreQuestionOptionOut.model_validate(opt) for opt in options],
     )
@@ -332,7 +375,7 @@ async def create_question(request: Request, body: StreQuestionCreate, current: A
     _require_admin(current)
     if not await db.scalar(select(StreExam.id).where(StreExam.id == body.exam_id)):
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"exam_id": ["A valid exam is required."]})
-    question = StreQuestion(id=uuid.uuid4(), exam_id=body.exam_id, text=body.text, marks=body.marks, order=body.order, is_active=body.is_active)
+    question = StreQuestion(id=uuid.uuid4(), exam_id=body.exam_id, subject=body.subject.strip(), class_band=body.class_band, section=body.section.strip() or "General", text=body.text, marks=body.marks, order=body.order, is_active=body.is_active)
     db.add(question)
     await db.flush()
     for i, opt in enumerate(body.options):
@@ -388,7 +431,7 @@ async def question_import_template(exam: str, current: AuthenticatedUser = Depen
 
 @router.post("/questions/import/")
 async def question_import_commit(
-    request: Request, exam: str, file: UploadFile, dry_run: str = Form("true"),
+    request: Request, exam: str, file: UploadFile, dry_run: str = Form("true"), section: str = Form(""), class_band: str = Form(""),
     current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
 ):
     _require_admin(current)
@@ -399,13 +442,14 @@ async def question_import_commit(
     rows, header_error = question_import.parse_rows(file.filename or "", raw)
     if header_error:
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"file": [header_error]})
+    question_import.apply_overrides(rows, section, class_band)
     valid, errors = question_import.validate_rows(rows)
     is_dry_run = str(dry_run).lower() != "false"
     if is_dry_run or errors:
         return {
             "total": len(rows), "valid": len(valid), "invalid": len(errors),
             "errors": errors[:300],
-            "preview": [{"question": r["question"], "options": r["options"], "correct": r["correct"], "marks": str(r["marks"])} for r in valid[:15]],
+            "preview": [{"question": r["question"], "subject": r.get("subject", ""), "class_band": r.get("class_band", "all"), "section": r.get("section", "General"), "options": r["options"], "correct": r["correct"], "marks": str(r["marks"])} for r in valid[:15]],
         }
     imported = await question_import.import_rows(db, exam_row, valid)
     await log_action(db, request, "stre_questions_imported", user_id=current.user.id, model_name="StreExam", object_id=exam_row.id, changes={"exam": exam_row.code, "rows": imported, "file": file.filename})
@@ -448,7 +492,7 @@ def _reg_search_filter(stmt, search: str):
     ))
 
 
-def _registrations_base_stmt(exam: uuid.UUID | None, reg_status: str | None, subject: str | None, payment_issue: str | None, search: str):
+def _registrations_base_stmt(exam: uuid.UUID | None, reg_status: str | None, subject: str | None, payment_issue: str | None, search: str, hide_online_unpaid: bool = False):
     stmt = select(StreRegistration)
     if exam:
         stmt = stmt.where(StreRegistration.exam_id == exam)
@@ -457,8 +501,9 @@ def _registrations_base_stmt(exam: uuid.UUID | None, reg_status: str | None, sub
     else:
         if reg_status:
             stmt = stmt.where(StreRegistration.status == reg_status)
-        elif reg_status != StreRegistration.Status.PAYMENT_PENDING:
-            stmt = stmt.where(StreRegistration.status != StreRegistration.Status.PAYMENT_PENDING)
+        elif hide_online_unpaid:
+            # Export: online ke adhoore (unpaid) attempt nahi; offline wale cash dete hain, isliye rehte hain.
+            stmt = stmt.where(or_(StreRegistration.status != StreRegistration.Status.PAYMENT_PENDING, StreRegistration.exam_mode != "online"))
     if subject:
         stmt = stmt.where(StreRegistration.subject == subject)
     if search:
@@ -498,16 +543,185 @@ async def registration_stats(
         unpaid_stmt = unpaid_stmt.where(StreRegistration.exam_id == exam)
     failed = await db.scalar(select(func.count()).select_from(unpaid_stmt.where(StreRegistration.last_payment_status.in_(["failed", "cancelled"])).subquery())) or 0
     by_status["payment_pending"] = await db.scalar(select(func.count()).select_from(unpaid_stmt.subquery())) or 0
-    total = await db.scalar(select(func.count()).select_from(stmt.where(StreRegistration.status != StreRegistration.Status.PAYMENT_PENDING).subquery())) or 0
+    total = await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     email_failed_stmt = select(func.count()).select_from(StreEmailLog).where(
         StreEmailLog.registration_id.in_(select(StreRegistration.id).select_from(stmt.subquery())),
         StreEmailLog.status == StreEmailLog.Status.FAILED,
     )
     email_failed = await db.scalar(email_failed_stmt) or 0
+    login_eligible_stmt = stmt.where(StreRegistration.status.in_([StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED]))
+    login_eligible = await db.scalar(select(func.count()).select_from(login_eligible_stmt.subquery())) or 0
+    login_enabled = await db.scalar(select(func.count()).select_from(login_eligible_stmt.where(StreRegistration.login_enabled.is_(True)).subquery())) or 0
     return {
         "total": total, "by_status": by_status, "collected": collected, "payment_failed": failed, "email_failed": email_failed,
-        "auto_sync": payments.cashfree_enabled(), "last_payment_check": None,
+        "auto_sync": payments.gateway_enabled(), "last_payment_check": None,
+        "login_eligible": login_eligible, "login_enabled": login_enabled,
     }
+
+
+@router.get("/online-monitor/")
+async def online_exam_monitor(
+    exam: uuid.UUID | None = None,
+    current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
+):
+    _require_admin(current)
+    stmt = (select(StreRegistration, StreExam, StreExamSlot, StreExamSession)
+            .join(StreExam, StreExam.id == StreRegistration.exam_id)
+            .outerjoin(StreExamSlot, StreExamSlot.id == StreRegistration.slot_id)
+            .outerjoin(StreExamSession, StreExamSession.registration_id == StreRegistration.id)
+            .where(StreRegistration.exam_mode == "online", StreRegistration.status != StreRegistration.Status.CANCELLED))
+    if exam:
+        stmt = stmt.where(StreRegistration.exam_id == exam)
+    rows = (await db.execute(stmt.order_by(StreRegistration.registration_no))).all()
+    session_ids = [session.id for _, _, _, session in rows if session]
+    answered_map = {}
+    if session_ids:
+        answered_map = dict((await db.execute(
+            select(StreExamAnswer.session_id, func.count()).where(
+                StreExamAnswer.session_id.in_(session_ids), StreExamAnswer.selected_option_id.is_not(None)
+            ).group_by(StreExamAnswer.session_id)
+        )).all())
+    question_counts = {}
+    for reg, exam_obj, _, _ in rows:
+        key = (exam_obj.id, (reg.subject or "").casefold(), class_band_for_level(reg.class_level))
+        if key not in question_counts:
+            question_counts[key] = await db.scalar(select(func.count()).select_from(StreQuestion).where(
+                StreQuestion.exam_id == exam_obj.id, StreQuestion.is_active.is_(True),
+                or_(StreQuestion.subject == "", StreQuestion.subject.ilike((reg.subject or "").strip())),
+                or_(StreQuestion.class_band == "all", StreQuestion.class_band == key[2]),
+            )) or 0
+    now = datetime.now(timezone.utc)
+    counts = {"total": 0, "not_entered": 0, "opened": 0, "system_check": 0, "in_progress": 0, "active": 0, "disconnected": 0, "expired": 0, "submitted": 0, "issues": 0}
+    results = []
+    for reg, exam_obj, slot, session in rows:
+        issue_open = bool(session and session.issue_reported_at and not session.issue_resolved_at)
+        if session is None:
+            state = "not_entered"
+        elif session.status in (StreExamSession.Status.SUBMITTED, StreExamSession.Status.AUTO_SUBMITTED):
+            state = "submitted"
+        elif session.status == StreExamSession.Status.IN_PROGRESS:
+            seen = session.last_seen_at
+            if session.ends_at and session.ends_at <= now:
+                state = "expired"
+            else:
+                state = "active" if seen and now - seen <= timedelta(seconds=90) else "disconnected"
+            counts["in_progress"] += 1
+        elif session.system_check_passed_at:
+            state = "system_check"
+        else:
+            state = "opened"
+        counts["total"] += 1
+        counts[state] += 1
+        counts["issues"] += int(issue_open)
+        results.append({"id": str(reg.id), "exam_id": str(reg.exam_id), "registration_no": reg.registration_no,
+                        "roll_no": reg.roll_no, "name": reg.full_name, "mobile": reg.mobile, "email": reg.email,
+                        "school_name": reg.school_name, "class_level": reg.class_level, "slot": slot.label if slot else "",
+                        "registration_status": reg.status, "exam_state": state, "session_status": session.status if session else "",
+                        "opened_at": session.created_at if session else None, "system_check_at": session.system_check_passed_at if session else None,
+                        "started_at": session.started_at if session else None, "last_seen_at": session.last_seen_at if session else None,
+                        "submitted_at": session.submitted_at if session else None, "answered": answered_map.get(session.id, 0) if session else 0,
+                        "total_questions": question_counts.get((exam_obj.id, (reg.subject or "").casefold(), class_band_for_level(reg.class_level)), 0), "issue_note": session.issue_note if issue_open else "",
+                        "issue_reported_at": session.issue_reported_at if issue_open else None,
+                        "warning_count": (session.warning_count or 0) if session else 0,
+                        "last_warning": session.warnings[-1]["kind"] if session and session.warnings else "",
+                        "auto_submit_reason": (session.auto_submit_reason or "") if session else ""})
+    exam_stmt = select(StreExam).where(StreExam.id == exam) if exam else select(StreExam).where(
+        StreExam.id.in_(select(StreRegistration.exam_id).where(StreRegistration.exam_mode == "online")))
+    exams = (await db.execute(exam_stmt.order_by(StreExam.exam_date.desc()))).scalars().all()
+    readiness = [exam_readiness(e) for e in exams]
+    return {"counts": counts, "results": results, "readiness": readiness}
+
+
+@router.post("/online-monitor/{reg_id}/resolve/")
+async def resolve_online_exam_issue(
+    reg_id: uuid.UUID, request: Request,
+    current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
+):
+    _require_admin(current)
+    session = (await db.execute(select(StreExamSession).join(StreRegistration).where(
+        StreExamSession.registration_id == reg_id, StreRegistration.exam_mode == "online"
+    ).with_for_update())).scalar_one_or_none()
+    if session is None or not session.issue_reported_at or session.issue_resolved_at:
+        raise ApiError(404, "There is no open issue for this candidate.")
+    session.issue_resolved_at = datetime.now(timezone.utc)
+    await log_action(db, request, "stre_exam_issue_resolved", user_id=current.user.id,
+                     model_name="StreRegistration", object_id=reg_id,
+                     changes={"registration_id": str(reg_id)})
+    return {"detail": "Issue marked as resolved."}
+
+
+@router.get("/online-monitor/{reg_id}/answers/")
+async def online_exam_answer_sheet(
+    reg_id: uuid.UUID,
+    current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
+):
+    """Which questions this candidate attempted, and the option they picked."""
+    _require_admin(current)
+    row = (await db.execute(select(StreExamSession, StreRegistration).join(StreRegistration).where(
+        StreExamSession.registration_id == reg_id))).first()
+    if row is None:
+        raise ApiError(404, "This candidate has not opened the exam.")
+    session, reg = row
+    rows = answer_sheet(await _question_payload(db, session))
+    return {"registration_no": reg.registration_no, "name": reg.full_name, "status": session.status,
+            "answered": sum(r["answered"] for r in rows), "total": len(rows), "questions": rows}
+
+
+@router.post("/online-monitor/{reg_id}/extend/")
+async def extend_online_exam_time(
+    reg_id: uuid.UUID, request: Request, body: dict = Body(...),
+    current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
+):
+    """Give one candidate extra minutes while their online exam is running."""
+    from app.stre import exam_engine
+
+    _require_admin(current)
+    try:
+        minutes = int(body.get("minutes"))
+    except (TypeError, ValueError):
+        raise ApiError(400, {"minutes": ["Enter between 1 and 60 minutes."]})
+    row = (await db.execute(select(StreExamSession, StreRegistration).join(StreRegistration).where(
+        StreExamSession.registration_id == reg_id, StreRegistration.exam_mode == "online").with_for_update(of=StreExamSession))).first()
+    if row is None:
+        raise ApiError(400, "This candidate has not opened the exam.")
+    session, reg = row
+    exam_engine.extend_time(session, minutes)
+    await db.flush()
+    await log_action(db, request, "stre_exam_time_extended", user_id=current.user.id, model_name="StreRegistration", object_id=reg_id,
+                     changes={"registration_no": reg.registration_no, "minutes": minutes, "ends_at": session.ends_at.isoformat()})
+    local = session.ends_at.astimezone(exam_engine.IST)
+    return {"detail": f"{minutes} minute(s) added. New end time: {local:%I:%M %p}.", "ends_at": session.ends_at}
+
+
+@router.post("/online-monitor/{reg_id}/reset/")
+async def reset_online_exam_attempt(
+    reg_id: uuid.UUID, request: Request,
+    current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
+):
+    """Clear one candidate's online attempt (answers, camera photos, result, feedback) so they
+    can take the exam again — for test runs. The registration itself stays."""
+    from app.stre.models import StreExamAnswer, StreFeedback, StreResult
+
+    _require_admin(current)
+    row = (await db.execute(select(StreExamSession, StreRegistration).join(StreRegistration).where(
+        StreExamSession.registration_id == reg_id, StreRegistration.exam_mode == "online"))).first()
+    if row is None:
+        raise ApiError(400, "This candidate has not opened the exam, so there is nothing to reset.")
+    session, reg = row
+    info = {"registration_no": reg.registration_no, "status": str(session.status), "score": str(session.score) if session.score is not None else None}
+    snapshots = (await db.execute(_snapshots_for(reg_id))).scalars().all()
+    files = [s.image for s in snapshots if s.image]
+    for snapshot in snapshots:
+        await db.delete(snapshot)
+    await db.execute(delete(StreExamAnswer).where(StreExamAnswer.session_id == session.id))
+    await db.delete(session)
+    await db.execute(delete(StreResult).where(StreResult.registration_id == reg_id))
+    await db.execute(delete(StreFeedback).where(StreFeedback.registration_id == reg_id))
+    await db.flush()
+    await log_action(db, request, "stre_exam_attempt_reset", user_id=current.user.id, model_name="StreRegistration", object_id=reg_id, changes=info)
+    for f in files:
+        delete_registration_file(f)
+    return {"detail": "Attempt cleared. The candidate can take the exam again."}
 
 
 @router.get("/registrations/export/")
@@ -517,7 +731,7 @@ async def export_registrations(
     current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
 ):
     _require_admin(current)
-    stmt = _registrations_base_stmt(exam, reg_status, subject, payment_issue, search).order_by(StreRegistration.created_at.desc())
+    stmt = _registrations_base_stmt(exam, reg_status, subject, payment_issue, search, hide_online_unpaid=True).order_by(StreRegistration.created_at.desc())
     regs = (await db.execute(stmt)).scalars().all()
     from app.core.demographics import CASTE_CATEGORY_LABELS, STATE_LABELS
     from app.stre.models import GENDER_CHOICES
@@ -535,6 +749,180 @@ async def export_registrations(
     ]
     headers = ["Registration no", "Roll no", "First name", "Last name", "Father's name", "Gender", "Caste category", "State", "Class / Qualification", "School / College", "Address", "Email", "Mobile", "Subject", "Interests", "Aim of life", "Status", "Amount", "Payment ref", "Registered on"]
     return csv_download("stre-registrations.csv", headers, rows)
+
+
+ONLINE_PAYMENT_METHODS = ("phonepe", "cashfree", "razorpay")
+
+
+@router.get("/registrations/payments/")
+async def payment_ledger(
+    exam: uuid.UUID | None = None, method: str = "", mode: str = "", q: str = "", export: str = "",
+    date_from: date | None = Query(None, alias="from"), date_to: date | None = Query(None, alias="to"),
+    current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
+):
+    """Port of Django payments ledger: every received fee, who paid, how, when, recorded by whom."""
+    from app.accounts.models import User
+    from app.core.models import AuditLog
+    from app.stre.registration_slip_layout import METHOD_LABELS
+
+    _require_admin(current)
+    stmt = select(StreRegistration, StreExam.title).join(StreExam, StreExam.id == StreRegistration.exam_id).where(
+        StreRegistration.paid_at.is_not(None), StreRegistration.status != StreRegistration.Status.CANCELLED)
+    if exam:
+        stmt = stmt.where(StreRegistration.exam_id == exam)
+    method = method.strip().lower()
+    if method == "online":
+        stmt = stmt.where(StreRegistration.payment_method.in_(ONLINE_PAYMENT_METHODS))
+    elif method == "manual":
+        stmt = stmt.where(StreRegistration.payment_method.not_in(ONLINE_PAYMENT_METHODS))
+    elif method:
+        stmt = stmt.where(StreRegistration.payment_method == method)
+    if mode in ("online", "offline"):
+        stmt = stmt.where(StreRegistration.exam_mode == mode)
+    paid_day = func.date(func.timezone("Asia/Kolkata", StreRegistration.paid_at))
+    if date_from:
+        stmt = stmt.where(paid_day >= date_from)
+    if date_to:
+        stmt = stmt.where(paid_day <= date_to)
+    q = q.strip()
+    if q:
+        like = f"%{q}%"
+        stmt = stmt.where(or_(StreRegistration.first_name.ilike(like), StreRegistration.last_name.ilike(like),
+                              StreRegistration.registration_no.ilike(like), StreRegistration.roll_no.ilike(like),
+                              StreRegistration.mobile.ilike(like), StreRegistration.payment_reference.ilike(like)))
+    all_rows = (await db.execute(stmt.order_by(StreRegistration.paid_at.desc()))).all()
+    regs = all_rows if export == "csv" else all_rows[:2000]
+    by_method: dict = {}
+    total = 0
+    for reg, _title in all_rows:
+        key = reg.payment_method or "other"
+        entry = by_method.setdefault(key, {"count": 0, "amount": 0})
+        entry["count"] += 1
+        entry["amount"] += reg.amount or 0
+        total += reg.amount or 0
+    ids = [str(reg.id) for reg, _ in regs]
+    recorded: dict = {}
+    if ids:
+        logs = (await db.execute(select(AuditLog.object_id, User.first_name, User.last_name, User.email)
+                                 .outerjoin(User, User.id == AuditLog.user_id)
+                                 .where(AuditLog.action == "stre_payment_verified", AuditLog.model == "StreRegistration", AuditLog.object_id.in_(ids))
+                                 .order_by(AuditLog.created_at))).all()
+        for object_id, first, last, email in logs:
+            recorded[object_id] = f"{first or ''} {last or ''}".strip() or email or "Admin"
+    results = [{
+        "id": str(reg.id), "registration_no": reg.registration_no, "roll_no": reg.roll_no, "name": f"{reg.first_name} {reg.last_name}".strip(),
+        "mobile": reg.mobile, "exam_title": title, "exam_mode": reg.exam_mode, "amount": reg.amount,
+        "method": reg.payment_method, "method_label": METHOD_LABELS.get(reg.payment_method or "", (reg.payment_method or "-").title()),
+        "reference": reg.payment_reference or reg.razorpay_payment_id or "", "paid_at": reg.paid_at, "status": reg.status,
+        "recorded_by": "Online gateway" if reg.payment_method in ONLINE_PAYMENT_METHODS else recorded.get(str(reg.id), "-"),
+    } for reg, title in regs]
+    if export == "csv":
+        return csv_download("stre-fee-payments.csv",
+                            ["Paid on", "Registration no", "Roll no", "Name", "Mobile", "Exam mode", "Amount", "Method", "Receipt / reference", "Recorded by"],
+                            [[r["paid_at"].astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d-%m-%Y %H:%M"), r["registration_no"], r["roll_no"], r["name"], r["mobile"],
+                              r["exam_mode"], r["amount"], r["method_label"], r["reference"], r["recorded_by"]] for r in results])
+    return {"count": len(all_rows), "total_amount": total, "by_method": by_method, "truncated": len(all_rows) > len(regs), "results": results}
+
+
+@router.get("/registrations/attendance/")
+async def registration_attendance(
+    exam: uuid.UUID | None = None, mode: str = "",
+    current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
+):
+    """Attendance sheet includes every application, including unpaid/pending forms."""
+    _require_admin(current)
+    stmt = (select(StreRegistration, StreExam, StreExamSlot, StreExamSession, StreExamAttendance)
+            .join(StreExam, StreExam.id == StreRegistration.exam_id)
+            .outerjoin(StreExamSlot, StreExamSlot.id == StreRegistration.slot_id)
+            .outerjoin(StreExamSession, StreExamSession.registration_id == StreRegistration.id)
+            .outerjoin(StreExamAttendance, StreExamAttendance.registration_id == StreRegistration.id))
+    if exam:
+        stmt = stmt.where(StreRegistration.exam_id == exam)
+    if mode in {"online", "offline"}:
+        stmt = stmt.where(StreRegistration.exam_mode == mode)
+    rows = (await db.execute(stmt.order_by(StreExam.exam_date, StreRegistration.registration_no))).all()
+    counts = {"total": 0, "eligible": 0, "online": 0, "offline": 0, "present": 0, "absent": 0, "pending": 0, "cancelled": 0, "paid": 0}
+    results = []
+    for reg, exam_obj, slot, session, mark in rows:
+        online_started = bool(session and session.started_at)
+        attendance = "present" if online_started else (mark.status if mark else "pending")
+        source = "online" if online_started else (mark.source if mark else "")
+        marked_at = session.started_at if online_started else (mark.marked_at if mark else None)
+        counts["total"] += 1
+        counts[reg.exam_mode] += 1
+        counts[attendance] += 1
+        counts["cancelled"] += int(reg.status == StreRegistration.Status.CANCELLED)
+        counts["paid"] += int(reg.is_paid)
+        counts["eligible"] += int(reg.is_paid and reg.status != StreRegistration.Status.CANCELLED)
+        results.append({"id": str(reg.id), "exam_id": str(reg.exam_id), "exam": exam_obj.title,
+                        "registration_no": reg.registration_no, "roll_no": reg.roll_no, "name": reg.full_name,
+                        "school_name": reg.school_name, "class_level": reg.class_level, "subject": reg.subject,
+                        "exam_mode": reg.exam_mode, "slot": slot.label if slot else "", "registration_status": reg.status,
+                        "attendance": attendance, "attendance_source": source, "marked_at": marked_at,
+                        "session_status": session.status if session else "not_started"})
+    return {"counts": counts, "results": results}
+
+
+@router.get("/registrations/attendance/pdf/")
+async def registration_attendance_pdf(
+    exam: uuid.UUID, mode: str = "all",
+    current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
+):
+    _require_admin(current)
+    if mode not in {"all", "online", "offline"}:
+        raise ApiError(400, "Choose all, online, or offline.")
+    exam_obj = await _get_exam_or_404(db, exam)
+    data = await registration_attendance(exam=exam, mode="" if mode == "all" else mode, current=current, db=db)
+    from app.stre.pdf import create_attendance_sheet_pdf
+
+    content = create_attendance_sheet_pdf(exam_obj, data["results"], data["counts"], mode)
+    return Response(content=content, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{exam_obj.code.lower()}-{mode}-attendance.pdf"',
+        "Cache-Control": "private, no-store",
+    })
+
+
+@router.post("/registrations/{reg_id}/attendance/")
+async def mark_registration_attendance(
+    reg_id: uuid.UUID, body: dict, request: Request,
+    current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
+):
+    _require_admin(current)
+    reg = await _get_reg_or_404(db, reg_id)
+    state = str(body.get("status", "")).lower()
+    if state not in {"present", "absent"}:
+        raise ApiError(400, "Choose present or absent.")
+    mark = (await db.execute(select(StreExamAttendance).where(StreExamAttendance.registration_id == reg.id).with_for_update())).scalar_one_or_none()
+    if mark is None:
+        mark = StreExamAttendance(id=uuid.uuid4(), registration_id=reg.id, status=state, source="admin", marked_at=datetime.now(timezone.utc), note=str(body.get("note", ""))[:200])
+        db.add(mark)
+    else:
+        mark.status, mark.source, mark.marked_at, mark.note = state, "admin", datetime.now(timezone.utc), str(body.get("note", ""))[:200]
+    await db.flush()
+    await log_action(db, request, "stre_exam_attendance_marked", user_id=current.user.id,
+                     model_name="StreRegistration", object_id=reg.id,
+                     changes={"status": state, "exam_mode": reg.exam_mode})
+    return {"id": str(reg.id), "attendance": mark.status, "attendance_source": mark.source, "marked_at": mark.marked_at}
+
+
+@router.delete("/registrations/{reg_id}/attendance/", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_registration_attendance(reg_id: uuid.UUID, request: Request, current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session)):
+    _require_admin(current)
+    reg = await _get_reg_or_404(db, reg_id)
+    marks = (await db.execute(delete(StreExamAttendance).where(StreExamAttendance.registration_id == reg.id))).rowcount or 0
+    sessions, files = 0, []
+    if reg.exam_mode == "online":
+        session_ids = select(StreExamSession.id).where(StreExamSession.registration_id == reg.id)
+        files = [img for img in (await db.execute(select(StreProctorSnapshot.image).where(StreProctorSnapshot.session_id.in_(session_ids)))).scalars() if img]
+        await db.execute(delete(StreExamAnswer).where(StreExamAnswer.session_id.in_(session_ids)))
+        await db.execute(delete(StreProctorSnapshot).where(StreProctorSnapshot.session_id.in_(session_ids)))
+        sessions = (await db.execute(delete(StreExamSession).where(StreExamSession.registration_id == reg.id))).rowcount or 0
+    if not (marks or sessions):
+        raise ApiError(400, {"detail": "There is no attendance or online exam session to clear."})
+    await db.flush()
+    await log_action(db, request, "stre_exam_attendance_cleared", user_id=current.user.id, model_name="StreRegistration", object_id=reg.id, changes={"registration_no": reg.registration_no, "online_session_reset": bool(sessions)})
+    for f in files:
+        delete_registration_file(f)
 
 
 @router.get("/registrations/{reg_id}/", response_model=StreAdminRegistrationOut)
@@ -650,60 +1038,99 @@ async def delete_registration(request: Request, reg_id: uuid.UUID, current: Auth
         delete_registration_file(f)
 
 
-@router.post("/registrations/{reg_id}/mark-paid/", response_model=StreAdminRegistrationOut)
+MANUAL_PAYMENT_METHODS = ("cash", "upi", "bank", "cheque", "offline", "other")
+
+
+@router.post("/registrations/{reg_id}/change-mode/")
+async def change_mode(request: Request, reg_id: uuid.UUID, body: dict | None = None, current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session)):
+    """Port of Django change_mode: only the exam cell moves a candidate between offline and online."""
+    from app.stre.public_router import _mode_change_block
+
+    _require_admin(current)
+    reg = await _get_reg_or_404(db, reg_id)
+    target = str((body or {}).get("exam_mode", "")).strip().lower()
+    if target not in ("online", "offline"):
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"exam_mode": ["Choose online or offline."]})
+    if target != reg.exam_mode:
+        exam = (await db.execute(select(StreExam).where(StreExam.id == reg.exam_id))).scalar_one()
+        blocked = await _mode_change_block(db, reg, exam, target)
+        if blocked:
+            raise ApiError(status.HTTP_400_BAD_REQUEST, blocked)
+        old = reg.exam_mode
+        reg.exam_mode = target
+        await db.flush()
+        await log_action(db, request, "stre_exam_mode_changed", user_id=current.user.id, model_name="StreRegistration", object_id=reg.id, changes={"from": old, "to": target})
+        await db.commit()
+    return (await _reg_out(db, reg)).model_dump()
+
+
+@router.post("/registrations/{reg_id}/mark-paid/")
 async def mark_paid(request: Request, reg_id: uuid.UUID, body: dict | None = None, current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session)):
     _require_admin(current)
     reg = await _get_reg_or_404(db, reg_id)
     if reg.is_paid:
         raise ApiError(status.HTTP_400_BAD_REQUEST, "Already marked as paid.")
     body = body or {}
-    reg.payment_method = reg.payment_method or "offline"
+    method = str(body.get("method", "")).strip().lower()
+    if method and method not in MANUAL_PAYMENT_METHODS:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"method": [f"Choose one of: {', '.join(MANUAL_PAYMENT_METHODS)}."]})
+    reg.payment_method = method or reg.payment_method or "offline"
     reg.payment_reference = str(body.get("reference", "")).strip()[:100]
     reg.status = StreRegistration.Status.ADMIT_CARD_ISSUED if reg.admit_card_issued_at else StreRegistration.Status.PAID
     reg.paid_at = datetime.now(timezone.utc)
     await db.flush()
-    await log_action(db, request, "stre_payment_verified", user_id=current.user.id, model_name="StreRegistration", object_id=reg.id)
+    await log_action(db, request, "stre_payment_verified", user_id=current.user.id, model_name="StreRegistration", object_id=reg.id, changes={"method": reg.payment_method})
     exam = (await db.execute(select(StreExam).where(StreExam.id == reg.exam_id))).scalar_one()
     await _after_payment(db, reg, exam)
     await db.refresh(reg)
-    return await _reg_out(db, reg)
+    sent = None
+    if str(body.get("issue_admit_card", "")).lower() in ("1", "true", "yes") and reg.status != StreRegistration.Status.ADMIT_CARD_ISSUED:
+        from app.stre.public_router import _issue_and_send_admit
+
+        sent = await _issue_and_send_admit(db, reg, exam)
+        await log_action(db, request, "stre_admit_card_issued", user_id=current.user.id, model_name="StreRegistration", object_id=reg.id)
+        await db.refresh(reg)
+    data = (await _reg_out(db, reg)).model_dump()
+    data["email_sent"] = sent
+    return data
 
 
 @router.post("/registrations/{reg_id}/check-payment/", response_model=StreAdminRegistrationOut)
 async def check_payment(request: Request, reg_id: uuid.UUID, current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session)):
-    """Cashfree se is registration ka payment abhi check karo."""
+    """Gateway (PhonePe / Cashfree) se is registration ka payment abhi check karo."""
     _require_admin(current)
     reg = await _get_reg_or_404(db, reg_id)
     if reg.is_paid:
         out = (await _reg_out(db, reg)).model_dump()
         out["message"] = "Payment is already confirmed."
         return out
-    if reg.payment_method != "cashfree" or not reg.gateway_order_id:
-        raise ApiError(status.HTTP_400_BAD_REQUEST, "This candidate has not started an online (Cashfree) payment yet.")
+    if reg.payment_method not in payments.GATEWAY_METHODS or not reg.gateway_order_id:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "This candidate has not started an online payment yet.")
+    label = payments.gateway_label(reg.payment_method)
     exam = (await db.execute(select(StreExam).where(StreExam.id == reg.exam_id))).scalar_one()
     try:
         reg = await _confirm_cashfree(db, reg, exam, reg.gateway_order_id)
     except ApiError as exc:
         detail = exc.errors.get("detail") if isinstance(exc.errors, dict) else exc.errors
-        raise ApiError(status.HTTP_400_BAD_REQUEST, detail or "Payment is not completed on Cashfree yet.") from None
+        raise ApiError(status.HTTP_400_BAD_REQUEST, detail or f"Payment is not completed on {label} yet.") from None
     if not reg.is_paid:
-        raise ApiError(status.HTTP_400_BAD_REQUEST, "Payment is not completed on Cashfree yet.")
+        raise ApiError(status.HTTP_400_BAD_REQUEST, f"Payment is not completed on {label} yet.")
     await log_action(db, request, "stre_payment_synced", user_id=current.user.id, model_name="StreRegistration", object_id=reg.id, changes={"order": reg.gateway_order_id})
     out = (await _reg_out(db, reg)).model_dump()
-    out["message"] = "Payment found on Cashfree and confirmed. Confirmation email sent."
+    out["message"] = f"Payment found on {label} and confirmed. Confirmation email sent."
     return out
 
 
 @router.post("/registrations/sync-payments/")
 async def sync_payments(request: Request, current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session)):
-    """Saare pending Cashfree orders ek saath check karo."""
+    """Saare pending gateway (PhonePe / Cashfree) orders ek saath check karo."""
     _require_admin(current)
-    if not payments.cashfree_enabled():
-        raise ApiError(status.HTTP_400_BAD_REQUEST, "Cashfree is not configured.")
+    if not payments.gateway_enabled():
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "No online payment gateway is configured.")
     pending = (await db.execute(
         select(StreRegistration).where(
             StreRegistration.status == StreRegistration.Status.PAYMENT_PENDING,
-            StreRegistration.payment_method == "cashfree",
+            StreRegistration.payment_method.in_(payments.GATEWAY_METHODS),
             StreRegistration.gateway_order_id != "",
         ).order_by(StreRegistration.updated_at.desc()).limit(100)
     )).scalars().all()
@@ -804,6 +1231,26 @@ async def send_pending_admit_cards(body: dict, current: AuthenticatedUser = Depe
     return {"emailed": sent, "detail": f"{sent} admit cards emailed."}
 
 
+@router.post("/registrations/bulk-set-login/")
+async def bulk_set_login(request: Request, body: dict, current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session)):
+    _require_admin(current)
+    exam = await _get_exam_or_404(db, body.get("exam"))
+    enabled = str(body.get("enabled", "true")).lower() in ("1", "true", "yes")
+    result = await db.execute(
+        update(StreRegistration)
+        .where(
+            StreRegistration.exam_id == exam.id,
+            StreRegistration.status.in_([StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED]),
+            StreRegistration.login_enabled != enabled,
+        )
+        .values(login_enabled=enabled)
+    )
+    updated = result.rowcount or 0
+    await log_action(db, request, "stre_bulk_login_enabled" if enabled else "stre_bulk_login_disabled", user_id=current.user.id, model_name="StreExam", object_id=exam.id, changes={"updated": updated})
+    verb = "enabled" if enabled else "disabled"
+    return {"updated": updated, "detail": f"Candidate portal login {verb} for {updated} candidate{'s' if updated != 1 else ''}."}
+
+
 def _snapshots_for(reg_id: uuid.UUID):
     return select(StreProctorSnapshot).join(StreExamSession).where(StreExamSession.registration_id == reg_id)
 
@@ -855,7 +1302,7 @@ async def dashboard(current: AuthenticatedUser = Depends(get_current_user), db: 
     unpaid_count = await db.scalar(select(func.count()).select_from(StreRegistration).where(StreRegistration.status == StreRegistration.Status.PAYMENT_PENDING)) or 0
 
     open_exam = (await db.execute(
-        select(StreExam).where(StreExam.registration_open.is_(True), StreExam.last_date >= today).order_by(StreExam.exam_date)
+        select(StreExam).where(StreExam.registration_open.is_(True), StreExam.last_date >= today).order_by(StreExam.exam_date, StreExam.created_at)
     )).scalars().first()
     recent_exams = (await db.execute(
         select(StreExam).where(StreExam.exam_date >= today - timedelta(days=30)).order_by(StreExam.exam_date.desc()).limit(5)
@@ -869,7 +1316,8 @@ async def dashboard(current: AuthenticatedUser = Depends(get_current_user), db: 
     ]
 
     def _count(*extra_where):
-        stmt = select(func.count()).select_from(StreRegistration).where(StreRegistration.status != StreRegistration.Status.PAYMENT_PENDING, *extra_where)
+        # Har registration gina jaata hai; bina fees wale "Fee pending" card me bhi dikhte hain.
+        stmt = select(func.count()).select_from(StreRegistration).where(*extra_where)
         return db.scalar(stmt)
 
     exams_count = await db.scalar(select(func.count()).select_from(StreExam)) or 0
@@ -916,7 +1364,7 @@ def _email_status_payload() -> dict:
         "sends_real_email": real and bool(settings.email_host_user and settings.email_host_password),
         "host": settings.email_host if real else "",
         "user": settings.email_host_user if real else "",
-        "from_email": settings.default_from_email,
+        "from_email": settings.stre_from_email or settings.default_from_email,
         "site_url": settings.site_url,
     }
 

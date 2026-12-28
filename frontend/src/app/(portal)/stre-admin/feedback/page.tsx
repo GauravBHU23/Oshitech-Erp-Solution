@@ -42,6 +42,15 @@ export default function StreFeedbackPage() {
 
   useEffect(() => { setData(null); void load(); }, [load]);
 
+  const [busy, setBusy] = useState("");
+  const remove = async (r: Row) => {
+    if (!window.confirm(`Delete feedback from ${r.candidate} (${r.registration_no})? This cannot be undone.`)) return;
+    setBusy(String(r.id));
+    try { await api(`/stre/admin/feedback/${r.id}/`, { method: "DELETE" }); toast.success("Feedback deleted."); await load(); }
+    catch { /* api() shows the request error */ }
+    finally { setBusy(""); }
+  };
+
   const rows = data?.results ?? [];
   const avg = (key: string) => (rows.length ? (rows.reduce((sum, r) => sum + Number(r[key] ?? 0), 0) / rows.length).toFixed(1) : "—");
 
@@ -85,7 +94,10 @@ export default function StreFeedbackPage() {
                 <p className="text-sm font-semibold text-slate-900">{r.candidate as string}</p>
                 <p className="mt-0.5 text-xs text-slate-500"><span className="font-mono">{r.registration_no as string}</span>{r.roll_no ? ` · Roll no. ${r.roll_no}` : ""} · {r.exam as string}</p>
               </div>
-              <p className="text-xs text-slate-400">{formatDate(r.submitted_at as string)}</p>
+              <div className="flex items-center gap-3">
+                <p className="text-xs text-slate-400">{formatDate(r.submitted_at as string)}</p>
+                <button className="resource-action-btn resource-action-btn--danger" disabled={!!busy} onClick={() => void remove(r)}>{busy === String(r.id) ? <Spinner /> : <><Icon name="trash" size={13} className="mr-1" />Delete</>}</button>
+              </div>
             </div>
             <div className="mt-3 flex flex-wrap gap-5 text-xs text-slate-600">
               <span className="flex items-center gap-1.5">Experience <Stars value={Number(r.rating)} /></span>

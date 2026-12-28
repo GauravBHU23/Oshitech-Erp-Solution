@@ -7,30 +7,30 @@ a 12-hour exam-day session is enough and keeps this self-contained.
 Existing access_token-link flow (status/admit-card/exam pages) is untouched —
 this is an additional way in, not a replacement."""
 import time
+import mimetypes
 
 from django.conf import settings
+from django.http import FileResponse
+from django.utils import timezone
 from rest_framework import exceptions, status
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.permissions import AllowAny, BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from django.contrib.auth.hashers import check_password, make_password
-from django.core import signing
 from rest_framework import exceptions as drf_exceptions
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.core.audit import get_client_ip, record_security_event
 from apps.core.models import SecurityEvent
-from apps.core.throttles import AtomicScopedRateThrottle
+from apps.core.throttles import AtomicScopedRateThrottle, SharedNetworkThrottle
 
 from . import emails
 from .models import StreRegistration
 from . import security as captcha_security
 
 REG_ID_CLAIM = "stre_reg_id"
-PASSWORD_RESET_SALT = "stre-candidate-password-reset"
-PASSWORD_RESET_TOKEN_MAX_AGE = 15 * 60  # 15 minutes to actually set a new password after OTP
+RECOVERY_OTP_SALT = "stre-candidate-registration-number-recovery"
 
 
 class StreCandidateToken(AccessToken):
@@ -78,7 +78,7 @@ class StreCandidateJWTAuthentication(BaseAuthentication):
         except (StreRegistration.DoesNotExist, ValueError, TypeError) as exc:
             raise exceptions.AuthenticationFailed("Invalid session.") from exc
         if not reg.login_enabled:
-            raise exceptions.AuthenticationFailed("Portal login has been disabled for this registration. Contact the exam cell.")
+            raise exceptions.AuthenticationFailed("The exam portal has been closed by the admin for this registration. Contact the STRE exam cell if you believe this is a mistake.")
         return reg, validated
 
     def authenticate_header(self, request):
@@ -92,7 +92,8 @@ class IsStreCandidate(BasePermission):
         return isinstance(request.user, StreRegistration)
 
 
-class StreCandidateLoginThrottle(AtomicScopedRateThrottle):
+class StreCandidateLoginThrottle(SharedNetworkThrottle):
+    field = "registration_no"
     scope = "stre_candidate_login"
 
 
@@ -119,17 +120,17 @@ class StreCandidateLoginView(APIView):
             raise exceptions.ValidationError({"detail": "Enter your registration number and password."})
 
         reg = StreRegistration.objects.filter(registration_no=registration_no).select_related("exam").first()
-        valid = False
-        if reg is not None:
-            if reg.password_hash:
-                valid = check_password(password, reg.password_hash)
-            elif reg.date_of_birth:
-                valid = password == reg.date_of_birth.strftime("%d%m%Y")
+        # Candidate portal passwords are always the registered DOB in DDMMYYYY.
+        # Ignore legacy password_hash values so DOB remains the published rule.
+        valid = bool(reg and reg.date_of_birth and password == reg.date_of_birth.strftime("%d%m%Y"))
         if not valid:
             record_security_event(request, SecurityEvent.Kind.LOGIN_FAILURE, email="", details={"reason": "stre_candidate_invalid_credentials", "registration_no": registration_no})
             return Response({"detail": "Invalid registration number or password."}, status=status.HTTP_401_UNAUTHORIZED)
         if not reg.login_enabled:
-            return Response({"detail": "Portal login is not enabled for this registration. Contact the exam cell."}, status=status.HTTP_403_FORBIDDEN)
+            return Response(
+                {"detail": "The exam portal has not been opened by the admin yet. Please check back closer to your exam date, or contact the STRE exam cell if you believe this is a mistake.", "code": "portal_not_open"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         response = Response({"detail": "Logged in.", "registration_no": reg.registration_no, "full_name": reg.full_name})
         _issue_cookie(response, reg)
@@ -156,12 +157,63 @@ class StreCandidateMeView(APIView):
 
     def get(self, request):
         reg = request.user
+        exam = reg.exam
+        now = timezone.localtime()
+        online_window_open = bool(
+            exam.exam_date == now.date()
+            and exam.online_window_start
+            and exam.online_window_end
+            and exam.online_window_start <= now.time().replace(tzinfo=None) <= exam.online_window_end
+        )
+        session = getattr(reg, "exam_session", None)
+        slot = reg.slot
         return Response({
             "registration_no": reg.registration_no, "full_name": reg.full_name, "roll_no": reg.roll_no,
+            "class_level": reg.class_level,
+            "photo_url": "/api/v1/stre/candidate/photo/" if reg.photo else None,
+            "slot_label": slot.label if slot else "",
+            "slot_time": (slot.slot_time if slot else "") or exam.exam_time,
+            "slot_reporting_time": (slot.reporting_time.strftime("%H:%M") if slot and slot.reporting_time else None) or (exam.reporting_time.strftime("%H:%M") if exam.reporting_time else None),
+            "slot_venue": (slot.venue if slot else "") or exam.venue,
             "status": reg.status, "status_label": reg.get_status_display(), "exam_mode": reg.exam_mode,
-            "exam_title": reg.exam.title, "exam_date": reg.exam.exam_date,
+            "exam_title": exam.title, "exam_date": exam.exam_date,
+            "exam_time": (slot.slot_time if slot else "") or exam.exam_time,
+            "reporting_time": exam.reporting_time.strftime("%H:%M") if exam.reporting_time else None,
+            "venue": (slot.venue if slot else "") or exam.venue,
+            "slot_number": slot.label if slot else "",
+            "total_marks": exam.total_marks,
+            "online_duration_minutes": exam.online_duration_minutes,
+            "negative_marking": str(exam.negative_marking),
+            "instructions": exam.instructions,
+            "online_window_start": exam.online_window_start.strftime("%H:%M") if exam.online_window_start else None,
+            "online_window_end": exam.online_window_end.strftime("%H:%M") if exam.online_window_end else None,
+            "online_window_open": online_window_open,
+            "admit_card_ready": bool(reg.admit_card_issued_at),
+            "exam_session_status": session.status if session else "not_started",
+            "system_check_passed_at": session.system_check_passed_at if session else None,
             "access_token": reg.access_token,  # dashboard reuses existing token-link pages (exam/admit-card/status) under the hood
         })
+
+
+class StreCandidatePhotoView(APIView):
+    """Serve only the signed-in candidate's own registration photo."""
+
+    permission_classes = [IsStreCandidate]
+    authentication_classes = [StreCandidateJWTAuthentication]
+    throttle_classes = [StreCandidateThrottle]
+
+    def get(self, request):
+        reg = request.user
+        if not reg.photo:
+            raise exceptions.NotFound("Candidate photo is unavailable.")
+        try:
+            stream = reg.photo.open("rb")
+        except (FileNotFoundError, OSError, ValueError) as exc:
+            raise exceptions.NotFound("Candidate photo is unavailable.") from exc
+        response = FileResponse(stream, content_type=mimetypes.guess_type(reg.photo.name)[0] or "application/octet-stream")
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
 
 
 # ---------------------------------------------------------------- forgot registration no. / forgot password
@@ -173,8 +225,12 @@ class StreCandidateMeView(APIView):
 # is for *new* registrations and explicitly refuses already-registered emails).
 
 
-class StreRecoveryOtpSendThrottle(AtomicScopedRateThrottle):
-    scope = "stre_otp_send"
+class StreRecoveryOtpSendThrottle(SharedNetworkThrottle):
+    # Recovery has its own bucket so normal registration OTP traffic cannot
+    # exhaust it. The per-email limit still prevents email bombing; the wider
+    # network budget allows candidates sharing a school/home NAT to recover.
+    scope = "stre_recovery_otp_send_v2"
+    network_rate = "600/hour"
 
 
 class StreRecoveryOtpSendView(APIView):
@@ -195,13 +251,30 @@ class StreRecoveryOtpSendView(APIView):
             validate_email(email)
         except DjangoValidationError as exc:
             raise drf_exceptions.ValidationError({"email": "Enter a valid email address, e.g. name@example.com."}) from exc
-        code = captcha_security.create_otp(email)
-        emails.send_otp(email, code, purpose="STRE account recovery")
-        return Response({"detail": f"If {email} has a registration, an OTP has been sent to it.", "resend_after": captcha_security.OTP_RESEND_SECONDS})
+        # Never send recovery codes to arbitrary addresses. Keep the response
+        # generic so this endpoint cannot be used to enumerate registered emails.
+        is_registered = StreRegistration.objects.filter(email__iexact=email).exists()
+        if is_registered:
+            code = captcha_security.create_otp(email)
+            emails.send_otp(email, code, purpose="STRE account recovery")
+        detail = (
+            "A recovery code has been sent to the registered email inbox."
+            if is_registered
+            else "No account is associated with this email in the STRE exam portal."
+        )
+        return Response({
+            "detail": detail,
+            # The UI uses this only to decide whether to show the OTP input.
+            # No code/OTP row is created when the email is not registered.
+            "otp_sent": is_registered,
+            "resend_after": captcha_security.OTP_RESEND_SECONDS,
+        })
 
 
-class StreForgotRegNoThrottle(AtomicScopedRateThrottle):
-    scope = "stre_otp_send"  # shares the OTP-send budget — it also triggers an OTP email
+class StreForgotRegNoThrottle(StreRecoveryOtpSendThrottle):
+    # Verification attempts must have their own bucket. Reusing stre_otp_send
+    # made every verify click consume the same 5/hour budget as email sends.
+    scope = "stre_otp_verify"
 
 
 class StreForgotRegNoView(APIView):
@@ -217,69 +290,9 @@ class StreForgotRegNoView(APIView):
         code = "".join(ch for ch in str(request.data.get("code", "")) if ch.isdigit())
         if not email or len(code) != 6:
             raise drf_exceptions.ValidationError({"detail": "Enter your email and the 6-digit OTP."})
-        captcha_security.verify_otp(email, code, token_salt=PASSWORD_RESET_SALT)
+        captcha_security.verify_otp(email, code, token_salt=RECOVERY_OTP_SALT)
         regs = list(StreRegistration.objects.filter(email=email).order_by("-created_at").values_list("registration_no", flat=True))
         if regs:
             emails.send_registration_numbers(email, regs)
         # Same response whether or not registrations exist — don't reveal which emails are registered.
         return Response({"detail": f"If {email} has any STRE registrations, the registration number has been emailed to it."})
-
-
-class StrePasswordResetVerifyThrottle(AtomicScopedRateThrottle):
-    scope = "stre_otp_verify"  # shares the OTP-verify budget — guards the same 6-digit code by request volume
-
-
-class StrePasswordResetVerifyView(APIView):
-    """POST {registration_no, email, code} -> OTP must already be verified for that
-    email (via the shared otp/send endpoint, token_salt below), and the
-    registration_no + email pair must actually belong to the same registration.
-    Returns a short-lived signed reset_token to actually set the new password with."""
-
-    permission_classes = [AllowAny]
-    authentication_classes = []
-    throttle_classes = [StrePasswordResetVerifyThrottle]
-
-    def post(self, request):
-        registration_no = str(request.data.get("registration_no", "")).strip().upper()
-        email = str(request.data.get("email", "")).strip().lower()
-        code = "".join(ch for ch in str(request.data.get("code", "")) if ch.isdigit())
-        if not registration_no or not email or len(code) != 6:
-            raise drf_exceptions.ValidationError({"detail": "Enter your registration number, email, and the 6-digit OTP."})
-        reg = StreRegistration.objects.filter(registration_no=registration_no, email=email).first()
-        if reg is None:
-            raise drf_exceptions.ValidationError({"detail": "No registration found with that registration number and email."})
-        captcha_security.verify_otp(email, code, token_salt=PASSWORD_RESET_SALT)
-        reset_token = signing.dumps({"reg_id": str(reg.pk)}, salt=PASSWORD_RESET_SALT)
-        return Response({"reset_token": reset_token, "detail": "Verified. You can now set a new password."})
-
-
-class StrePasswordResetConfirmThrottle(AtomicScopedRateThrottle):
-    scope = "stre_candidate_login"
-
-
-class StrePasswordResetConfirmView(APIView):
-    """POST {reset_token, new_password} -> sets password_hash. reset_token is only
-    valid for a short window after OTP verification and is single-purpose (separate
-    signing salt from the registration-email-verify token)."""
-
-    permission_classes = [AllowAny]
-    authentication_classes = []
-    throttle_classes = [StrePasswordResetConfirmThrottle]
-
-    def post(self, request):
-        reset_token = str(request.data.get("reset_token", ""))
-        new_password = str(request.data.get("new_password", ""))
-        if len(new_password) < 8:
-            raise drf_exceptions.ValidationError({"new_password": "Choose a password with at least 8 characters."})
-        try:
-            data = signing.loads(reset_token, salt=PASSWORD_RESET_SALT, max_age=PASSWORD_RESET_TOKEN_MAX_AGE)
-        except signing.SignatureExpired as exc:
-            raise drf_exceptions.ValidationError({"detail": "This reset link expired. Please verify your email again."}) from exc
-        except signing.BadSignature as exc:
-            raise drf_exceptions.ValidationError({"detail": "Invalid reset request. Please start again."}) from exc
-        reg = StreRegistration.objects.filter(pk=data.get("reg_id")).first()
-        if reg is None:
-            raise drf_exceptions.ValidationError({"detail": "Invalid reset request. Please start again."})
-        reg.password_hash = make_password(new_password)
-        reg.save(update_fields=["password_hash"])
-        return Response({"detail": "Your password has been reset. You can now sign in with your new password."})

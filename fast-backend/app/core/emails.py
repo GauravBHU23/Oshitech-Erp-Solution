@@ -37,125 +37,55 @@ def _rows_html(rows: list[tuple[str, object]]) -> str:
     return "".join(out)
 
 
+def logo_url() -> str:
+    return f"{get_settings().site_url.rstrip('/')}/logo-oshitech-256.png"
+
+
+def logo_cell(size: int = 44) -> str:
+    """The Oshitech round logo on a white disc — used in every email header (mirrors Django)."""
+    return (f"<td width='{size}' height='{size}' align='center' bgcolor='#ffffff' style='width:{size}px;height:{size}px;border-radius:50%;background:#ffffff'>"
+            f"<img src='{escape(logo_url())}' width='{size - 6}' height='{size - 6}' alt='Oshitech' style='display:block;width:{size - 6}px;height:{size - 6}px;border:0;border-radius:50%'></td>")
+
+
 def render(
-    *, preheader: str, badge: str, badge_color: str, title: str, greeting: str, intro: str,
+    *, preheader: str, badge: str = "", badge_color: str = "", title: str, greeting: str, intro: str,
     highlight_label: str | None = None, highlight_value: object = None,
     rows: tuple = (), cta: tuple[str, str] | None = None, note: list[str] | None = None, custom_html: str = "",
+    brand: str = "stre",
 ) -> str:
-    """Ek hi premium layout sab emails ke liye — byte-for-byte same markup as
-    Django's apps/stre/emails.py so an email from either backend looks identical."""
-    highlight = ""
-    if highlight_value:
-        highlight = (
-            "<tr><td style='padding:0 32px 8px' class='px'>"
-            "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:#f5f3ff;border:1px solid #e0e7ff;border-radius:16px'>"
-            f"<tr><td align='center' style='padding:20px 16px'><div style='font:700 11px/14px Segoe UI,Roboto,Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#6d28d9'>{escape(highlight_label or '')}</div>"
-            f"<div class='hl' style='margin-top:6px;font:800 30px/36px Segoe UI,Roboto,Arial,sans-serif;letter-spacing:.04em;color:#1e1b4b'>{escape(str(highlight_value))}</div></td></tr></table></td></tr>"
-        )
-    details = ""
-    if rows:
-        details = (
-            "<tr><td style='padding:16px 32px 4px' class='px'>"
-            "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='border:1px solid #eef0f6;border-radius:14px'>"
-            f"<tr><td style='padding:4px 18px'><table role='presentation' width='100%' cellpadding='0' cellspacing='0'>{_rows_html(rows)}</table></td></tr></table></td></tr>"
-        )
-    button = ""
-    if cta:
-        label, url = cta
-        button = (
-            "<tr><td align='center' style='padding:24px 32px 8px' class='px'>"
-            "<table role='presentation' cellpadding='0' cellspacing='0' class='btn-wrap'><tr>"
-            f"<td align='center' bgcolor='{ACCENT}' style='border-radius:12px;background:linear-gradient(135deg,#6366f1,#4338ca)'>"
-            f"<a href='{escape(url)}' class='btn' style='display:inline-block;padding:15px 34px;font:700 15px/20px Segoe UI,Roboto,Arial,sans-serif;color:#ffffff;text-decoration:none;border-radius:12px'>{escape(label)} &rarr;</a>"
-            "</td></tr></table></td></tr>"
-        )
-    note_html = ""
-    if note:
-        items = "".join(f"<li style='margin:0 0 6px'>{escape(n)}</li>" for n in note)
-        note_html = (
-            "<tr><td style='padding:16px 32px 0' class='px'>"
-            "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' style='background:#fffbeb;border:1px solid #fde68a;border-radius:14px'>"
-            f"<tr><td style='padding:14px 18px;font:400 13px/20px Segoe UI,Roboto,Arial,sans-serif;color:#78350f'><b style='display:block;margin-bottom:6px'>Important</b><ul style='margin:0;padding-left:18px'>{items}</ul></td></tr></table></td></tr>"
-        )
+    """Same layout as Django's apps/stre/emails.py (shared email_layout.py). badge is no longer shown."""
+    from app.core.email_layout import layout
 
-    return f"""<!doctype html>
-<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
-<head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">
-<title>{escape(title)}</title>
-<style>
-  body{{margin:0;padding:0;background:#eef1f8}}
-  a{{color:{ACCENT}}}
-  @media (max-width:620px){{
-    .container{{width:100%!important;border-radius:0!important}}
-    .px{{padding-left:18px!important;padding-right:18px!important}}
-    .title{{font-size:20px!important;line-height:26px!important}}
-    .hl{{font-size:22px!important;line-height:28px!important}}
-    .row-label,.row-value{{display:block!important;width:100%!important;text-align:left!important}}
-    .row-label{{padding-bottom:0!important;border-bottom:0!important}}
-    .btn-wrap,.btn-wrap td{{width:100%!important}} .btn{{display:block!important}}
-    .stack,.stack td{{display:block!important;width:100%!important;padding-right:0!important}}
-    .head-brand,.head-badge{{display:block!important;width:100%!important;text-align:left!important}}
-    .head-badge{{margin-top:10px!important;text-align:left!important}}
-    .ticket-photo{{margin-bottom:10px!important}}
-  }}
-  @media (prefers-color-scheme:dark){{
-    body,.bg{{background:#0b1220!important}}
-    .container,.card{{background:#111c30!important}}
-    .title,.row-value,.hl{{color:#f1f5f9!important}}
-    .text,.row-label{{color:#cbd5e1!important}}
-  }}
-</style>
-</head>
-<body class="bg" style="margin:0;padding:0;background:#eef1f8">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">{escape(preheader)}&#8199;&#65279;&#847;&#8199;&#65279;&#847;&#8199;&#65279;&#847;</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="bg" style="background:#eef1f8">
-<tr><td align="center" style="padding:28px 12px">
-  <table role="presentation" width="600" cellpadding="0" cellspacing="0" class="container" style="width:600px;max-width:600px;background:#ffffff;border-radius:22px;overflow:hidden;box-shadow:0 12px 40px rgba(15,23,42,.10)">
-    <tr><td bgcolor="#312e81" style="background:#312e81;background-image:linear-gradient(135deg,#3b1d6e 0%,#4f46e5 60%,#0ea5e9 130%);padding:28px 32px" class="px">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-        <td class="head-brand" style="vertical-align:middle">
-          <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-            <td width="44" height="44" align="center" bgcolor="#ffffff" style="width:44px;height:44px;border-radius:12px;background:#ffffff;font:800 20px/44px Segoe UI,Roboto,Arial,sans-serif;color:#4338ca">S</td>
-            <td style="padding-left:12px"><div style="font:700 15px/20px Segoe UI,Roboto,Arial,sans-serif;color:#ffffff">STRE</div><div style="font:500 11px/16px Segoe UI,Roboto,Arial,sans-serif;color:#c7d2fe;letter-spacing:.06em">Student Talent Recognition Exam</div></td>
-          </tr></table>
-        </td>
-        <td class="head-badge" align="right" style="vertical-align:middle"><span style="display:inline-block;padding:6px 12px;border-radius:999px;background:{badge_color};font:700 11px/14px Segoe UI,Roboto,Arial,sans-serif;color:#ffffff;letter-spacing:.04em">{escape(badge)}</span></td>
-      </tr></table>
-    </td></tr>
-    <tr><td class="card px" style="padding:30px 32px 10px">
-      <h1 class="title" style="margin:0;font:700 26px/32px Segoe UI,Roboto,Arial,sans-serif;color:#0f172a">{escape(title)}</h1>
-      <p class="text" style="margin:14px 0 0;font:400 15px/24px Segoe UI,Roboto,Arial,sans-serif;color:#334155">{escape(greeting)}</p>
-      <p class="text" style="margin:8px 0 18px;font:400 15px/24px Segoe UI,Roboto,Arial,sans-serif;color:#334155">{escape(intro)}</p>
-    </td></tr>
-    {highlight}{custom_html}{details}{button}{note_html}
-    <tr><td class="px" style="padding:28px 32px 30px">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #eef0f6"><tr><td style="padding-top:18px;font:400 12px/19px Segoe UI,Roboto,Arial,sans-serif;color:#94a3b8">
-        Regards,<br><b style="color:#475569">{BRAND}</b><br>
-        You received this email because you registered for STRE. Please do not share your registration links with anyone.
-      </td></tr></table>
-    </td></tr>
-  </table>
-  <div style="padding:16px 8px 0;font:400 11px/16px Segoe UI,Roboto,Arial,sans-serif;color:#94a3b8">&copy; {BRAND} · Powered by Oshitech Education ERP</div>
-</td></tr>
-</table>
-</body>
-</html>"""
+    return layout(preheader=preheader, title=title, greeting=greeting, intro=intro, highlight_label=highlight_label,
+                  highlight_value=highlight_value, rows=rows, cta=cta, note=note, custom_html=custom_html, brand=brand,
+                  site=get_settings().site_url, logo_src=logo_url())
+
+
+def stre_from() -> str:
+    s = get_settings()
+    return s.stre_from_email or s.default_from_email
+
+
+def noreply_from() -> str:
+    s = get_settings()
+    return s.noreply_from_email or s.default_from_email
 
 
 def _send_sync(
     to: str, subject: str, text_lines: list[str], html: str, inline_images: list[tuple[str, bytes, str]] | None = None,
+    from_email: str | None = None,
 ) -> tuple[bool, str]:
     settings = get_settings()
     email_subject = subject.strip()
-    if not email_subject.casefold().startswith("oshitech"):
+    if "oshitech" not in email_subject.casefold():  # ERP subjects already name Oshitech ERP
         email_subject = f"Oshitech STRE | {email_subject}"
-    text = "\n\n".join([f"Purpose: {email_subject}", f"STRE account: {to}", *text_lines, f"— {BRAND}"])
+    text = "\n\n".join([f"Purpose: {email_subject}", f"{'STRE account' if 'STRE' in email_subject else 'Account'}: {to}", *text_lines, f"— {BRAND}"])
 
     message = MIMEMultipart("related" if inline_images else "alternative")
     message["Subject"] = email_subject
-    message["From"] = settings.default_from_email
+    message["From"] = from_email or stre_from()
+    if from_email and from_email == noreply_from() and settings.noreply_reply_to:
+        message["Reply-To"] = settings.noreply_reply_to
     message["To"] = to
     alternative = MIMEMultipart("alternative")
     alternative.attach(MIMEText(text, "plain"))
@@ -190,10 +120,58 @@ def _send_sync(
         return False, str(exc)[:500] or exc.__class__.__name__
 
 
+def send_html_sync(to, subject: str, text: str, html: str, attachments=(), from_email: str | None = None) -> bool:
+    """Plain + HTML email in the shared Oshitech layout, with optional file attachments
+    (name, bytes, mime). `to` is one address or a list. No STRE subject prefix."""
+    from email.mime.application import MIMEApplication
+
+    settings = get_settings()
+    recipients = [to] if isinstance(to, str) else list(to)
+    message = MIMEMultipart("mixed")
+    message["Subject"] = subject.strip()
+    message["From"] = from_email or noreply_from()
+    if not from_email and settings.noreply_reply_to:
+        message["Reply-To"] = settings.noreply_reply_to
+    message["To"] = ", ".join(recipients)
+    alternative = MIMEMultipart("alternative")
+    alternative.attach(MIMEText(text, "plain"))
+    alternative.attach(MIMEText(html, "html"))
+    message.attach(alternative)
+    for name, data, mime in attachments:
+        part = MIMEApplication(data, _subtype=mime.split("/")[-1], Name=name)
+        part["Content-Disposition"] = f'attachment; filename="{name}"'
+        message.attach(part)
+    if not settings.email_host_user:
+        log.info("Email (no SMTP configured) to=%s subject=%s\n%s", recipients, subject, text)
+        return True
+    try:
+        if settings.email_use_ssl:
+            with smtplib.SMTP_SSL(settings.email_host, settings.email_port, timeout=15) as server:
+                server.login(settings.email_host_user, settings.email_host_password)
+                server.send_message(message)
+        else:
+            with smtplib.SMTP(settings.email_host, settings.email_port, timeout=15) as server:
+                if settings.email_use_tls:
+                    server.starttls()
+                server.login(settings.email_host_user, settings.email_host_password)
+                server.send_message(message)
+        return True
+    except Exception:  # noqa: BLE001
+        log.exception("Email delivery failed")
+        return False
+
+
+def message_html(text: str) -> str:
+    """A free-text message (admin email) as escaped paragraphs for the email layout."""
+    parts = [p.strip() for p in str(text).replace("\r", "").split("\n\n") if p.strip()]
+    return "".join(f'<p style="margin:0 0 14px;font-size:15px;line-height:24px;color:#334155;">{escape(p).replace(chr(10), "<br>")}</p>' for p in parts)
+
+
 async def _send(
     to: str, subject: str, text_lines: list[str], html: str, inline_images: list[tuple[str, bytes, str]] | None = None,
+    from_email: str | None = None,
 ) -> tuple[bool, str]:
-    return await asyncio.to_thread(_send_sync, to, subject, text_lines, html, inline_images)
+    return await asyncio.to_thread(_send_sync, to, subject, text_lines, html, inline_images, from_email)
 
 
 async def send_otp(email: str, code: str, purpose: str = "STRE registration") -> bool:
@@ -216,6 +194,7 @@ async def send_otp(email: str, code: str, purpose: str = "STRE registration") ->
         [f"Your Oshitech ERP verification code is {code}.", f"It verifies your {purpose} email address.", "It is valid for 10 minutes. Do not share it with anyone."]
     )
     html = render(
+        brand="stre" if is_stre else "erp",
         preheader=f"Your {product} verification code is {code}",
         badge="Email verification", badge_color="#7c3aed",
         title="Verify your email", greeting="Hello,",
@@ -223,7 +202,7 @@ async def send_otp(email: str, code: str, purpose: str = "STRE registration") ->
         highlight_label="Your OTP", highlight_value=" ".join(code),
         note=notes,
     )
-    ok, _ = await _send(email, subject, text_lines, html)
+    ok, _ = await _send(email, subject, text_lines, html, from_email=None if is_stre else noreply_from())
     return ok
 
 
@@ -253,21 +232,25 @@ def build_registration(reg, exam, **_) -> tuple[str, list[str], str]:
         ("Fee", "Free" if reg.amount <= 0 else _rupees(reg.amount)),
         ("Status", reg.status_label()),
     ]
+    cash = not paid and reg.exam_mode != "online"
     intro = (
         "Your registration is confirmed."
         if paid else
+        f"Your registration is saved but NOT confirmed yet. Pay the fee of {_rupees(reg.amount)} in cash at the STRE exam cell and show your registration slip."
+        if cash else
         f"Your registration is NOT confirmed yet. Pay the registration fee of {_rupees(reg.amount)} to confirm it."
     )
     html = render(
         preheader=f"Registration {reg.registration_no} received" + ("" if paid else " — pay the fee to confirm"),
-        badge="Registration received" if paid else "Payment pending", badge_color="#7c3aed" if paid else "#d97706",
         title="You're registered for STRE!" if paid else "One step left — pay the fee to confirm",
         greeting=f"Dear {reg.full_name},", intro=intro,
         highlight_label="Registration number", highlight_value=reg.registration_no,
-        rows=rows, cta=("Check registration status" if paid else "Pay fee now", _status_link(reg)),
-        note=["Your admit card is not ready yet. The exam cell will issue it and email it to you separately before the exam."] if paid else ["Keep your registration number safe.", "Use your registration number and mobile number to check status anytime."],
+        rows=rows, cta=("Check registration status" if paid else "Download registration slip" if cash else "Pay fee now", _status_link(reg)),
+        note=["Your admit card is not ready yet. The exam cell will issue it and email it to you separately before the exam."] if paid
+        else ["Your roll number and admit card are issued after the exam cell receives your fee.", "Want to take the exam online instead? You can switch on your status page before the exam."] if cash
+        else ["Keep your registration number safe.", "Use your registration number and date of birth to check status anytime."],
     )
-    text = [f"Dear {reg.full_name},", intro, f"Registration number: {reg.registration_no}", f"Check status / pay fee: {_status_link(reg)}"]
+    text = [f"Dear {reg.full_name},", intro, f"Registration number: {reg.registration_no}", f"Check status{'' if cash else ' / pay fee'}: {_status_link(reg)}"]
     subject = (f"STRE registration confirmed — {reg.registration_no}" if paid else f"Complete your payment — STRE registration {reg.registration_no} is not confirmed yet")
     return subject, text, html
 
@@ -370,7 +353,7 @@ def build_admit_card(reg, exam, slot=None, **_):
     html = render(
         preheader=f"Your STRE admit card is ready — Roll no. {reg.roll_no}, exam on {exam.exam_date:%d %b %Y}",
         badge="Admit card ready", badge_color="#0284c7",
-        title="Your admit card is ready 🎫", greeting=f"Dear {reg.full_name},",
+        title="Your admit card is ready", greeting=f"Dear {reg.full_name},",
         intro="Your admit card for the Student Talent Recognition Exam has been issued. Download it, print it and bring it to the exam centre with a valid photo ID.",
         custom_html=_admit_ticket_html(reg, exam, slot, bool(photo)),
         cta=("Download & print admit card", link),
@@ -383,7 +366,7 @@ def build_admit_card(reg, exam, slot=None, **_):
     )
     text = [f"Dear {reg.full_name},", f"Your admit card is ready. Roll number: {reg.roll_no}.", f"Exam: {exam.title} on {exam.exam_date:%d %b %Y}", f"Venue: {exam.venue or 'will be announced'}", f"Download: {link}"]
     images = [("candidate-photo", photo[0], photo[1])] if photo else None
-    return f"🎫 STRE admit card — Roll no. {reg.roll_no}", text, html, images
+    return f"STRE admit card — Roll no. {reg.roll_no}", text, html, images
 
 
 def build_announcement(reg, exam=None, subject: str = "", message: str = "", **_):
@@ -411,7 +394,7 @@ def build_result(reg, exam, result=None, **_):
         rows = [("Roll no.", reg.roll_no), ("Exam", exam.title)]
         intro = "The result of the exam has been declared. Our records show you were absent." if result and result.is_absent else "The result of the exam has been declared."
     else:
-        award = "Certificate of Merit" if result.rank and result.rank <= exam.merit_count else "Certificate of Participation"
+        award = result.award(exam)
         label, value = "Your rank", f"#{result.rank}" if result.rank else "—"
         percentage = round(float(result.marks) * 100 / exam.total_marks, 2) if exam.total_marks else None
         rows = [("Roll no.", reg.roll_no), ("Marks", f"{result.marks.normalize():f} / {exam.total_marks}"), ("Percentage", f"{percentage}%"), ("Certificate", award)]
@@ -424,7 +407,7 @@ def build_result(reg, exam, result=None, **_):
         cta=("View result & certificate", link),
     )
     text = [f"Dear {reg.full_name},", f"The result of {exam.title} is out.", *[f"{k}: {v}" for k, v in rows], f"View: {link}"]
-    return f"🏆 {exam.title} result — Roll no. {reg.roll_no}", text, html
+    return f"{exam.title} result — Roll no. {reg.roll_no}", text, html
 
 
 def build_feedback_request(reg, exam, **_):
@@ -502,10 +485,10 @@ async def send_test_email(to: str) -> None:
     html = render(
         preheader="Your STRE portal email is working.",
         badge="Test email", badge_color="#4f46e5",
-        title="Email is working 🎉", greeting="Hello,",
+        title="Email is working", greeting="Hello,",
         intro="This is a test email from the STRE exam portal. Registration, payment and admit card emails will look like this.",
         highlight_label="Status", highlight_value="Connected",
-        rows=[("Sent from", settings.default_from_email), ("Website", _site())],
+        rows=[("Sent from", stre_from()), ("Website", _site())],
         cta=("Open STRE portal", f"{_site()}/stre"),
     )
     text_lines = ["Verify STRE portal email delivery.", "This is a test email from the STRE exam portal. Registration, payment, and admit card emails use this delivery service."]

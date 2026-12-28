@@ -8,11 +8,11 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Request, status
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, Request, Response, status
+from sqlalchemy import delete as sa_delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.audit import get_client_ip
+from app.core.audit import get_client_ip, log_action
 from app.core.crud_base import check_roles
 from app.core.deps import AuthenticatedUser, get_current_user, get_current_user_optional, get_db_session
 from app.core.errors import ApiError
@@ -47,6 +47,7 @@ _CATEGORY_LABELS = {
     "contact": "Contact / general enquiry",
     "fees": "Fees enquiry",
     "demo": "Book a demo",
+    "project": "Custom ERP / software project",
     "other": "Other",
 }
 
@@ -239,11 +240,13 @@ async def post_live_chat_message(request_id: uuid.UUID, body: SupportMessageCrea
     ticket = await _get_live_chat_conversation(db, request, request_id)
     if ticket.chat_closed_at:
         raise LiveChatClosed()
-    message = SupportMessage(conversation_id=ticket.id, sender_type="visitor", sender_name=ticket.name or "Visitor", body=body.body)
+    now = datetime.now(timezone.utc)
+    message = SupportMessage(conversation_id=ticket.id, sender_type="visitor", sender_name=ticket.name or "Visitor", body=body.body, created_at=now)
     db.add(message)
+    # 1 µs later so the auto-reply always sorts after the visitor's message.
     db.add(SupportMessage(
         conversation_id=ticket.id, sender_type="staff", sender_name="Oshitech Assistant",
-        body=automated_support_reply(body.body),
+        body=automated_support_reply(body.body), created_at=now + timedelta(microseconds=1),
     ))
     ticket.status = "open"
     await db.commit()
@@ -353,6 +356,24 @@ async def post_support_request_message(
     ticket.status = "in_progress"
     await db.commit()
     return SupportMessageOut.model_validate(message)
+
+
+@router.delete("/support-requests/{request_id}/", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_support_request(
+    request_id: uuid.UUID, request: Request,
+    current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
+):
+    """Port of Django SupportRequestDetailView.delete: admin deletes a ticket and its chat."""
+    check_roles(current, ADMIN_ONLY)
+    ticket = await _get_admin_conversation(db, current, request_id)
+    changes = {"subject": ticket.subject, "email": ticket.email, "category": ticket.category}
+    school_id, ticket_id = ticket.school_id, ticket.id
+    # Django cascades in Python, so the DB FK has no ON DELETE CASCADE: remove messages first.
+    await db.execute(sa_delete(SupportMessage).where(SupportMessage.conversation_id == ticket_id))
+    await db.delete(ticket)
+    await db.flush()
+    await log_action(db, request, "delete", user_id=current.user.id, model_name="SupportRequest", object_id=ticket_id, school_id=school_id, changes=changes)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.patch("/support-requests/{request_id}/", response_model=SupportRequestOut)

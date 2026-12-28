@@ -6,12 +6,16 @@ import type { Role, User } from "./types";
 interface AuthCtx {
   user: User | null;
   loading: boolean;
-  login: (email: string, password: string, allowedRoles: Role[], captcha: LoginChallenge) => Promise<User>;
+  login: (email: string, password: string, allowedRoles: Role[], captcha: LoginChallenge) => Promise<User | AdminOtpChallenge>;
+  verifyAdminOtp: (challengeId: string, code: string, allowedRoles: Role[]) => Promise<User>;
   logout: (reason?: "idle") => Promise<void>;
   refreshUser: () => Promise<User>;
 }
 
 type LoginChallenge = { captcha_id: string; captcha: string; turnstile_token: string; authenticator_code?: string };
+export type AdminOtpChallenge = { code: "admin_email_otp_required"; challenge_id: string; email_hint: string; detail: string; expires_in: number; resend_after: number };
+export type LoginRecord = { id: string; created_at: string; ip_address: string | null; browser: string; os: string; device: string; city: string; region: string; country: string; location: string };
+export const LAST_SIGN_IN_KEY = "oshitech-last-sign-in";
 
 const Ctx = createContext<AuthCtx | null>(null);
 const AUTH_SYNC_KEY = "oshitech-auth-sync";
@@ -68,14 +72,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [checkSession, clearLocalSession]);
 
-  const login = useCallback(async (email: string, password: string, allowedRoles: Role[], captcha: LoginChallenge): Promise<User> => {
+  const login = useCallback(async (email: string, password: string, allowedRoles: Role[], captcha: LoginChallenge): Promise<User | AdminOtpChallenge> => {
     authRevision.current += 1;
     setLoading(false);
-    const r = await api<{ user: User }>("/auth/login/", {
+    const r = await api<{ user: User; last_sign_in?: LoginRecord | null } | AdminOtpChallenge>("/auth/login/", {
       method: "POST",
       body: { email, password, portal_role: allowedRoles[0], ...captcha },
       silent: true,
     });
+    if ("code" in r && r.code === "admin_email_otp_required") return r;
+    return finishLogin(r as { user: User; last_sign_in?: LoginRecord | null }, allowedRoles);
+  }, []);
+
+  const finishLogin = async (r: { user: User; last_sign_in?: LoginRecord | null }, allowedRoles: Role[]) => {
     if (!allowedRoles.includes(r.user.role)) {
       await api("/auth/logout/", { method: "POST" }).catch(() => {});
       authRevision.current += 1;
@@ -83,8 +92,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
       throw new Error("Unable to sign in. Check your credentials or contact your administrator.");
     }
+    if ("last_sign_in" in r) {
+      try { window.sessionStorage.setItem(LAST_SIGN_IN_KEY, JSON.stringify(r.last_sign_in ?? null)); } catch { /* ignore */ }
+    }
     setUser(r.user);
     return r.user;
+  };
+
+  const verifyAdminOtp = useCallback(async (challengeId: string, code: string, allowedRoles: Role[]): Promise<User> => {
+    authRevision.current += 1;
+    const r = await api<{ user: User; last_sign_in?: LoginRecord | null }>("/auth/login/verify-otp/", {
+      method: "POST", body: { challenge_id: challengeId, code }, silent: true,
+    });
+    return finishLogin(r, allowedRoles);
   }, []);
 
   const logout = useCallback(async (reason?: "idle") => {
@@ -104,7 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return current;
   }, []);
 
-  return <Ctx.Provider value={{ user, loading, login, logout, refreshUser }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, loading, login, verifyAdminOtp, logout, refreshUser }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth() {

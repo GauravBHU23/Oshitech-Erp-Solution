@@ -124,13 +124,11 @@ class RouteOrderingTests(unittest.TestCase):
     def test_checkout_router_mounted_before_invoice_and_payment_detail_routers(self):
         from app.main import app
 
-        wrapper_routers = [w.original_router for w in app.routes if getattr(w, "original_router", None) is not None]
-        from app.campus.fee_checkout_router import checkout_router
-        from app.campus.fees_router import invoice_router, payment_router
-
-        checkout_index = wrapper_routers.index(checkout_router)
-        invoice_index = wrapper_routers.index(invoice_router)
-        payment_index = wrapper_routers.index(payment_router)
+        from tests.route_paths import route_paths
+        paths = route_paths(app)
+        checkout_index = paths.index("/api/v1/fee-invoices/{invoice_id}/checkout/")
+        invoice_index = paths.index("/api/v1/fee-invoices/{invoice_id}/")
+        payment_index = paths.index("/api/v1/fee-payments/{payment_id}/")
         self.assertLess(checkout_index, invoice_index)
         self.assertLess(checkout_index, payment_index)
 

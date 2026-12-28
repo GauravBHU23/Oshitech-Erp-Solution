@@ -21,14 +21,14 @@ const csp = [
   "default-src 'self'",
   "img-src 'self' data: blob: https:",
   "style-src 'self' 'unsafe-inline'",
-  "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://sdk.cashfree.com https://challenges.cloudflare.com",
-  "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://*.cashfree.com https://*.ingest.sentry.io",
-  "frame-src https://api.razorpay.com https://checkout.razorpay.com https://*.cashfree.com https://challenges.cloudflare.com",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.googletagmanager.com https://checkout.razorpay.com https://sdk.cashfree.com https://mercury.phonepe.com https://challenges.cloudflare.com",
+  "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com https://api.razorpay.com https://lumberjack.razorpay.com https://*.cashfree.com https://*.phonepe.com https://*.ingest.sentry.io",
+  "frame-src https://api.razorpay.com https://checkout.razorpay.com https://*.cashfree.com https://*.phonepe.com https://challenges.cloudflare.com https://www.google.com https://maps.google.com",
   "worker-src 'self'",
   "manifest-src 'self'",
   "frame-ancestors 'none'",
   "base-uri 'self'",
-  "form-action 'self' https://*.cashfree.com",
+  "form-action 'self' https://*.cashfree.com https://*.phonepe.com",
 ].join("; ");
 
 /** @type {import('next').NextConfig} */
@@ -78,7 +78,9 @@ const nextConfig = {
     const base = [
       { key: "X-Frame-Options", value: "DENY" },
       { key: "X-Content-Type-Options", value: "nosniff" },
-      { key: "Referrer-Policy", value: "same-origin" },
+      // PhonePe checks the merchant origin on cross-origin checkout. Send only
+      // our origin (never the registration URL or its token) to payment providers.
+      { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
     ];
 
@@ -93,6 +95,11 @@ const nextConfig = {
       {
         source: "/stre/exam/:path*",
         headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=()" }],
+      },
+      {
+        // Camera only to scan a certificate's QR code; no microphone.
+        source: "/stre/verify-certificate/:path*",
+        headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" }],
       },
     ];
   },

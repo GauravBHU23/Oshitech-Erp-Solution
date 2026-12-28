@@ -57,6 +57,7 @@ class LoginOut(BaseModel):
     user: UserOut
     session: SessionInfoOut
     tokens: MobileTokensOut | None = None
+    last_sign_in: dict | None = None
 
 
 class MeOut(UserOut):
@@ -171,7 +172,9 @@ class RegistrationOptionsOut(BaseModel):
 class RegistrationCreateIn(BaseModel):
     """Matches RegistrationRequestCreateSerializer's non-file fields; profile_photo
     is a separate multipart field on the route (see schools/router.py's pattern)."""
-    school_code: str = Field(max_length=20)
+    school_code: str = Field(default="", max_length=20)
+    school_id: uuid.UUID | None = None
+    school_name: str = Field(default="", max_length=200)
     role: str
     email: EmailStr
     email_token: str
@@ -208,7 +211,7 @@ class RegistrationCreatedOut(BaseModel):
 class RegistrationRequestOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
-    school: uuid.UUID = Field(validation_alias=AliasChoices("school_id", "school"))
+    school: uuid.UUID | None = Field(validation_alias=AliasChoices("school_id", "school"))
     school_name: str = ""
     role: str
     email: str

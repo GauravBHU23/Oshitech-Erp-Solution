@@ -10,6 +10,8 @@ FastAPI's own default validation-error shape
 must NEVER leak through anywhere a form submission could trigger it — the
 RequestValidationError handler below converts it to the DRF shape instead.
 """
+import logging
+import secrets
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -37,6 +39,9 @@ def _pydantic_errors_to_drf(exc: RequestValidationError) -> dict:
     return fields
 
 
+_log = logging.getLogger("oshitech.errors")
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError):
@@ -54,6 +59,34 @@ def register_exception_handlers(app: FastAPI) -> None:
         content = exc.detail if isinstance(exc.detail, dict) else {"detail": exc.detail}
         return JSONResponse(status_code=exc.status_code, content=content, headers=getattr(exc, "headers", None))
 
+    @app.middleware("http")
+    async def request_id_middleware(request: Request, call_next):
+        incoming = request.headers.get("x-request-id", "")
+        request.state.request_id = incoming[:32] if incoming.isalnum() and 8 <= len(incoming) <= 32 else secrets.token_hex(4).upper()
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request.state.request_id
+        return response
+
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
-        return JSONResponse(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, content={"detail": "The server had a problem. Please try again in a moment."})
+        # Mirrors Django's apps/core/error_middleware.py: clear message + a reference that
+        # matches the log line, so a user report can be traced to the exact failure.
+        from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
+
+        reference = getattr(request.state, "request_id", None) or secrets.token_hex(4).upper()
+        where = f"{request.method} {request.url.path}"
+        headers = {"X-Request-ID": reference}
+        if isinstance(exc, IntegrityError):
+            _log.warning("ref=%s %s integrity error: %s", reference, where, exc)
+            return JSONResponse(status_code=409, headers=headers, content={
+                "detail": "This would create a duplicate or conflicting record. Refresh the page and check the existing data.",
+                "code": "conflict", "reference": reference})
+        if isinstance(exc, OperationalError) or (isinstance(exc, DBAPIError) and exc.connection_invalidated) or isinstance(exc, (ConnectionError, TimeoutError)):
+            _log.error("ref=%s %s service unavailable", reference, where, exc_info=exc)
+            return JSONResponse(status_code=503, headers={**headers, "Retry-After": "5"}, content={
+                "detail": "The server is under heavy load or briefly unavailable. Please wait a few seconds and try again. Your data is safe.",
+                "code": "service_busy", "reference": reference})
+        _log.error("ref=%s %s unhandled error", reference, where, exc_info=exc)
+        return JSONResponse(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, headers=headers, content={
+            "detail": "Something went wrong on our side. Please try again. If it keeps happening, share the reference with support.",
+            "code": "server_error", "reference": reference})

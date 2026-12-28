@@ -105,6 +105,22 @@ export default function StreResultsPage() {
     }
   };
 
+  const regrade = async () => {
+    if (!window.confirm("Re-score every online attempt with the current answer key?\n\nUse it after you accept an answer-key objection and correct the question in the Question Bank. Marks and ranks update for all online candidates.")) return;
+    setBusy("regrade");
+    try { const r = await api<{ detail: string }>("/stre/admin/results/regrade/", { method: "POST", body: { exam } }); toast.success(r.detail); await load(); }
+    catch { /* api() shows the request error */ }
+    finally { setBusy(""); }
+  };
+
+  const clearResult = async (r: ResultRow) => {
+    if (!window.confirm(`Clear the saved marks of ${r.full_name} (roll no. ${r.roll_no})? Ranks are recalculated for everyone.${published ? "\n\nThe result is currently ON, so this candidate's result disappears from the website." : ""}`)) return;
+    setBusy(`clear-${r.registration}`);
+    try { await api(`/stre/admin/results/${r.registration}/`, { method: "DELETE" }); toast.success(`Marks cleared for ${r.full_name}.`); await load(); }
+    catch { /* api() shows the request error */ }
+    finally { setBusy(""); }
+  };
+
   const rows = (data?.rows ?? []).filter((r) => !search || `${r.roll_no} ${r.full_name} ${r.school_name}`.toLowerCase().includes(search.toLowerCase()));
   const published = data?.exam.results_published;
 
@@ -114,8 +130,10 @@ export default function StreResultsPage() {
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo-600">STRE</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">Results &amp; Merit List</h1>
-          <p className="mt-1.5 max-w-2xl text-sm text-slate-500">Enter marks (or upload Excel), then publish. Ranks are calculated automatically and every candidate gets a result email with a certificate.</p>
+          <p className="mt-1.5 max-w-2xl text-sm text-slate-500">Enter marks (or upload Excel), then publish. Ranks are calculated automatically within each class band (3–5, 6–8, 9–12, Graduation), and every candidate gets a result email with a certificate.</p>
+          <p className="mt-1 max-w-2xl text-xs text-slate-500">Answer-key objections from candidates arrive in <b>STRE Support</b>. If one is right, correct the question in the Question Bank, then press <b>Re-grade online answers</b>.</p>
         </div>
+        <button type="button" className="btn-ghost" disabled={!exam || busy === "regrade"} onClick={() => void regrade()}>{busy === "regrade" ? <Spinner /> : <><Icon name="chart" size={15} className="mr-2" />Re-grade online answers</>}</button>
         <label className="text-xs font-medium text-slate-600">Exam
           <select className="input mt-1.5 min-w-[220px]" value={exam} onChange={(e) => setExam(e.target.value)}>
             {exams.map((x) => <option key={x.id} value={x.id}>{x.title} ({x.code})</option>)}
@@ -145,7 +163,7 @@ export default function StreResultsPage() {
               <b className="block text-slate-900">Result on website: {busy === "publish" ? "updating…" : published ? "ON" : "OFF"}</b>
               <span className="text-xs text-slate-600">{published
                 ? "Candidates can see marks and rank, and download certificates. The “Result” button shows on STRE pages and the homepage ticker. Turn OFF to hide it again."
-                : `Hidden from everyone. Enter marks, then switch ON to show the result. Top ${data.exam.merit_count} ranks get a Certificate of Merit, others who appeared get Participation.`}</span>
+                : `Hidden from everyone. Enter marks, then switch ON to show the result. Ranks 1, 2 and 3 get the First, Second and Third Topper certificate; everyone else who appeared gets a Certificate of Participation.`}</span>
             </div>
             {!published && <label className="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />Email result to all when switching ON</label>}
           </section>
@@ -171,10 +189,10 @@ export default function StreResultsPage() {
             <div className="max-h-[60vh] overflow-auto">
               <table className="w-full min-w-[640px] text-left text-sm">
                 <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] uppercase tracking-[0.12em] text-slate-500">
-                  <tr><th className="px-4 py-2.5">Rank</th><th className="px-4 py-2.5">Roll no</th><th className="px-4 py-2.5">Candidate</th><th className="px-4 py-2.5">Marks / {data.exam.total_marks}</th><th className="px-4 py-2.5">Certificate</th></tr>
+                  <tr><th className="px-4 py-2.5">Rank</th><th className="px-4 py-2.5">Roll no</th><th className="px-4 py-2.5">Candidate</th><th className="px-4 py-2.5">Marks / {data.exam.total_marks}</th><th className="px-4 py-2.5">Certificate</th><th className="px-4 py-2.5 text-right">Action</th></tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {rows.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-slate-400">{data.rows.length ? "No match." : "No candidates with an admit card for this exam yet."}</td></tr>}
+                  {rows.length === 0 && <tr><td colSpan={6} className="px-4 py-6 text-slate-400">{data.rows.length ? "No match." : "No candidates with an admit card for this exam yet."}</td></tr>}
                   {rows.map((r) => (
                     <tr key={r.registration} className={edits[r.roll_no] !== undefined ? "bg-indigo-50/60" : ""}>
                       <td className="px-4 py-2 font-semibold text-slate-900">{r.rank ?? "—"}</td>
@@ -183,7 +201,8 @@ export default function StreResultsPage() {
                       <td className="px-4 py-2">
                         <input aria-label={`Marks for ${r.full_name}`} className="input w-24 !py-1.5 text-center font-mono" placeholder="—" maxLength={6} value={valueOf(r)} onChange={(e) => setEdits((x) => ({ ...x, [r.roll_no]: e.target.value.toUpperCase().replace(/[^0-9.AB]/g, "") }))} />
                       </td>
-                      <td className="px-4 py-2 text-xs">{r.award ? <span className={`status-pill ${r.award.includes("Merit") ? "status-pill--amber" : "status-pill--indigo"}`}>{r.award.replace("Certificate of ", "")}</span> : r.is_absent ? <span className="status-pill status-pill--slate">Absent</span> : "—"}</td>
+                      <td className="px-4 py-2 text-xs">{r.award ? <span className={`status-pill ${r.award.includes("Topper") ? "status-pill--amber" : "status-pill--indigo"}`}>{r.award.replace("Certificate of ", "").replace(" Certificate", "")}</span> : r.is_absent ? <span className="status-pill status-pill--slate">Absent</span> : "—"}</td>
+                      <td className="px-4 py-2 text-right">{(r.marks != null || r.is_absent) && <button type="button" className="resource-action-btn resource-action-btn--danger" disabled={!!busy} onClick={() => void clearResult(r)}>{busy === `clear-${r.registration}` ? <Spinner /> : <><Icon name="trash" size={13} className="mr-1" />Clear</>}</button>}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -11,11 +11,11 @@ class Command(BaseCommand):
     help = "Confirm STRE registrations that are paid on Cashfree but still pending here."
 
     def handle(self, *args, **options):
-        if not payments.cashfree_enabled():
-            self.stdout.write("Cashfree is not configured.")
+        if not payments.gateway_enabled():
+            self.stdout.write("No online payment gateway is configured.")
             return
         pending = StreRegistration.objects.select_related("exam").filter(
-            status=StreRegistration.Status.PAYMENT_PENDING, payment_method="cashfree"
+            status=StreRegistration.Status.PAYMENT_PENDING, payment_method__in=payments.GATEWAY_METHODS
         ).exclude(gateway_order_id="")
         confirmed = []
         for reg in pending:

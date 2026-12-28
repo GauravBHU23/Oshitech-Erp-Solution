@@ -9,7 +9,7 @@ export default function LegalPage({ kicker, title, updated, intro, sections }: {
   return (
     <main className="home-page legal-page min-h-screen bg-white text-slate-900">
       <SiteHeader />
-      <section className="bg-[#0e172a] px-4 py-10 text-white sm:px-8 sm:py-14">
+      <section className="light-hero bg-[#0e172a] px-4 py-10 text-white sm:px-8 sm:py-14">
         <div className="mx-auto max-w-4xl">
           <p className="text-[11px] font-bold uppercase tracking-[.2em] text-indigo-200">{kicker}</p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>

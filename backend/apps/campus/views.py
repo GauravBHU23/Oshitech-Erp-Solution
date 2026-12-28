@@ -707,17 +707,20 @@ class PublicNoticesView(APIView):
 
             exam = current_exam()
             if exam:
-                stre = {"title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "last_date": exam.last_date, "fee": exam.fee}
+                stre = {"title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "exam_date_note": exam.exam_date_note, "last_date": exam.last_date, "fee": exam.fee}
             declared = StreExam.objects.filter(results_published=True).order_by("-results_published_at").first()
             stre_result = declared.title if declared else None
         except Exception:  # noqa: BLE001 — STRE module optional
             stre = stre_result = None
         stre_notices = []
         try:
-            from apps.stre.views import active_stre_notices
+            from apps.stre.models import StreExam
+            from apps.stre.placeholders import exam_values, fill
+            from apps.stre.views import active_stre_notices, current_exam
 
+            values = exam_values(current_exam() or StreExam.objects.order_by("-exam_date").first())
             stre_notices = [
-                {"id": str(n.pk), "title": n.title, "body": n.body[:400], "is_pinned": n.is_pinned, "publish_on": n.publish_on,
+                {"id": str(n.pk), "title": fill(n.title, values), "body": fill(n.body, values)[:400], "is_pinned": n.is_pinned, "publish_on": n.publish_on,
                  "attachment_url": f"/api/v1/stre/notice-files/{n.pk}/" if n.attachment else None}
                 for n in active_stre_notices()[:8]
             ]

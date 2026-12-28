@@ -4,6 +4,7 @@ and usage/me snapshots. Module-path plan-gating (subscription_allows /
 SubscriptionAccessPermission) is ported as app/subscriptions/middleware.py's
 SubscriptionAccessMiddleware, wired into app/main.py — see that module."""
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.accounts.models import User
 from app.config import get_settings
+from app.core import phonepe
 from app.core.audit import log_action
 from app.core.deps import AuthenticatedUser, get_current_user, get_db_session
 from app.core.errors import ApiError
@@ -28,15 +30,34 @@ from app.subscriptions.models import SchoolSubscription, SubscriptionCheckout, S
 from app.subscriptions.payments import (
     PaymentError,
     cashfree_mode,
+    checkout_provider,
     create_cashfree_subscription,
-    fetch_subscription,
-    subscription_enabled,
+    create_phonepe_subscription,
+    fetch_for_checkout,
+    is_phonepe,
     webhook_is_valid,
 )
 from app.subscriptions.plans import PLAN_CATALOG, public_catalog, term_end
 from app.subscriptions.schemas import CatalogOut, CheckoutIn, CheckoutOut, PublicCheckoutIn
 
 router = APIRouter(tags=["subscriptions"])
+log = logging.getLogger(__name__)
+
+
+async def _start_provider_checkout(checkout: SubscriptionCheckout, plan: dict, customer: dict, return_path: str) -> CheckoutOut:
+    """PhonePe (pehle) ya Cashfree par subscription checkout (Django _start_provider_checkout jaisa)."""
+    site = get_settings().site_url.rstrip("/")
+    if checkout_provider() == "phonepe":
+        subscription_id, redirect_url, payload = await create_phonepe_subscription(
+            checkout, plan, return_url=f"{site}{return_path}?subscription=return&subscription_id={{subscription_id}}")
+        checkout.cashfree_subscription_id = subscription_id
+        checkout.provider_payload = payload
+        return CheckoutOut(provider="phonepe", checkout_id=str(checkout.id), subscription_id=subscription_id, redirect_url=redirect_url, plan=checkout.plan)
+    subscription_id, session_id, payload = await create_cashfree_subscription(checkout, plan, customer, return_url=f"{site}{return_path}?subscription=return")
+    checkout.cashfree_subscription_id = subscription_id
+    checkout.cashfree_session_id = session_id
+    checkout.provider_payload = payload
+    return CheckoutOut(provider="cashfree", checkout_id=str(checkout.id), subscription_id=subscription_id, subscription_session_id=session_id, mode=cashfree_mode(), plan=checkout.plan)
 
 
 async def _school_for(db: AsyncSession, current: AuthenticatedUser, school_id) -> School | None:
@@ -100,8 +121,8 @@ async def subscription_checkout(
     if not school:
         raise ApiError(status.HTTP_400_BAD_REQUEST, "Select a school before starting checkout.")
     plan = PLAN_CATALOG[body.plan]
-    if not subscription_enabled():
-        raise ApiError(status.HTTP_502_BAD_GATEWAY, "Cashfree subscription checkout is not configured yet.")
+    if not checkout_provider():
+        raise ApiError(status.HTTP_502_BAD_GATEWAY, "Online subscription checkout is not configured yet.")
     try:
         phone = normalize_mobile(current.user.phone)
     except Exception:
@@ -113,30 +134,23 @@ async def subscription_checkout(
     db.add(checkout)
     await db.flush()
 
-    settings = get_settings()
-    return_url = f"{settings.site_url.rstrip('/')}/dashboard?subscription=return"
     full_name = f"{current.user.first_name} {current.user.last_name}".strip() or current.user.email
     try:
-        subscription_id, session_id, payload = await create_cashfree_subscription(
-            checkout, plan, {"name": full_name, "email": current.user.email, "phone": phone}, return_url=return_url,
-        )
+        out = await _start_provider_checkout(checkout, plan, {"name": full_name, "email": current.user.email, "phone": phone}, "/subscription")
     except Exception as exc:
         checkout.status = SubscriptionStatus.FAILED
         checkout.provider_payload = {"error": str(exc)[:250]}
         await db.commit()
         raise ApiError(status.HTTP_502_BAD_GATEWAY, "Could not start payment checkout. Please try again.") from exc
 
-    checkout.cashfree_subscription_id = subscription_id
-    checkout.cashfree_session_id = session_id
-    checkout.provider_payload = payload
-    await log_action(db, request, "subscription_checkout_created", user_id=current.user.id, model_name="SubscriptionCheckout", object_id=checkout.id, school_id=school.id, changes={"plan": body.plan, "amount": str(plan["amount"])})
-    return CheckoutOut(checkout_id=str(checkout.id), subscription_id=subscription_id, subscription_session_id=session_id, mode=cashfree_mode(), plan=body.plan)
+    await log_action(db, request, "subscription_checkout_created", user_id=current.user.id, model_name="SubscriptionCheckout", object_id=checkout.id, school_id=school.id, changes={"plan": body.plan, "amount": str(plan["amount"]), "provider": out.provider})
+    return out
 
 
 @router.post("/subscriptions/public-checkout/", response_model=CheckoutOut, status_code=status.HTTP_201_CREATED)
 async def public_subscription_checkout(body: PublicCheckoutIn, db: AsyncSession = Depends(get_db_session)):
-    if not subscription_enabled():
-        raise ApiError(status.HTTP_502_BAD_GATEWAY, "Cashfree subscription checkout is not configured yet.")
+    if not checkout_provider():
+        raise ApiError(status.HTTP_502_BAD_GATEWAY, "Online subscription checkout is not configured yet.")
     if (await db.execute(select(School.id).where(func.lower(School.code) == body.school_code.lower()))).scalar_one_or_none():
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"school_code": "This school code is already in use."})
     if (await db.execute(select(User.id).where(func.lower(User.email) == body.email.lower()))).scalar_one_or_none():
@@ -150,7 +164,6 @@ async def public_subscription_checkout(body: PublicCheckoutIn, db: AsyncSession 
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"password": password_errors})
 
     plan = PLAN_CATALOG[body.plan]
-    settings = get_settings()
     now = datetime.now(timezone.utc)
     first, *last = body.admin_name.strip().split()
 
@@ -176,21 +189,18 @@ async def public_subscription_checkout(body: PublicCheckoutIn, db: AsyncSession 
         db.add(checkout)
         await db.flush()
 
-        subscription_id, session_id, payload = await create_cashfree_subscription(
-            checkout, plan, {"name": body.admin_name, "email": body.email, "phone": phone},
-            return_url=f"{settings.site_url.rstrip('/')}/plans?subscription=return",
-        )
-        checkout.cashfree_subscription_id = subscription_id
-        checkout.cashfree_session_id = session_id
-        checkout.provider_payload = payload
+        out = await _start_provider_checkout(checkout, plan, {"name": body.admin_name, "email": body.email, "phone": phone}, "/plans")
         await db.commit()
     except Exception as exc:
         await db.rollback()
         raise ApiError(status.HTTP_502_BAD_GATEWAY, "Could not start payment checkout. Please try again.") from exc
-    return CheckoutOut(checkout_id=str(checkout.id), subscription_id=subscription_id, subscription_session_id=session_id, mode=cashfree_mode(), plan=body.plan)
+    return out
 
 
 async def _activate_from_provider(db: AsyncSession, checkout: SubscriptionCheckout, data: dict) -> None:
+    # PhonePe: ek checkout sirf ek baar activate; renewals tasks.renew_phonepe_subscriptions karta hai.
+    if is_phonepe(checkout.cashfree_subscription_id) and checkout.status == SubscriptionStatus.ACTIVE and str((data or {}).get("subscription_status") or "").upper() == "ACTIVE":
+        return
     plan_details = data.get("plan_details") if isinstance(data, dict) else {}
     try:
         provider_amount = Decimal(str((plan_details or {}).get("plan_amount")))
@@ -198,7 +208,7 @@ async def _activate_from_provider(db: AsyncSession, checkout: SubscriptionChecko
         provider_amount = None
     if provider_amount is not None and provider_amount != checkout.amount:
         checkout.status = SubscriptionStatus.FAILED
-        checkout.provider_payload = {"error": "Cashfree amount mismatch", "provider": data}
+        checkout.provider_payload = {**(checkout.provider_payload or {}), "error": "Provider amount mismatch", "provider": data}
         await db.commit()
         return
 
@@ -234,6 +244,7 @@ async def _activate_from_provider(db: AsyncSession, checkout: SubscriptionChecko
     existing = (await db.execute(
         select(SchoolSubscription).where(SchoolSubscription.school_id == checkout.school_id, SchoolSubscription.status.in_((SubscriptionStatus.ACTIVE, SubscriptionStatus.GRACE)))
     )).scalars().all()
+    replaced = [sub.cashfree_subscription_id for sub in existing if sub.cashfree_subscription_id != checkout.cashfree_subscription_id]
     for sub in existing:
         sub.status = SubscriptionStatus.CANCELLED
 
@@ -250,6 +261,7 @@ async def _activate_from_provider(db: AsyncSession, checkout: SubscriptionChecko
     sub.expires_at = expires
     sub.grace_until = expires + timedelta(days=3)
     sub.provider_payload = data
+    sub.last_payment_id = str((data or {}).get("payment_id") or "")[:100]
 
     checkout.status = SubscriptionStatus.ACTIVE
     checkout.completed_at = now
@@ -261,6 +273,13 @@ async def _activate_from_provider(db: AsyncSession, checkout: SubscriptionChecko
     for admin in admins:
         admin.is_active = True
     await db.commit()
+    # Naya plan: purana PhonePe mandate band karo taaki dobara auto-debit na ho.
+    for old_id in replaced:
+        if is_phonepe(old_id):
+            try:
+                await phonepe.cancel_subscription(old_id)
+            except phonepe.PhonePeError:
+                log.warning("Could not cancel replaced PhonePe mandate %s", old_id)
 
 
 @router.get("/subscriptions/return/")
@@ -272,7 +291,7 @@ async def subscription_return(subscription_id: str | None = None, subscriptionId
     if not checkout:
         return JSONResponse({"status": "pending"}, status_code=status.HTTP_202_ACCEPTED)
     try:
-        data = await fetch_subscription(sub_id)
+        data = await fetch_for_checkout(checkout)
     except Exception:
         return JSONResponse({"status": "pending", "checkout_id": str(checkout.id)}, status_code=status.HTTP_202_ACCEPTED)
     await _activate_from_provider(db, checkout, data)
@@ -295,8 +314,32 @@ async def subscription_cashfree_webhook(request: Request, db: AsyncSession = Dep
         checkout = (await db.execute(select(SubscriptionCheckout).where(SubscriptionCheckout.cashfree_subscription_id == subscription_id))).scalar_one_or_none()
     if checkout and subscription_id:
         try:
-            provider_data = await fetch_subscription(subscription_id)
+            provider_data = await fetch_for_checkout(checkout)
         except Exception:
             provider_data = data
         await _activate_from_provider(db, checkout, provider_data)
     return {"received": True}
+
+
+async def handle_phonepe_event(db: AsyncSession, event: str, payload: dict) -> None:
+    """PhonePe webhook (STRE wala common endpoint) ka subscription hissa; status API se dobara confirm."""
+    payload = payload if isinstance(payload, dict) else {}
+    subscription_id = str(payload.get("merchantSubscriptionId") or (payload.get("paymentFlow") or {}).get("merchantSubscriptionId") or "")
+    order_id = str(payload.get("merchantOrderId") or "")
+    checkout = None
+    if is_phonepe(subscription_id):
+        checkout = (await db.execute(select(SubscriptionCheckout).where(SubscriptionCheckout.cashfree_subscription_id == subscription_id))).scalar_one_or_none()
+    elif order_id.startswith("OSHPPS_"):
+        checkout = (await db.execute(select(SubscriptionCheckout).where(SubscriptionCheckout.provider_payload["setup_order_id"].astext == order_id))).scalar_one_or_none()
+    if checkout is not None:
+        try:
+            await _activate_from_provider(db, checkout, await fetch_for_checkout(checkout))
+        except Exception:  # noqa: BLE001 — webhook ko 2xx; return page / agla poll sambhal lega
+            log.exception("PhonePe subscription event %s for %s failed", event, checkout.id)
+    if order_id.startswith("OSHPPR_") or str(event).startswith("subscription.redemption"):
+        from app.subscriptions.tasks import renew_phonepe_subscriptions
+
+        try:
+            await renew_phonepe_subscriptions(db)
+        except Exception:  # noqa: BLE001
+            log.exception("PhonePe renewal check after webhook failed")

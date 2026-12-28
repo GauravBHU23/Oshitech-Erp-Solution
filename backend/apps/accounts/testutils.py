@@ -26,3 +26,20 @@ def login_payload(email, password):
         "captcha_id": str(captcha.pk), "captcha": "ABCDE",
         "turnstile_token": TURNSTILE_TEST_TOKEN,
     }
+
+
+def finish_admin_otp(client, response, **extra):
+    """Admin logins answer 202 and email a code; read it from the test mailbox and verify it."""
+    import json
+    import re
+
+    from django.core import mail
+
+    if response.status_code != 202:
+        return response
+    code = re.search(r"sign-in code is (\d{6})", mail.outbox[-1].body).group(1)
+    return client.post(
+        "/api/v1/auth/login/verify-otp/",
+        json.dumps({"challenge_id": response.json()["challenge_id"] if hasattr(response, "json") else response.data["challenge_id"], "code": code}),
+        content_type="application/json", **extra,
+    )

@@ -2,7 +2,7 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 from .admin_mfa import AdminMfaView
 
-from . import password_reset, views
+from . import admin_login_otp, password_reset, views
 
 router = DefaultRouter()
 router.register("registration-requests", views.RegistrationRequestViewSet, basename="registration-request")
@@ -11,6 +11,10 @@ urlpatterns = [
     path("csrf/", views.CsrfView.as_view()),
     path("captcha/", views.LoginCaptchaView.as_view()),
     path("login/", views.LoginView.as_view()),
+    path("login/verify-otp/", admin_login_otp.AdminLoginOtpVerifyView.as_view()),
+    path("login/resend-otp/", admin_login_otp.AdminLoginOtpResendView.as_view()),
+    path("login-activity/", admin_login_otp.AdminLoginActivityView.as_view()),
+    path("admin-logins/", admin_login_otp.AllAdminLoginsView.as_view()),
     path("admin-mfa/", AdminMfaView.as_view()),
     path("refresh/", views.RefreshView.as_view()),
     path("logout/", views.LogoutView.as_view()),

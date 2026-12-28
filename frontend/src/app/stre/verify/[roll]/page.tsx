@@ -18,7 +18,7 @@ export default function StreVerifyPage() {
 
   return (
     <StreShell support={false} notices={false}>
-      <section className="relative isolate mb-5 overflow-hidden rounded-[28px] bg-[#0e172a] px-5 py-9 text-white sm:px-8 sm:py-11">
+      <section className="light-hero relative isolate mb-5 overflow-hidden rounded-[28px] bg-[#0e172a] px-5 py-9 text-white sm:px-8 sm:py-11">
         <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-indigo-500/30 blur-3xl" />
         <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 left-1/3 h-60 w-60 rounded-full bg-fuchsia-400/15 blur-3xl" />
         <p className="relative text-[11px] font-bold uppercase tracking-[.2em] text-indigo-200">Student Talent Recognition Exam</p>

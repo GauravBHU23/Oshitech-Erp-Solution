@@ -279,7 +279,7 @@ for (const [name, verb, route, size] of matrix) {
       assert.ok(req.body instanceof FormData);
       assert.equal(req.headers.get('content-type'),null);
       assert.deepEqual(Object.fromEntries(req.body), name === 'submitRegistration' ?
-        { email, role:'teacher', course_ids:'1,2' } : name === 'updateProfile' ?
+        { email, role:'teacher', 'course_ids[0]':'1', 'course_ids[1]':'2' } : name === 'updateProfile' ?
         { first_name:'A', last_name:'B', phone:'000', is_public:'false' } : name === 'createAccountantStaff' ?
         { email:'a@example.invalid', first_name:'A', last_name:'', phone:'', password:'pw' } : name === 'createStreNotice' ?
         { title:'T', body:'B' } :

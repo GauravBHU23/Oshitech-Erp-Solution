@@ -234,7 +234,21 @@ class AdminEmailView(APIView):
             "Action: Administrative message sent from Oshitech ERP\n\n"
             f"{body}\n\n— Oshitech Education ERP"
         )
-        email = EmailMessage(email_subject, email_body, settings.DEFAULT_FROM_EMAIL, [recipient_email])
+        from html import escape
+
+        from django.core.mail import EmailMultiAlternatives
+
+        from apps.stre.emails import render as render_email
+
+        paragraphs = [p.strip() for p in body.replace("\r", "").split("\n\n") if p.strip()]
+        html = render_email(
+            brand="erp", preheader=subject, badge="Message", badge_color="#4f46e5", title=subject, greeting="Hello,",
+            intro=f"You have a message from {sender_name} ({sender_role}) on Oshitech ERP.",
+            custom_html="".join(f'<p style="margin:0 0 14px;font-size:15px;line-height:24px;color:#334155;">{escape(p).replace(chr(10), "<br>")}</p>' for p in paragraphs),
+            rows=[("From", f"{sender_name} ({request.user.email})"), ("Sent to", recipient_email)],
+        )
+        email = EmailMultiAlternatives(email_subject, email_body, settings.DEFAULT_FROM_EMAIL, [recipient_email])
+        email.attach_alternative(html, "text/html")
         try:
             sent = email.send(fail_silently=False)
         except Exception:  # noqa: BLE001
@@ -429,12 +443,15 @@ class WebsiteLiveChatMessagesView(APIView):
             sender_name=ticket.name or "Visitor",
             body=serializer.validated_data["body"],
         )
-        SupportMessage.objects.create(
+        reply = SupportMessage.objects.create(
             conversation=ticket,
             sender_type=SupportMessage.SenderType.STAFF,
             sender_name="Oshitech Assistant",
             body=automated_support_reply(serializer.validated_data["body"]),
         )
+        if reply.created_at <= message.created_at:
+            # Same clock tick: keep the auto-reply after the visitor's message in the thread.
+            SupportMessage.objects.filter(pk=reply.pk).update(created_at=message.created_at + timedelta(microseconds=1))
         ticket.status = SupportRequest.Status.OPEN
         ticket.save(update_fields=["status", "chat_closed_at", "updated_at"])
         return Response(SupportMessageSerializer(message).data, status=201)
@@ -540,11 +557,23 @@ class SupportRequestDetailView(APIView):
     def get_allowed_roles(self, request):
         return ADMIN_ONLY
 
-    def patch(self, request, request_id):
+    def _ticket(self, request, request_id):
         queryset = SupportRequest.objects.all()
         if request.user.role != Role.SUPER_ADMIN:
             queryset = queryset.filter(school_id=request.user.school_id)
-        ticket = get_object_or_404(queryset, pk=request_id)
+        return get_object_or_404(queryset, pk=request_id)
+
+    def delete(self, request, request_id):
+        """Admin deletes a support request with its chat. Kept in the audit log."""
+        from .audit import log_action
+
+        ticket = self._ticket(request, request_id)
+        log_action(request, "delete", ticket, {"subject": ticket.subject, "email": ticket.email, "category": ticket.category})
+        ticket.delete()
+        return Response(status=204)
+
+    def patch(self, request, request_id):
+        ticket = self._ticket(request, request_id)
         serializer = SupportRequestStatusSerializer(
             ticket, data=request.data, partial=True
         )

@@ -84,6 +84,7 @@ MIDDLEWARE = [
     # before this) is being retired in favor of waitress, which doesn't serve static
     # files on its own.
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    "apps.core.error_middleware.RequestIdMiddleware",
     "apps.core.middleware.NoStoreApiMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -202,6 +203,7 @@ REST_FRAMEWORK = {
         "stre_public_notices": "60/min",
         "stre_captcha": "60/min",
         "login": "10/min",
+        "admin_login_otp": "20/min",
         "login_captcha": "60/min",
         "logout": "60/min",
         "csrf_bootstrap": "120/min",
@@ -210,17 +212,25 @@ REST_FRAMEWORK = {
         "registration_create": "60/min",
         "verify": "30/min",
         "support": "10/hour",
+        "website_feedback": "5/hour",
         "live_chat_message": "30/min",
         "admin_email": "10/hour",
         "stre": "150/hour",
+        "stre_exam": "60/min",
+        "stre_submit": "10/min",
         "stre_webhook": "600/hour",
         # OTP endpoints are a classic bot/abuse target (email bombing, code brute-forcing)
         # and get their own tight budgets, separate from general STRE browsing traffic.
         "stre_otp_send": "5/hour",
+        # Recovery resends are already spaced by the OTP service's 60 second
+        # cooldown. Allow a few retries per address while keeping email abuse
+        # bounded; this scope is separate from registration OTP sends.
+        "stre_recovery_otp_send_v2": "10/hour",
         "stre_otp_verify": "10/min",
         # Candidate login (registration no. + DOB password) is a credential-guessing
         # target — same tight budget as the staff `login` scope.
         "stre_candidate_login": "10/min",
+        "stre_reset_confirm": "10/min",
         "registration_otp_send": "5/hour",
         "registration_otp_verify": "10/min",
     },
@@ -287,6 +297,8 @@ RELEASE_VERSION = (env("RELEASE_VERSION", "local") or "local").strip()[:80]
 
 # ---------- Celery ----------
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", "redis://localhost:6379/0")
+if os.name == "nt" and CELERY_BROKER_URL.startswith(("redis://localhost:", "redis://127.0.0.1:")):
+    CELERY_BROKER_TRANSPORT = "config.redis_compat:Transport"
 CELERY_RESULT_BACKEND = env("CELERY_RESULT_BACKEND", "redis://localhost:6379/1")
 CELERY_BEAT_SCHEDULE = {
     "stre-payment-sync-every-two-minutes": {
@@ -323,6 +335,10 @@ CELERY_BEAT_SCHEDULE = {
     },
     "purge-expired-stre-security-records-every-hour": {
         "task": "apps.stre.tasks.purge_expired_security_records",
+        "schedule": 3600.0,
+    },
+    "phonepe-subscription-renewals-hourly": {
+        "task": "apps.subscriptions.tasks.renew_phonepe_subscriptions",
         "schedule": 3600.0,
     },
     "subscription-expiry-reminders-daily": {
@@ -363,6 +379,11 @@ if SENTRY_DSN:
 # ---------- Public site / email ----------
 SITE_URL = env("SITE_URL", "https://oshitech.in")  # public links in emails
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "Oshitech <admin@oshitech.in>")
+# Sender per mail type; each falls back to DEFAULT_FROM_EMAIL when not set.
+STRE_FROM_EMAIL = env("STRE_FROM_EMAIL", "") or DEFAULT_FROM_EMAIL  # STRE candidate mails
+NOREPLY_FROM_EMAIL = env("NOREPLY_FROM_EMAIL", "") or DEFAULT_FROM_EMAIL  # OTP, password, alerts, reports
+# Replies to noreply mails go here instead of an unread inbox.
+NOREPLY_REPLY_TO = env("NOREPLY_REPLY_TO", "support@oshitech.in")
 EMAIL_BACKEND = env("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
 EMAIL_HOST = env("EMAIL_HOST", "smtpout.secureserver.net")
 EMAIL_PORT = int(env("EMAIL_PORT", "465"))
@@ -427,6 +448,20 @@ CASHFREE_ENV = env("CASHFREE_ENV", "")  # production / sandbox (khali = secret k
 CASHFREE_NOTIFY_URL = env("CASHFREE_NOTIFY_URL", "")  # https://<backend-domain>/api/v1/stre/pay/cashfree-webhook/
 CASHFREE_SUBSCRIPTION_NOTIFY_URL = env("CASHFREE_SUBSCRIPTION_NOTIFY_URL", "")
 SCHOOL_FEE_CASHFREE_ACCOUNTS = json.loads(env("SCHOOL_FEE_CASHFREE_ACCOUNTS") or "{}")
+# PhonePe Business (Standard Checkout v2). Set ho to PhonePe pehle, Cashfree backup.
+PHONEPE_CLIENT_ID = env("PHONEPE_CLIENT_ID", "")
+PHONEPE_CLIENT_SECRET = env("PHONEPE_CLIENT_SECRET", "")
+PHONEPE_CLIENT_VERSION = env("PHONEPE_CLIENT_VERSION", "1")
+PHONEPE_ENV = env("PHONEPE_ENV", "production").strip().lower()  # production / sandbox
+# Webhook: PhonePe dashboard > Developer Settings > Webhook me jo username/password daala.
+# ERP plans (Autopay) PhonePe par tabhi jab PhonePe ne merchant ke liye Autopay/Subscription chalu kiya ho;
+# tab tak plans Cashfree se hi chalte hain.
+PHONEPE_AUTOPAY_ENABLED = env("PHONEPE_AUTOPAY_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+PHONEPE_WEBHOOK_USERNAME = env("PHONEPE_WEBHOOK_USERNAME", "")
+PHONEPE_WEBHOOK_PASSWORD = env("PHONEPE_WEBHOOK_PASSWORD", "")
+# Har school ki apni PhonePe merchant: {"<school_id>": {"client_id", "client_secret", "client_version", "mode",
+# "webhook_username", "webhook_password"}} — fee ka paisa seedha school ke account me jata hai.
+SCHOOL_FEE_PHONEPE_ACCOUNTS = json.loads(env("SCHOOL_FEE_PHONEPE_ACCOUNTS") or "{}")
 STRE_PAYEE_NAME = env("STRE_PAYEE_NAME", "STRE Exam Cell")
 
 # Cloudflare Turnstile ("I'm not a robot" check). Default values are Cloudflare's

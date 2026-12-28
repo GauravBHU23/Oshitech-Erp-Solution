@@ -3,6 +3,7 @@ import Link from "next/link";
 import { shortDate, usePublicNotices } from "@/lib/publicNotices";
 import Icon from "@/components/Icon";
 import NoticeNewBadge from "@/components/NoticeNewBadge";
+import { streExamDateText } from "@/lib/stre";
 
 const TONE: Record<string, string> = { stre: "status-pill--amber", holiday: "status-pill--green", exam: "status-pill--amber", event: "status-pill--indigo", circular: "status-pill--slate", notice: "status-pill--indigo" };
 
@@ -10,7 +11,7 @@ const TONE: Record<string, string> = { stre: "status-pill--amber", holiday: "sta
 export default function PublicNoticeBoardPreview() {
   const data = usePublicNotices();
   const streFallback = data?.stre && !(data.stre_notices?.length)
-    ? [{ id: `stre-${data.stre.code}`, title: data.stre.title, body: `Registration is open. Exam date: ${shortDate(data.stre.exam_date)} · Last date: ${shortDate(data.stre.last_date)}.`, category: "stre", school: "STRE exam cell", event_date: data.stre.exam_date, end_date: null, publish_on: new Date().toISOString().slice(0, 10), is_pinned: true, attachment_url: null }]
+    ? [{ id: `stre-${data.stre.code}`, title: data.stre.title, body: `Registration is open. Exam date: ${streExamDateText(shortDate(data.stre.exam_date), data.stre.exam_date_note)} · Last date: ${shortDate(data.stre.last_date)}.`, category: "stre", school: "STRE exam cell", event_date: data.stre.exam_date, end_date: null, publish_on: new Date().toISOString().slice(0, 10), is_pinned: true, attachment_url: null }]
     : [];
   const notices = [
     ...(data?.stre_notices ?? []).map((n) => ({ ...n, category: "stre", school: "STRE exam cell", event_date: null, end_date: null })),

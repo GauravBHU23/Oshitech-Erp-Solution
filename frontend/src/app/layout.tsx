@@ -4,6 +4,7 @@ import FormValidationGuard from "@/components/FormValidationGuard";
 import { PwaRegister } from "@/components/PwaInstall";
 import HindiTranslationLayer from "@/components/HindiTranslationLayer";
 import Toaster from "@/components/Toaster";
+import GoogleAnalytics from "@/components/GoogleAnalytics";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -28,6 +29,8 @@ export const viewport: Viewport = {
 
 // Apply preferences before first paint to avoid a flash when reopening the app.
 const THEME_SCRIPT = `(function(){
+  // A refresh always opens the page at the top, not at the old scroll position (often the footer).
+  try { if ("scrollRestoration" in history) history.scrollRestoration = "manual"; } catch (e) {}
   var root=document.documentElement;
   root.dataset.theme="light";
   try {
@@ -48,7 +51,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body>
-        <AuthProvider><FormValidationGuard /><PwaRegister /><HindiTranslationLayer />{children}<Toaster /></AuthProvider>
+        <AuthProvider><FormValidationGuard /><PwaRegister /><HindiTranslationLayer />{children}<Toaster /><GoogleAnalytics /></AuthProvider>
       </body>
     </html>
   );

@@ -7,6 +7,12 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.prod")
 os.environ.setdefault("TRUST_CLOUDFLARE_CLIENT_IP", "True")
 
 def main():
+    from pathlib import Path
+    enabled = Path(__file__).resolve().parents[1] / "runtime-logs/web-cluster/enabled"
+    if os.environ.get("OSHI_CLUSTER", "1" if enabled.exists() else "0") == "1":
+        from web_cluster import run
+        run()
+        return
     worker_count = max(1, int(os.environ.get("WINDOWS_BACKEND_WORKERS", "4")))
     try:
         import uvicorn

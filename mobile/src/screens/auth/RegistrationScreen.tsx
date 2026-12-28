@@ -25,6 +25,9 @@ import {
 import { AuthStackParamList } from "../../navigation/types";
 import { colors, gradients } from "../../theme/colors";
 
+/** Classes are the same at every school, so a teacher can pick these without waiting for the school to set anything up. */
+const TEACHER_CLASS_LEVELS = ["Nursery", "LKG", "UKG", ...Array.from({ length: 12 }, (_, index) => `Class ${index + 1}`)];
+
 type Props = NativeStackScreenProps<AuthStackParamList, "Register">;
 
 const GENDERS = [
@@ -111,13 +114,16 @@ export default function RegistrationScreen({ route, navigation }: Props) {
   const [qualification, setQualification] = useState("");
   const [experience, setExperience] = useState("");
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
+  const [classLevels, setClassLevels] = useState<string[]>([]);
+  const toggleClassLevel = (level: string) =>
+    setClassLevels((current) => (current.includes(level) ? current.filter((l) => l !== level) : [...current, level]));
 
   const [submitBusy, setSubmitBusy] = useState(false);
   const [error, setError] = useState("");
   const [successDetail, setSuccessDetail] = useState("");
   const [otpError, setOtpError] = useState("");
   const busy = lookupBusy || otpBusy || submitBusy;
-  const canSubmit = !busy && !!options && !!emailToken && (isStudent || options.courses.length > 0);
+  const canSubmit = !busy && !!options && !!emailToken && true;
 
   const changeEmail = (text: string) => {
     setEmail(text);
@@ -209,8 +215,8 @@ export default function RegistrationScreen({ route, navigation }: Props) {
       setError("Password must be at least 10 characters.");
       return;
     }
-    if (!isStudent && selectedCourseIds.length === 0) {
-      setError("Select at least one course you can teach.");
+    if (!isStudent && selectedCourseIds.length === 0 && classLevels.length === 0) {
+      setError("Select at least one class you can teach.");
       return;
     }
     setSubmitBusy(true);
@@ -242,6 +248,7 @@ export default function RegistrationScreen({ route, navigation }: Props) {
               qualification: qualification.trim() || undefined,
               experience: experience || undefined,
               course_ids: selectedCourseIds,
+              class_levels: classLevels,
             }),
       });
       setSuccessDetail(response.detail || "Your registration was submitted.");
@@ -465,26 +472,31 @@ export default function RegistrationScreen({ route, navigation }: Props) {
                     ))}
                   </View>
 
-                  <Text style={styles.label}>Courses you can teach</Text>
-                  {options.courses.length === 0 ? (
-                    <Text style={styles.hint}>
-                      Teacher registration is currently unavailable because this school has no active courses.
-                    </Text>
-                  ) : (
-                    <View style={styles.chipRow}>
-                      {options.courses.map((course) => (
-                        <Chip
-                          key={course.id}
-                          label={course.name}
-                          selected={selectedCourseIds.includes(course.id)}
-                          onPress={() =>
-                            setSelectedCourseIds((current) =>
-                              current.includes(course.id) ? current.filter((id) => id !== course.id) : [...current, course.id]
-                            )
-                          }
-                        />
-                      ))}
-                    </View>
+                  <Text style={styles.label}>Classes you can teach</Text>
+                  <View style={styles.chipRow}>
+                    {TEACHER_CLASS_LEVELS.map((level) => (
+                      <Chip key={level} label={level} selected={classLevels.includes(level)} onPress={() => toggleClassLevel(level)} />
+                    ))}
+                  </View>
+
+                  {options.courses.length > 0 && (
+                    <>
+                      <Text style={styles.label}>Courses at this school (optional)</Text>
+                      <View style={styles.chipRow}>
+                        {options.courses.map((course) => (
+                          <Chip
+                            key={course.id}
+                            label={course.name}
+                            selected={selectedCourseIds.includes(course.id)}
+                            onPress={() =>
+                              setSelectedCourseIds((current) =>
+                                current.includes(course.id) ? current.filter((id) => id !== course.id) : [...current, course.id]
+                              )
+                            }
+                          />
+                        ))}
+                      </View>
+                    </>
                   )}
                 </>
               )}

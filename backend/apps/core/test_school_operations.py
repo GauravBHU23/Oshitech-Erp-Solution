@@ -123,6 +123,9 @@ class SchoolOperationsTests(APITestCase):
                 self.assertEqual(rejected.data["code"], "admin_mfa_required")
                 payload["authenticator_code"] = enrolled.data["recovery_codes"][0]
                 accepted = self.client.post("/api/v1/auth/login/", payload, format="json")
+                self.assertEqual(accepted.status_code, 202, accepted.data)
+                from apps.accounts.testutils import finish_admin_otp
+                accepted = finish_admin_otp(self.client, accepted)
                 self.assertEqual(accepted.status_code, 200, accepted.data)
                 rejected = self.client.post("/api/v1/auth/login/", payload, format="json")
                 self.assertEqual(rejected.data["code"], "admin_mfa_required")

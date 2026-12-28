@@ -37,6 +37,8 @@ export default function StreRegistrationsPage() {
   const [selected, setSelected] = useState<Row | null>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState("");
+  const [paying, setPaying] = useState<Row | null>(null);
+  const [payForm, setPayForm] = useState({ method: "cash", reference: "", issue_admit_card: true });
 
   useEffect(() => {
     api<Paginated<Row>>("/stre/admin/exams/?page_size=200").then((d) => { setExams(d.results); if (d.results[0]) setExam(d.results[0].id); }).catch(() => {});
@@ -75,7 +77,7 @@ export default function StreRegistrationsPage() {
   }, [params, page]);
 
   useEffect(() => { lastTotal.current = null; void load(); }, [load]);
-  // Har minute apne aap refresh (server har 2 minute Cashfree se payments khud confirm karta hai)
+  // Har minute apne aap refresh (server har 2 minute PhonePe / Cashfree se payments khud confirm karta hai)
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible" && !busy && !editing) void load(true);
@@ -97,6 +99,71 @@ export default function StreRegistrationsPage() {
 
   const act = (reg: Row, path: string, body: Record<string, unknown> = {}) =>
     api<Row>(`/stre/admin/registrations/${reg.id}/${path}/`, { method: "POST", body }).then((updated) => { if (selected?.id === reg.id) setSelected(updated); return updated; });
+
+  const toggleExamPortal = async () => {
+    const current = exams.find((x) => String(x.id) === exam);
+    if (!current) { toast.error("Please select an exam first."); return; }
+    const open = !current.online_exam_open;
+    if (!window.confirm(open
+      ? `Open the online exam portal for ${current.title}? Signed-in candidates can start the exam (within the exam date and time window).`
+      : `Close the online exam portal for ${current.title}? Candidates can still sign in, but nobody can start the exam. Candidates already writing the exam are not interrupted.`)) return;
+    setBusy("exam-portal");
+    try {
+      const updated = await api<Row>(`/stre/admin/exams/${exam}/`, { method: "PATCH", body: { online_exam_open: open } });
+      setExams((list) => list.map((x) => (String(x.id) === exam ? { ...x, online_exam_open: updated.online_exam_open } : x)));
+      toast.success(open ? "Online exam portal is now OPEN." : "Online exam portal is now CLOSED.");
+    } catch { /* api() shows the error toast */ } finally {
+      setBusy("");
+    }
+  };
+
+  const toggleAdmitCard = async () => {
+    const current = exams.find((x) => String(x.id) === exam);
+    if (!current) { toast.error("Please select an exam first."); return; }
+    const open = !current.admit_card_open;
+    if (!window.confirm(open
+      ? `Show the Admit Card link on the website for ${current.title}? It appears in the STRE menu, home page and About page.`
+      : `Hide the Admit Card link from the website for ${current.title}? It disappears from the menu, home page and About page.`)) return;
+    setBusy("admit-card");
+    try {
+      const updated = await api<Row>(`/stre/admin/exams/${exam}/`, { method: "PATCH", body: { admit_card_open: open } });
+      setExams((list) => list.map((x) => (String(x.id) === exam ? { ...x, admit_card_open: updated.admit_card_open } : x)));
+      toast.success(open ? "Admit Card link is now SHOWN on the website." : "Admit Card link is now HIDDEN from the website.");
+    } catch { /* api() shows the error toast */ } finally {
+      setBusy("");
+    }
+  };
+
+  const clearExamData = async () => {
+    const current = exams.find((x) => String(x.id) === exam);
+    if (!current) { toast.error("Please select an exam first."); return; }
+    const code = String(current.code);
+    const typed = window.prompt(`Clear ALL data for ${current.title} (${code})?\n\nThis permanently deletes every registration of this exam, with their payments record, admit cards, attendance, online exam answers, proctoring snapshots, results, feedback and support tickets. The exam itself, its slots and its question bank are kept.\n\nThis cannot be undone. Type the exam code ${code} to confirm:`);
+    if (typed === null) return;
+    if (typed.trim().toUpperCase() !== code.toUpperCase()) { toast.error(`Not cleared — you must type ${code}.`); return; }
+    setBusy("clear-exam");
+    try {
+      const res = await api<{ detail: string }>(`/stre/admin/exams/${exam}/clear-data/`, { method: "POST", body: { confirm: typed.trim() } });
+      toast.success(res.detail);
+      setSelected(null);
+      await load();
+    } catch { /* api() shows the error toast */ } finally {
+      setBusy("");
+    }
+  };
+
+  const bulkAction = async (key: string, path: string, body: Record<string, unknown>, confirmText: string) => {
+    if (!exam) { toast.error("Please select an exam first."); return; }
+    if (!window.confirm(confirmText)) return;
+    setBusy(key);
+    try {
+      const res = await api<{ detail: string }>(`/stre/admin/registrations/${path}/`, { method: "POST", body: { exam, ...body } });
+      toast.success(res.detail);
+      await load();
+    } catch { /* api() shows the error toast */ } finally {
+      setBusy("");
+    }
+  };
 
   const exportCsv = async () => {
     setBusy("export");
@@ -121,11 +188,12 @@ export default function StreRegistrationsPage() {
     <div className="flex flex-wrap justify-end gap-1.5">
       <button className="resource-action-btn" onClick={() => { setEditing(false); setSelected(r); }}>View</button>
       {r.status !== "cancelled" && <button className="resource-action-btn" onClick={() => { setSelected(r); setEditing(true); }}>Edit</button>}
-      {r.status === "payment_pending" && r.payment_method === "cashfree" && r.gateway_order_id && (
+      {r.status !== "cancelled" && <button className="resource-action-btn" disabled={!!busy} title="Move this candidate between the exam centre and the online exam" onClick={() => { const to = r.exam_mode === "online" ? "offline" : "online"; void run(`mode-${r.id}`, async () => { await act(r, "change-mode", { exam_mode: to }); return `${r.registration_no} will now take the exam ${to === "online" ? "online" : "at the exam centre"}.`; }, `Change ${r.full_name}'s exam mode to ${to === "online" ? "ONLINE" : "OFFLINE (exam centre)"}?`); }}>{busy === `mode-${r.id}` ? <Spinner /> : r.exam_mode === "online" ? "Make offline" : "Make online"}</button>}
+      {r.status === "payment_pending" && (r.payment_method === "phonepe" || r.payment_method === "cashfree") && r.gateway_order_id && (
         <button className="resource-action-btn" disabled={!!busy} onClick={() => run(`check-${r.id}`, async () => { const u = await act(r, "check-payment"); return String(u.message || "Payment confirmed."); })}>{busy === `check-${r.id}` ? <Spinner /> : "Check payment"}</button>
       )}
       {(r.status === "payment_pending" || r.status === "payment_submitted") && (
-        <button className="resource-action-btn resource-action-btn--primary" disabled={!!busy} onClick={() => run(`paid-${r.id}`, async () => { const u = await act(r, "mark-paid", { reference: r.payment_reference }); return `Payment verified for ${r.registration_no}. Roll number assigned; admit card is not issued automatically.`; }, `Mark fee as received for ${r.full_name}?${r.payment_reference ? `\nTransaction ID: ${r.payment_reference}` : ""}`)}>Verify payment</button>
+        <button className="resource-action-btn resource-action-btn--primary" disabled={!!busy} onClick={() => { setPayForm({ method: r.status === "payment_submitted" ? "upi" : "cash", reference: String(r.payment_reference || ""), issue_admit_card: true }); setPaying(r); }}>{r.status === "payment_submitted" ? "Verify payment" : "Record payment"}</button>
       )}
       {r.status === "paid" && (
         <button className="resource-action-btn resource-action-btn--primary" disabled={!!busy} onClick={() => run(`issue-${r.id}`, async () => { const u = await act(r, "issue-admit-card", { send: true }); return u.email_sent ? `Admit card ${u.roll_no} issued and emailed.` : `Admit card ${u.roll_no} issued (email could not be sent).`; })}>Issue admit card</button>
@@ -149,14 +217,78 @@ export default function StreRegistrationsPage() {
         </div>
         <div className="flex flex-wrap gap-2">
         {stats?.auto_sync && (
-          <span className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800" title="Paid Cashfree payments are confirmed automatically every 2 minutes. This page refreshes itself every minute.">
+          <span className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800" title="Paid online (PhonePe) payments are confirmed automatically every 2 minutes. This page refreshes itself every minute.">
             <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
             Auto payment check ON{stats.last_payment_check ? ` · last ${new Date(stats.last_payment_check).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}` : ""}
           </span>
         )}
+        <button className="btn-ghost" disabled={!!busy} onClick={() => bulkAction("issue-all", "generate-admit-cards", { send: true }, "Issue admit cards for ALL paid candidates of this exam who don't have one yet, and email them? This may take a while.")}>{busy === "issue-all" ? <Spinner /> : <><Icon name="idcard" size={15} className="mr-2" />Issue all admit cards</>}</button>
         <button className="btn-ghost" disabled={!!busy} onClick={exportCsv}>{busy === "export" ? <Spinner /> : <><Icon name="download" size={15} className="mr-2" />Export Excel</>}</button>
         </div>
       </div>
+
+      {(() => {
+        const eligible = Number(stats?.login_eligible ?? 0);
+        const enabled = Number(stats?.login_enabled ?? 0);
+        const loginOn = eligible > 0 && enabled === eligible;
+        const loginPartial = enabled > 0 && !loginOn;
+        const current = exams.find((x) => String(x.id) === exam);
+        const portalOpen = !!current?.online_exam_open;
+        const admitOpen = !!current?.admit_card_open;
+        const Toggle = ({ on, disabled, loading, label, onClick }: { on: boolean; disabled: boolean; loading: boolean; label: string; onClick: () => void }) => (
+          <button type="button" disabled={disabled} onClick={onClick} className={`${on ? "btn-ghost" : "btn-primary"} shrink-0 whitespace-nowrap !py-2 text-xs`}>
+            {loading ? <Spinner /> : `Turn ${on ? "off" : "on"} ${label}`}
+          </button>
+        );
+        const Pill = ({ on, text }: { on: boolean; text: string }) => (
+          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${on ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>{text}</span>
+        );
+        return (
+          <section className="rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+            <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3">
+              <Icon name="shield" size={15} className="text-indigo-600" />
+              <h2 className="text-sm font-semibold text-slate-900">Exam access</h2>
+              <span className="text-xs text-slate-400">· separate switches for {current ? String(current.code) : "the selected exam"}</span>
+            </div>
+            <div className="grid divide-y divide-slate-100 md:grid-cols-3 md:divide-x md:divide-y-0">
+              <div className="flex items-start gap-4 p-5">
+                <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${loginOn || loginPartial ? "bg-emerald-50 text-emerald-600" : "bg-slate-100 text-slate-500"}`}><Icon name={loginOn || loginPartial ? "key" : "lock"} size={18} /></span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-slate-900">Candidate login</p>
+                    <Pill on={loginOn || loginPartial} text={eligible === 0 ? "No candidates" : loginOn ? "On" : loginPartial ? `On · ${enabled}/${eligible}` : "Off"} />
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">Lets paid candidates sign in. While off, the login page shows &ldquo;portal not open yet&rdquo;.</p>
+                </div>
+                <Toggle on={loginOn} disabled={!!busy || eligible === 0} loading={busy === "login-on" || busy === "login-off"} label="login"
+                  onClick={() => bulkAction(loginOn ? "login-off" : "login-on", "bulk-set-login", { enabled: !loginOn }, loginOn ? "Turn OFF candidate login for everyone in this exam?" : "Turn ON candidate login for all paid candidates of this exam?")} />
+              </div>
+              <div className="flex items-start gap-4 p-5">
+                <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${portalOpen ? "bg-emerald-50 text-emerald-600" : "bg-slate-100 text-slate-500"}`}><Icon name="exam" size={18} /></span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-slate-900">Online exam portal</p>
+                    <Pill on={portalOpen} text={portalOpen ? "Open" : "Closed"} />
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">Lets signed-in candidates start the exam, on the exam date and inside its time window.</p>
+                </div>
+                <Toggle on={portalOpen} disabled={!!busy || !current} loading={busy === "exam-portal"} label="exam portal" onClick={() => void toggleExamPortal()} />
+              </div>
+              <div className="flex items-start gap-4 p-5">
+                <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${admitOpen ? "bg-emerald-50 text-emerald-600" : "bg-slate-100 text-slate-500"}`}><Icon name="idcard" size={18} /></span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-slate-900">Admit card link</p>
+                    <Pill on={admitOpen} text={admitOpen ? "Shown" : "Hidden"} />
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">Shows &ldquo;Admit Card&rdquo; in the website menu, home page and About page.</p>
+                </div>
+                <Toggle on={admitOpen} disabled={!!busy || !current} loading={busy === "admit-card"} label="admit card" onClick={() => void toggleAdmitCard()} />
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       <StreEmailCenter exam={exam} paidCount={by.paid ?? 0} onChanged={load} />
 
@@ -205,7 +337,7 @@ export default function StreRegistrationsPage() {
                 <td className="px-4 py-3 text-xs"><span className="block break-all text-slate-700">{r.email}</span><span className="text-slate-500">{r.mobile}</span></td>
                 <td className="px-4 py-3 text-xs text-slate-700">{r.subject}</td>
                 <td className="px-4 py-3 text-xs"><span className="block font-semibold text-slate-800">₹{Number(r.amount).toLocaleString("en-IN")}</span><span className="font-mono text-slate-500">{r.payment_reference || r.razorpay_payment_id || r.payment_method || "—"}</span></td>
-                <td className="px-4 py-3"><span className={`status-pill status-pill--${STRE_STATUS_TONE[r.status] ?? "slate"}`}>{r.status_label}</span></td>
+                <td className="px-4 py-3"><span className={`status-pill status-pill--${STRE_STATUS_TONE[r.status] ?? "slate"}`}>{r.status_label}</span><span className="mt-1 block text-[11px] font-medium text-slate-500">{r.exam_mode === "online" ? "Online exam" : r.status === "payment_pending" ? "Offline · pay in cash" : "Offline exam"}</span></td>
                 <td className="px-4 py-3">{rowActions(r)}</td>
               </tr>
             ))}
@@ -229,6 +361,47 @@ export default function StreRegistrationsPage() {
 
       {data && data.count > 25 && (
         <div className="flex items-center justify-between text-sm"><span className="text-slate-500">Page {page} of {pages}</span><div className="flex gap-2"><button className="btn-ghost" disabled={!data.previous} onClick={() => setPage((p) => p - 1)}>Previous</button><button className="btn-ghost" disabled={!data.next} onClick={() => setPage((p) => p + 1)}>Next</button></div></div>
+      )}
+
+      {exam && (
+        <section className="mt-4 flex flex-wrap items-center gap-4 rounded-2xl border border-dashed border-red-200 bg-white p-5">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-red-50 text-red-600"><Icon name="trash" size={18} /></span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] font-bold uppercase tracking-[.14em] text-red-500">Danger zone</p>
+            <p className="text-sm font-semibold text-slate-900">Clear all data for this exam</p>
+            <p className="mt-0.5 text-xs leading-5 text-slate-500">Start fresh before the next exam. Deletes every registration with its attendance, answers, snapshots, results, feedback and support tickets. The exam, slots and question bank stay.</p>
+          </div>
+          <button className="resource-action-btn resource-action-btn--danger" disabled={!!busy} onClick={() => void clearExamData()}>
+            {busy === "clear-exam" ? <Spinner /> : "Clear all exam data"}
+          </button>
+        </section>
+      )}
+
+      {paying && (
+        <Modal title={`Record fee · ${paying.full_name} · ${paying.registration_no}`} onClose={() => setPaying(null)}>
+          <form className="space-y-4" onSubmit={(event) => {
+            event.preventDefault();
+            const reg = paying;
+            setPaying(null);
+            void run(`paid-${reg.id}`, async () => {
+              const u = await act(reg, "mark-paid", payForm);
+              if (!payForm.issue_admit_card) return `Fee recorded for ${reg.registration_no}. Roll number ${u.roll_no} assigned.`;
+              return u.email_sent ? `Fee recorded. Admit card ${u.roll_no} issued and emailed.` : `Fee recorded. Admit card ${u.roll_no} issued (email could not be sent).`;
+            });
+          }}>
+            <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700">Amount: <b>₹{Number(paying.amount).toLocaleString("en-IN")}</b> · Exam mode: <b>{paying.exam_mode === "online" ? "Online" : "Offline (exam centre)"}</b></p>
+            <label className="block text-xs font-semibold text-slate-800">How was the fee paid?
+              <select className="input mt-1.5" value={payForm.method} onChange={(e) => setPayForm((f) => ({ ...f, method: e.target.value }))}>
+                <option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank transfer</option><option value="cheque">Cheque / DD</option><option value="other">Other</option>
+              </select>
+            </label>
+            <label className="block text-xs font-semibold text-slate-800">Receipt / transaction number <span className="font-normal text-slate-500">(optional)</span>
+              <input className="input mt-1.5" maxLength={100} value={payForm.reference} onChange={(e) => setPayForm((f) => ({ ...f, reference: e.target.value }))} placeholder={payForm.method === "cash" ? "Cash receipt number" : "UTR / transaction ID"} />
+            </label>
+            <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm text-slate-700"><input type="checkbox" className="mt-1 h-4 w-4 accent-indigo-600" checked={payForm.issue_admit_card} onChange={(e) => setPayForm((f) => ({ ...f, issue_admit_card: e.target.checked }))} /><span>Issue the admit card now and email it to the candidate</span></label>
+            <div className="flex justify-end gap-2"><button type="button" className="btn-ghost" onClick={() => setPaying(null)}>Cancel</button><button className="btn-primary">Mark as paid</button></div>
+          </form>
+        </Modal>
       )}
 
       {selected && (

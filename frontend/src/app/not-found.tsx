@@ -9,7 +9,7 @@ export default function NotFound() {
       
       <section className="not-found-panel relative w-full max-w-xl animate-rise-in rounded-[30px] border border-white bg-white/90 px-6 py-10 text-center shadow-xl shadow-slate-200/70 backdrop-blur sm:px-12 sm:py-14">
         <Link href="/" className="mx-auto inline-flex items-center gap-2.5 rounded-full border border-slate-100 bg-white px-3 py-2 shadow-sm">
-          <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#20274a] text-sm font-bold text-white">O</span>
+          <img src="/logo-oshitech-96.png" alt="Oshitech" className="h-8 w-8 shrink-0 rounded-full bg-white object-contain" />
           <span className="text-sm font-semibold text-slate-800">Oshitech <span className="font-normal text-slate-400">ERP</span></span>
         </Link>
         <div className="relative mx-auto mt-8 grid h-36 w-52 place-items-center sm:h-40 sm:w-60" aria-hidden="true">

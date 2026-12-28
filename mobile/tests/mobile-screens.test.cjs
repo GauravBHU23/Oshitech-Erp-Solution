@@ -455,7 +455,7 @@ for(const role of ['student','teacher']){
     assert.deepEqual(h.calls.slice(2).map(c=>c.args),[['test@example.invalid',role],['test@example.invalid','000123']]);
     if(role==='teacher'){
       tree=await press(h,tree,'Submit registration');
-      assert.match(labelOf(tree),/at least one course/);
+      assert.match(labelOf(tree),/at least one class you can teach/);
     }else{
       chip(tree,'2026').onPress();
     }

@@ -197,9 +197,18 @@ async def destroy_school(
     _check_admin_only(current)
     instance = await _get_school_or_404(db, current, school_id)
     object_id = instance.id
+    if current.user.role != Role.SUPER_ADMIN.value:
+        raise ApiError(status.HTTP_403_FORBIDDEN, "Only a platform Super Admin can delete a school.")
+    # Whole school is going: its protected student records (certificates, admission
+    # documents, withdrawals) go with it, same as the Django backend.
+    from sqlalchemy import delete as sql_delete
+    from app.students.models import AdmissionDocument, StudentCertificate, StudentWithdrawal
+    removed = {}
+    for key, model in (("student_certificates", StudentCertificate), ("admission_documents", AdmissionDocument), ("student_withdrawals", StudentWithdrawal)):
+        removed[key] = (await db.execute(sql_delete(model).where(model.school_id == object_id))).rowcount or 0
     await db.delete(instance)
     await db.flush()
-    await log_action(db, request, "delete", user_id=current.user.id, model_name=MODEL_NAME, object_id=object_id, school_id=object_id)
+    await log_action(db, request, "delete", user_id=current.user.id, model_name=MODEL_NAME, object_id=object_id, school_id=object_id, changes={"kept_records_removed": removed})
 
 
 async def _create_school_staff(

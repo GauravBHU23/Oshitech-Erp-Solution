@@ -277,7 +277,7 @@ class EmailBuilderTests(unittest.TestCase):
 
         result = StreResult(id=uuid.uuid4(), registration_id=uuid.uuid4(), exam_id=uuid.uuid4(), marks=Decimal("90"), rank=3)
         subject, text, html = build_result(self._reg(), self._exam(), result=result)
-        self.assertIn("Certificate of Merit", html)
+        self.assertIn("Third Topper Certificate", html)
 
     def test_build_result_with_rank_outside_merit(self):
         from app.core.emails import build_result

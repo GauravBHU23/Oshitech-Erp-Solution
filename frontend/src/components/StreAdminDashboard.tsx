@@ -25,6 +25,7 @@ export default function StreAdminDashboard({ name }: { name: string }) {
     ["Open support requests", d?.support_open ?? "—", "ticket", "/stre-admin/support"],
     ["Paid (admit card due)", d?.paid ?? "—", "check", "/stre-admin/registrations"],
     ["Admit cards issued", d?.admit_cards ?? "—", "ticket", "/stre-admin/registrations"],
+    ["Fee pending (unpaid)", d?.payment_pending ?? "—", "wallet", "/stre-admin/registrations"],
     ["Fee collected", d ? `₹${Number(d.collected).toLocaleString("en-IN")}` : "—", "award", "/stre-admin/registrations"],
   ];
   return (

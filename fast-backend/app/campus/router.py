@@ -232,18 +232,20 @@ async def public_notices(db: AsyncSession = Depends(get_db_session)):
     stre_notices: list[dict] = []
     try:
         from app.stre.models import StreExam
-        from app.stre.public_router import _active_stre_notices, _current_exam
+        from app.stre.placeholders import exam_values, fill
+        from app.stre.public_router import _active_stre_notices, _current_exam, _notice_exam
 
         exam = await _current_exam(db)
         if exam:
-            stre = {"title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "last_date": exam.last_date, "fee": exam.fee}
+            stre = {"title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "exam_date_note": exam.exam_date_note, "last_date": exam.last_date, "fee": exam.fee}
         declared = (await db.execute(
             select(StreExam).where(StreExam.results_published.is_(True)).order_by(StreExam.results_published_at.desc())
         )).scalars().first()
         stre_result = declared.title if declared else None
+        values = exam_values(await _notice_exam(db))
         stre_notices = [
             {
-                "id": str(n.id), "title": n.title, "body": n.body[:400], "is_pinned": n.is_pinned, "publish_on": n.publish_on,
+                "id": str(n.id), "title": fill(n.title, values), "body": fill(n.body, values)[:400], "is_pinned": n.is_pinned, "publish_on": n.publish_on,
                 "attachment_url": f"/api/v1/stre/notice-files/{n.id}/" if n.attachment else None,
             }
             for n in (await _active_stre_notices(db))[:8]

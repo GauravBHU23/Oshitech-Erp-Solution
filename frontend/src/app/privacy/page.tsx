@@ -26,7 +26,7 @@ const sections: LegalSection[] = [
     "Aadhaar numbers are stored encrypted. Only the last four digits are shown on admit cards, and the full number is visible only to authorised exam-cell staff for verification. For school registration requests, the Aadhaar number is removed after the application is reviewed. Photos and signatures are used only on ID cards and admit cards and are never shown publicly.",
   ] },
   { id: "sharing", title: "Who can see the data", body: [
-    ["Your school’s authorised staff, each limited to their role (for example, a teacher sees only their own classes).", "The STRE exam cell, for STRE registrations only. School staff cannot see STRE data, and the exam cell cannot see school records.", "Service providers who help run the service: our email provider and our payment partner (Cashfree Payments), only as needed.", "Authorities, if required by law."],
+    ["Your school’s authorised staff, each limited to their role (for example, a teacher sees only their own classes).", "The STRE exam cell, for STRE registrations only. School staff cannot see STRE data, and the exam cell cannot see school records.", "Service providers who help run the service: our email provider and our payment partners (PhonePe; Cashfree Payments as backup), only as needed.", "Authorities, if required by law."],
     "Public QR verification pages show only minimal details (name, exam/school and validity), never contact details or documents.",
   ] },
   { id: "security", title: "How we protect it", body: [
@@ -34,7 +34,10 @@ const sections: LegalSection[] = [
     "No system is completely secure; please keep your password private and report anything suspicious to us.",
   ] },
   { id: "cookies", title: "Cookies and local storage", body: [
-    "We use essential cookies to keep you signed in securely (they cannot be read by page scripts) and to protect forms. Your browser also stores small preferences such as dark/light theme and your last activity time for automatic sign-out. We do not use advertising or tracking cookies.",
+    "We use essential cookies to keep you signed in securely (they cannot be read by page scripts) and to protect forms. Your browser also stores small preferences such as dark/light theme and your last activity time for automatic sign-out. We do not use advertising cookies.",
+    process.env.NEXT_PUBLIC_GA_ID
+      ? "Only if you click Accept, we use Google Analytics cookies on our public pages to count visits and see which pages are useful. It never runs on login, portal, candidate or exam pages. Click Decline and it is not loaded at all; to change your choice, clear this website's stored data in your browser."
+      : "We do not use analytics or tracking cookies.",
   ] },
   { id: "retention", title: "How long we keep data", body: [
     "School records are kept for as long as the school uses the service or as required by law. STRE registrations are kept for the exam session and a reasonable period afterwards for results, verification and disputes. Rejected registration applications and expired codes are removed.",

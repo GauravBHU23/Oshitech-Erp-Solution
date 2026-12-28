@@ -2,13 +2,14 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/api";
-import { portalBySlug } from "@/lib/portals";
+import { PORTALS, portalBySlug } from "@/lib/portals";
 import { toast } from "@/lib/toast";
 import { fieldErrors } from "@/lib/validation";
 import Icon from "@/components/Icon";
 import PasswordInput from "@/components/PasswordInput";
 import Spinner from "@/components/Spinner";
-import ThemeToggle from "@/components/ThemeToggle";
+import SiteHeader from "@/components/SiteHeader";
+import MarketingFooter from "@/components/MarketingFooter";
 import TurnstileWidget from "@/components/TurnstileWidget";
 import StreCaptcha, { type CaptchaValue } from "@/components/StreCaptcha";
 
@@ -16,7 +17,10 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** ERP portals ka "Forgot password": email par 6-digit code, phir naya password. */
 export default function ForgotPasswordPage() {
-  const [portal, setPortal] = useState("student");
+  // Portal URL (?portal=teacher) se aata hai. Pehle render me koi default
+  // ("student") nahi dikhate, warna galat portal ka naam flash hota tha.
+  const [portal, setPortal] = useState("");
+  const [portalReady, setPortalReady] = useState(false);
   const [step, setStep] = useState<"email" | "reset" | "done">("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -31,7 +35,9 @@ export default function ForgotPasswordPage() {
 
   useEffect(() => {
     const p = new URLSearchParams(window.location.search).get("portal");
-    if (p && portalBySlug(p)) setPortal(p);
+    const found = p ? portalBySlug(p) : undefined;
+    if (found) setPortal(found.slug);
+    setPortalReady(true);
   }, []);
   useEffect(() => {
     if (wait <= 0) return;
@@ -40,11 +46,13 @@ export default function ForgotPasswordPage() {
   }, [wait]);
 
   const info = portalBySlug(portal);
-  const loginHref = `/login/${info ? portal : "student"}`;
+  const loginHref = info ? `/login/${info.slug}` : "/login";
+  const portalName = info ? info.title.replace(/ Portal$/, "") : "";
 
   const requestCode = async (event?: React.FormEvent) => {
     event?.preventDefault();
     const value = email.trim().toLowerCase();
+    if (!info) { setErrors({ portal: "Choose the portal you sign in to." }); return; }
     if (!EMAIL_RE.test(value)) { setErrors({ email: "Enter the email you use to sign in, e.g. name@example.com." }); return; }
     if (captcha.captcha.length !== 5) { setErrors({ captcha: "Type the 5 characters shown in the image." }); return; }
     if (!turnstileToken) { setErrors({ captcha: "Please complete the verification check." }); return; }
@@ -91,21 +99,37 @@ export default function ForgotPasswordPage() {
   const err = (k: string) => errors[k] && <span role="alert" className="field-error mt-1 block text-[11px] font-medium">{errors[k]}</span>;
 
   return (
-    <main className="auth-page flex min-h-[100dvh] items-start justify-center bg-[#f6f7fb] px-3 pb-24 pt-3 sm:items-center sm:px-6 sm:py-12">
+    <>
+    <SiteHeader />
+    <main className="auth-page flex items-start justify-center bg-[#f6f7fb] px-3 py-10 sm:px-6 sm:py-14">
       <section className="w-full max-w-md overflow-hidden rounded-[28px] border border-white bg-white shadow-xl shadow-slate-200/70">
-        <div className="bg-[#172238] px-6 py-6 text-white">
+        <div className="light-hero bg-[#172238] px-6 py-6 text-white">
           <div className="flex items-center justify-between gap-2">
             <Link href={loginHref} className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white"><Icon name="arrow" size={14} className="rotate-180" />Back to sign in</Link>
-            <ThemeToggle />
+            {info && <span className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-semibold text-indigo-100">{info.title}</span>}
           </div>
           <span className="mt-5 grid h-11 w-11 place-items-center rounded-xl bg-indigo-500/20 text-indigo-200"><Icon name="key" size={20} /></span>
           <h1 className="mt-3 text-2xl font-semibold">Forgot password?</h1>
-          <p className="mt-1 text-sm text-slate-300">We will email a code if this address matches an account for this sign-in.</p>
+          <p className="mt-1 text-sm text-slate-300">
+            {info
+              ? <>Enter the email of your <b className="text-white">{portalName}</b> account. Only {portalName} accounts can be reset here.</>
+              : portalReady ? "Choose your portal, then enter the email you sign in with." : "\u00a0"}
+          </p>
         </div>
 
         <div className="p-6">
           {step === "email" && (
             <form onSubmit={requestCode} noValidate className="space-y-4">
+              {portalReady && (
+                <label className={`block text-sm ${errors.portal ? "has-error" : ""}`}>
+                  <span className="mb-1.5 block font-medium text-slate-700">Portal<span className="text-red-500"> *</span></span>
+                  <select className="input !py-3" value={portal} onChange={(e) => { setPortal(e.target.value); setErrors({}); }}>
+                    <option value="">Select your portal</option>
+                    {PORTALS.map((p) => <option key={p.slug} value={p.slug}>{p.title}</option>)}
+                  </select>
+                  {err("portal")}
+                </label>
+              )}
               <label className={`block text-sm ${errors.email ? "has-error" : ""}`}>
                 <span className="mb-1.5 block font-medium text-slate-700">Email address<span className="text-red-500"> *</span></span>
                 <input className="input !py-3" type="email" inputMode="email" autoComplete="username" placeholder="name@example.com" value={email} onChange={(e) => { setEmail(e.target.value); setErrors({}); }} />
@@ -119,7 +143,7 @@ export default function ForgotPasswordPage() {
 
           {step === "reset" && (
             <form onSubmit={reset} noValidate className="space-y-4">
-              <p className="rounded-xl bg-indigo-50 px-3 py-2.5 text-xs leading-5 text-indigo-900">If <b>{email.trim()}</b> matches an account for this sign-in, a 6-digit code has been sent. Check Spam too.</p>
+              <p className="rounded-xl bg-indigo-50 px-3 py-2.5 text-xs leading-5 text-indigo-900">A 6-digit code has been sent to <b>{email.trim()}</b>. Check Spam too.</p>
               <label className={`block text-sm ${errors.code ? "has-error" : ""}`}>
                 <span className="mb-1.5 block font-medium text-slate-700">6-digit code<span className="text-red-500"> *</span></span>
                 <input className="input !py-3 text-center font-mono text-xl tracking-[.4em]" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="••••••" value={code} onChange={(e) => { setCode(e.target.value.replace(/\D/g, "").slice(0, 6)); setErrors((x) => ({ ...x, code: "" })); }} />
@@ -154,5 +178,7 @@ export default function ForgotPasswordPage() {
         </div>
       </section>
     </main>
+    <MarketingFooter />
+    </>
   );
 }

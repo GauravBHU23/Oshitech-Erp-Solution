@@ -35,6 +35,27 @@ export default function StreSystemCheck({ confirm, resume = false, onReady }: Pr
   const [error, setError] = useState("");
 
   useEffect(() => () => cleanup.current(), []);
+  const [blocked, setBlocked] = useState(false);
+  const retry = useRef<() => void>(() => {});
+  retry.current = () => { setBlocked(false); void check(); };
+  // When the candidate allows the camera in site settings, start the check again without a reload.
+  useEffect(() => {
+    if (!blocked || !navigator.permissions?.query) return;
+    const watched: PermissionStatus[] = [];
+    let alive = true;
+    const names = (resume ? ["camera"] : ["camera", "microphone"]) as PermissionName[];
+    Promise.all(names.map((n) => navigator.permissions.query({ name: n }).catch(() => null))).then((list) => {
+      if (!alive) return;
+      for (const st of list) {
+        if (!st) continue;
+        watched.push(st);
+        st.onchange = () => {
+          if (watched.every((w) => w.state !== "denied")) retry.current();
+        };
+      }
+    });
+    return () => { alive = false; watched.forEach((w) => { w.onchange = null; }); };
+  }, [blocked, resume]);
 
   async function check() {
     cleanup.current();
@@ -151,9 +172,21 @@ export default function StreSystemCheck({ confirm, resume = false, onReady }: Pr
       }
     } catch (reason) {
       const name = reason instanceof Error ? reason.name : "";
+      const text = reason instanceof Error ? reason.message.toLowerCase() : "";
+      const devices = resume ? "camera" : "camera and microphone";
       if (name === "NotAllowedError" || name === "SecurityError") {
-        fail("Access was blocked. Open site settings beside the address bar, allow the camera" +
-          (resume ? "" : " and microphone") + ", then retry.");
+        if (text.includes("system")) {
+          fail(`Your computer is blocking the ${devices}. Open Windows Settings → Privacy & security → Camera (and Microphone), turn on access for your browser, then press Retry.`);
+        } else if (text.includes("dismissed")) {
+          fail(`The permission box was closed. Press Retry and choose “Allow” for the ${devices}.`);
+        } else {
+          setBlocked(true);
+          fail(`Your browser has blocked the ${devices} for this site. Click the lock icon at the left of the address bar → Site settings → set Camera${resume ? "" : " and Microphone"} to “Allow”. The check starts again by itself.`);
+        }
+      } else if (name === "NotReadableError" || name === "AbortError") {
+        fail(`Your ${devices} is being used by another app or tab (Zoom, Meet, another exam tab). Close it, then press Retry.`);
+      } else if (name === "NotFoundError" || name === "OverconstrainedError") {
+        fail(`No ${devices} was found. Connect one, then press Retry.`);
       } else {
         fail("Could not open your devices. Close other apps using them, check the connection and retry.");
       }

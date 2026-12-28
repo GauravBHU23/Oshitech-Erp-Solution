@@ -11,27 +11,30 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile, status
 from fastapi.responses import FileResponse, JSONResponse, Response as RawResponse
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.core import phonepe
 from app.core.audit import get_client_ip
 from app.core.deps import AuthenticatedUser, get_current_user_optional, get_db_session
-from app.core.emails import send_admit_card, send_payment_confirmed, send_registration_received, send_test_email
+from app.core.emails import deliver, send_admit_card, send_payment_confirmed, send_test_email
+from app.db.base import async_session_maker
 from app.core.errors import ApiError
 from app.core.pii import encrypt_aadhaar
 from app.core.roles import Role
 from app.core.security.captcha import CaptchaError, check_captcha_and_turnstile, new_captcha
 from app.core.security.email_otp import OTP_RESEND_SECONDS, OTP_VALID_MINUTES, create_otp, verify_otp
 from app.core.security.email_token import EmailTokenError, check_email_token
-from app.core.security.rate_limit import shared_ip_rate_limit
+from app.core.security.rate_limit import shared_ip_rate_limit, shared_school_limit
 from app.core.security.sessions import get_redis
 from app.stre import payments
+from app.stre.placeholders import exam_values, fill
 from app.stre.files import save_registration_file, validate_registration_photo, validate_registration_signature
-from app.stre.models import ExamMode, StreExam, StreExamSlot, StreNotice, StreQuestion, StreQuestionOption, StreRegistration, StreSubject, StreSupportTicket
+from app.stre.models import ExamMode, StreEmailLog, StreExam, StreExamSlot, StreNotice, StreQuestion, StreQuestionOption, StreRegistration, StreSubject, StreSupportTicket
 from app.stre.schemas import INTEREST_OPTIONS, StreRegistrationCreate, StreSupportCreate, stre_public_registration_out
 
 router = APIRouter(tags=["stre-public"])
@@ -62,14 +65,14 @@ async def _current_exam(db: AsyncSession) -> StreExam | None:
     """Abhi registration le raha exam (sabse paas wala)."""
     today = date.today()
     return (await db.execute(
-        select(StreExam).where(StreExam.registration_open.is_(True), StreExam.last_date >= today).order_by(StreExam.exam_date)
+        select(StreExam).where(StreExam.registration_open.is_(True), StreExam.last_date >= today).order_by(StreExam.exam_date, StreExam.created_at)
     )).scalars().first()
 
 
 async def _by_token(db: AsyncSession, token: str) -> StreRegistration:
     reg = (await db.execute(select(StreRegistration).where(StreRegistration.access_token == str(token)))).scalar_one_or_none()
     if reg is None:
-        raise ApiError(status.HTTP_404_NOT_FOUND, "Not found.")
+        raise ApiError(status.HTTP_404_NOT_FOUND, "This link is no longer valid. Contact the STRE exam cell if you think this is a mistake.")
     return reg
 
 
@@ -132,10 +135,19 @@ async def public_info(db: AsyncSession = Depends(get_db_session)):
         slots = [{"id": str(s.id), "label": s.label, "reporting_time": s.reporting_time, "slot_time": s.slot_time, "venue": s.venue} for s in rows]
     subjects = (await db.execute(select(StreSubject.name).where(StreSubject.is_active.is_(True)))).scalars().all()
     results_published = bool(await db.scalar(select(StreExam.id).where(StreExam.results_published.is_(True))))
+    candidate_login_open = False
+    if exam is not None:
+        candidate_login_open = bool(await db.scalar(
+            select(StreRegistration.id).where(
+                StreRegistration.exam_id == exam.id,
+                StreRegistration.login_enabled.is_(True),
+                StreRegistration.status.in_([StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED]),
+            ).limit(1)
+        ))
     settings = get_settings()
     return {
         "exam": None if exam is None else {
-            "title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "exam_time": exam.exam_time,
+            "title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "exam_date_note": exam.exam_date_note, "exam_time": exam.exam_time,
             "last_date": exam.last_date, "fee": exam.fee, "venue": exam.venue, "instructions": exam.instructions,
             "online_window_start": exam.online_window_start, "online_window_end": exam.online_window_end,
         },
@@ -143,6 +155,8 @@ async def public_info(db: AsyncSession = Depends(get_db_session)):
         "subjects": list(subjects),
         "interest_options": INTEREST_OPTIONS,
         "results_published": results_published,
+        "candidate_login_open": candidate_login_open,
+        "admit_card_open": bool(exam is not None and exam.admit_card_open),
         "payment": {
             "online": online_checkout_enabled(),
             "provider": payments.provider() if online_checkout_enabled() else None,
@@ -166,6 +180,7 @@ REGISTRATION_FIELDS = [
 @router.post("/register/", status_code=status.HTTP_201_CREATED, dependencies=[Depends(shared_ip_rate_limit(scope="stre", limit=150, window_seconds=3600))])
 async def register(
     request: Request,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db_session),
     captcha_id: str = Form(""),
     captcha: str = Form(""),
@@ -190,7 +205,7 @@ async def register(
     email_token: str = Form(""),
     exam_mode: str = Form("offline"),
     photo: UploadFile = File(...),
-    signature: UploadFile = File(...),
+    signature: UploadFile | None = File(None),
 ):
     await _check_captcha_and_turnstile(db, request, captcha_id, captcha, turnstile_token)
     exam = await _current_exam(db)
@@ -227,9 +242,9 @@ async def register(
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"slot": ["Please select an exam slot."]})
 
     photo_bytes = await validate_registration_photo(photo)
-    signature_bytes = await validate_registration_signature(signature)
+    signature_bytes = await validate_registration_signature(signature) if signature is not None else None
     photo_path = save_registration_file(exam.id, "photo", photo_bytes)
-    signature_path = save_registration_file(exam.id, "signature", signature_bytes)
+    signature_path = save_registration_file(exam.id, "signature", signature_bytes) if signature_bytes is not None else ""
 
     reg = StreRegistration(
         id=uuid.uuid4(), exam_id=exam.id, slot_id=chosen_slot.id if chosen_slot else None,
@@ -246,12 +261,37 @@ async def register(
         reg.payment_method = "free"
     reg.registration_no = await _next_registration_no(db, exam)
     db.add(reg)
+    await db.flush()
+    entry = StreEmailLog(registration_id=reg.id, kind=StreEmailLog.Kind.REGISTRATION, to_email=reg.email)
+    db.add(entry)
     await db.commit()
 
-    await send_registration_received(db, reg, exam)
+    background_tasks.add_task(_deliver_registration, entry.id)
     if reg.is_paid:
         await _after_payment(db, reg, exam, send_receipt=False)
     return stre_public_registration_out(reg, exam, chosen_slot)
+
+
+async def _deliver_registration(entry_id: uuid.UUID) -> None:
+    # The request session may already be closed when the response is sent.
+    async with async_session_maker() as db:
+        entry = await db.get(StreEmailLog, entry_id)
+        if not entry or entry.status != StreEmailLog.Status.QUEUED:
+            return
+        reg = await db.get(StreRegistration, entry.registration_id)
+        if reg is None:
+            return
+        try:
+            exam = await db.get(StreExam, reg.exam_id)
+            await deliver(db, reg, exam, entry.kind, log_entry=entry)
+        except Exception:
+            log.exception("STRE confirmation delivery failed for log %s", entry_id)
+            await db.rollback()
+            entry = await db.get(StreEmailLog, entry_id)
+            if entry and entry.status == StreEmailLog.Status.QUEUED:
+                entry.status = StreEmailLog.Status.FAILED
+                entry.error = "Registration confirmation could not be sent."
+                await db.commit()
 
 
 async def _next_registration_no(db: AsyncSession, exam: StreExam) -> str:
@@ -289,10 +329,24 @@ async def _assign_roll_no(db: AsyncSession, reg: StreRegistration, exam: StreExa
 
 
 async def _after_payment(db: AsyncSession, reg: StreRegistration, exam: StreExam, send_receipt: bool = True) -> None:
-    """Fee milte hi roll number aur payment receipt bhejo. Admit card admin se manually issue/send hoga."""
+    """Fee milte hi roll number aur payment receipt. Admit card admin issue karega."""
     await _assign_roll_no(db, reg, exam)
     if send_receipt and reg.amount > 0:
         await send_payment_confirmed(db, reg, exam)
+
+
+async def _issue_and_send_admit(db: AsyncSession, reg: StreRegistration, exam: StreExam) -> bool:
+    from app.core.emails import send_admit_card
+
+    await _assign_roll_no(db, reg, exam)
+    reg.status = StreRegistration.Status.ADMIT_CARD_ISSUED
+    reg.admit_card_issued_at = reg.admit_card_issued_at or datetime.now(timezone.utc)
+    await db.commit()
+    sent = await send_admit_card(db, reg, exam)
+    if sent:
+        reg.admit_card_sent_at = datetime.now(timezone.utc)
+        await db.commit()
+    return bool(sent)
 
 
 async def _record_payment_issue(db: AsyncSession, reg: StreRegistration, payment_status: str, error: str = "") -> None:
@@ -313,7 +367,7 @@ async def _auto_sync_worker(db: AsyncSession) -> None:
     pending = (await db.execute(
         select(StreRegistration).where(
             StreRegistration.status == StreRegistration.Status.PAYMENT_PENDING,
-            StreRegistration.payment_method == "cashfree",
+            StreRegistration.payment_method.in_(payments.GATEWAY_METHODS),
             StreRegistration.gateway_order_id != "",
             StreRegistration.created_at >= since,
         ).order_by(StreRegistration.updated_at.desc()).limit(50)
@@ -340,7 +394,7 @@ async def _auto_sync_worker(db: AsyncSession) -> None:
 async def auto_sync_payments(db: AsyncSession) -> None:
     """Debounced: at most one sync runs per 120s across all callers/processes (Redis
     lock, matches Django's cache.add("stre-auto-sync-enqueue", 1, 120))."""
-    if not payments.cashfree_enabled():
+    if not payments.gateway_enabled():
         return
     redis = get_redis()
     if not await redis.set("stre-auto-sync-enqueue", b"1", nx=True, ex=120):
@@ -366,10 +420,13 @@ async def status_view(request: Request, body: dict, db: AsyncSession = Depends(g
 
     await _check_captcha_and_turnstile(db, request, body.get("captcha_id"), body.get("captcha"), body.get("turnstile_token"))
     reg_no = str(body.get("registration_no", "")).strip().upper()
-    mobile = re.sub(r"\D", "", str(body.get("mobile", "")))[-10:]
-    reg = (await db.execute(select(StreRegistration).where(StreRegistration.registration_no == reg_no, StreRegistration.mobile == mobile))).scalar_one_or_none()
+    try:
+        dob = date.fromisoformat(str(body.get("date_of_birth", "")).strip())
+    except ValueError:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"date_of_birth": ["Enter your date of birth."]})
+    reg = (await db.execute(select(StreRegistration).where(StreRegistration.registration_no == reg_no, StreRegistration.date_of_birth == dob))).scalar_one_or_none()
     if reg is None:
-        raise ApiError(status.HTTP_400_BAD_REQUEST, "No registration found with this registration number and mobile number.")
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "No registration found with this registration number and date of birth.")
     exam, slot = await _exam_and_slot(db, reg)
     await _try_auto_confirm(db, reg, exam)
     return await _status_data(db, reg, exam)
@@ -378,11 +435,30 @@ async def status_view(request: Request, body: dict, db: AsyncSession = Depends(g
 async def _status_data(db: AsyncSession, reg: StreRegistration, exam: StreExam) -> dict:
     return {
         "status": reg.status, "status_label": reg.status_label(), "access_token": reg.access_token,
-        "registration_no": reg.registration_no, "amount": reg.amount, "payment_reference": reg.payment_reference,
+        "registration_no": reg.registration_no, "full_name": reg.full_name,
+        "date_of_birth": reg.date_of_birth.isoformat() if reg.date_of_birth else None,
+        "amount": reg.amount, "payment_reference": reg.payment_reference,
         "payment_attempts": reg.payment_attempts, "last_payment_status": reg.last_payment_status,
         "last_payment_error": reg.last_payment_error, "results_published": exam.results_published,
         "exam_mode": reg.exam_mode,
     }
+
+
+async def _mode_change_block(db: AsyncSession, reg: StreRegistration, exam: StreExam, target: str | None = None) -> str:
+    """Why this candidate cannot switch offline <-> online right now ("" = allowed)."""
+    from app.stre.models import StreExamAttendance, StreExamSession
+
+    if reg.status == StreRegistration.Status.CANCELLED:
+        return "This registration was cancelled."
+    if exam.exam_date and exam.exam_date < date.today():
+        return "The exam date has passed."
+    if await db.scalar(select(StreExamSession.id).where(StreExamSession.registration_id == reg.id)):
+        return "The candidate has already opened the online exam. To change the mode, first reset their exam on the Attendance page (bin button)."
+    if await db.scalar(select(StreExamAttendance.id).where(StreExamAttendance.registration_id == reg.id)):
+        return "Attendance is already marked. To change the mode, first clear the mark on the Attendance page (bin button)."
+    if (target or ("online" if reg.exam_mode != "online" else "offline")) == "online" and not (exam.online_window_start and exam.online_window_end):
+        return "The online exam is not offered for this exam yet."
+    return ""
 
 
 # ---------------------------------------------------------------- Cashfree checkout/verify/webhook/razorpay
@@ -396,6 +472,23 @@ async def pay_order(request: Request, body: dict, db: AsyncSession = Depends(get
         raise ApiError(status.HTTP_400_BAD_REQUEST, "Online checkout is turned off. Please pay using the payment link shown on this page.")
     if reg.is_paid or reg.status == StreRegistration.Status.CANCELLED:
         raise ApiError(status.HTTP_400_BAD_REQUEST, "No payment is due for this registration.")
+
+    if payments.phonepe_enabled():
+        site = get_settings().site_url.rstrip("/")
+        try:
+            order_id, redirect_url = await payments.create_phonepe_order(
+                reg, exam, return_url=f"{site}/stre/status?order={{order_id}}#token={reg.access_token}")
+        except payments.PaymentError as exc:
+            await _record_payment_issue(db, reg, "failed", f"Could not start: {exc}")
+            raise ApiError(status.HTTP_400_BAD_REQUEST, f"Could not start the payment: {exc}") from None
+        reg.gateway_order_id = order_id
+        reg.payment_method = "phonepe"
+        reg.payment_attempts += 1
+        reg.last_payment_status = "started"
+        reg.last_payment_error = ""
+        reg.status = StreRegistration.Status.PAYMENT_PENDING
+        await db.commit()
+        return {"provider": "phonepe", "order_id": order_id, "redirect_url": redirect_url}
 
     if payments.cashfree_enabled():
         site = get_settings().site_url.rstrip("/")
@@ -430,13 +523,15 @@ async def pay_order(request: Request, body: dict, db: AsyncSession = Depends(get
 
 
 async def _confirm_cashfree(db: AsyncSession, reg: StreRegistration, exam: StreExam, order_id: str) -> StreRegistration:
-    """Cashfree se order ka asli haal poochho (browser par bharosa nahi) aur PAID ho to seat confirm."""
+    """Gateway (PhonePe / Cashfree, reg.payment_method se) se order ka asli haal poochho
+    (browser par bharosa nahi) aur PAID ho to seat confirm."""
     if reg.is_paid:
         return reg
-    if not order_id or order_id != reg.gateway_order_id:
+    method = reg.payment_method if reg.payment_method in payments.GATEWAY_METHODS else ""
+    if not method or not order_id or order_id != reg.gateway_order_id or not payments.gateway_enabled(method):
         raise ApiError(status.HTTP_400_BAD_REQUEST, "Payment could not be verified for this registration. If money was deducted, contact the exam cell with your registration number.")
     try:
-        gateway_status, payment_id, amount = await payments.fetch_cashfree_payment(order_id)
+        gateway_status, payment_id, amount = await payments.fetch_gateway_payment(method, order_id)
     except payments.PaymentError as exc:
         raise ApiError(status.HTTP_400_BAD_REQUEST, f"Could not check the payment: {exc}") from None
     if gateway_status != "PAID":
@@ -454,7 +549,7 @@ async def _confirm_cashfree(db: AsyncSession, reg: StreRegistration, exam: StreE
     fresh.last_payment_status = "success"
     fresh.last_payment_error = ""
     fresh.status = StreRegistration.Status.ADMIT_CARD_ISSUED if fresh.admit_card_issued_at else StreRegistration.Status.PAID
-    fresh.payment_method = "cashfree"
+    fresh.payment_method = method
     fresh.payment_reference = payment_id or order_id
     fresh.paid_at = datetime.now(timezone.utc)
     await db.commit()
@@ -464,7 +559,7 @@ async def _confirm_cashfree(db: AsyncSession, reg: StreRegistration, exam: StreE
 
 async def _try_auto_confirm(db: AsyncSession, reg: StreRegistration, exam: StreExam) -> StreRegistration:
     """Cashfree order bana tha par confirm nahi hua: gateway se poochh ke confirm karo. Errors chupchaap ignore."""
-    if reg.is_paid or reg.payment_method != "cashfree" or not reg.gateway_order_id or not payments.cashfree_enabled():
+    if reg.is_paid or reg.payment_method not in payments.GATEWAY_METHODS or not reg.gateway_order_id or not payments.gateway_enabled(reg.payment_method):
         return reg
     try:
         return await _confirm_cashfree(db, reg, exam, reg.gateway_order_id)
@@ -476,8 +571,8 @@ async def _try_auto_confirm(db: AsyncSession, reg: StreRegistration, exam: StreE
 async def pay_verify(request: Request, body: dict, db: AsyncSession = Depends(get_db_session)):
     reg = await _by_token(db, body.get("token", ""))
     exam, slot = await _exam_and_slot(db, reg)
-    cf_order = str(body.get("cf_order_id", "") or "")
-    if cf_order or (payments.cashfree_enabled() and not body.get("razorpay_order_id")):
+    cf_order = str(body.get("order_id", "") or body.get("cf_order_id", "") or "")
+    if cf_order or (reg.payment_method in payments.GATEWAY_METHODS and not body.get("razorpay_order_id")):
         confirmed = await _confirm_cashfree(db, reg, exam, cf_order or reg.gateway_order_id)
         exam, slot = await _exam_and_slot(db, confirmed)
         return stre_public_registration_out(confirmed, exam, slot)
@@ -559,6 +654,36 @@ async def cashfree_webhook(request: Request, db: AsyncSession = Depends(get_db_s
     return {"ok": True}
 
 
+@router.post("/pay/phonepe-webhook/", dependencies=[Depends(shared_ip_rate_limit(scope="stre_webhook", limit=600, window_seconds=3600))])
+async def phonepe_webhook(request: Request, db: AsyncSession = Depends(get_db_session)):
+    """PhonePe server-to-server khabar. Authorization = SHA256(username:password); payload par
+    bharosa nahi, order status API se confirm."""
+    if not payments.phonepe_enabled() or not phonepe.verify_webhook(request.headers.get("authorization", "")):
+        return JSONResponse(status_code=400, content={"detail": "Invalid signature."})
+    try:
+        body = await request.json()
+        event_payload = (body.get("payload") or {}) if isinstance(body, dict) else {}
+        order_id = str(event_payload.get("merchantOrderId", "") or "")[:60]
+    except (ValueError, AttributeError):
+        body, event_payload, order_id = {}, {}, ""
+    if not order_id.startswith("STRE_"):
+        # Oshitech ke PhonePe account ka ek hi webhook: ERP subscription (Autopay) ki khabar wahan bhejo.
+        from app.subscriptions.router import handle_phonepe_event
+
+        await handle_phonepe_event(db, str((body or {}).get("event", "") if isinstance(body, dict) else ""), event_payload)
+        return {"ok": True}
+    reg = (await db.execute(select(StreRegistration).where(
+        StreRegistration.gateway_order_id == order_id, StreRegistration.payment_method == "phonepe",
+    ))).scalar_one_or_none() if order_id else None
+    if reg and not reg.is_paid:
+        exam, _slot = await _exam_and_slot(db, reg)
+        try:
+            await _confirm_cashfree(db, reg, exam, order_id)
+        except ApiError:
+            pass  # abhi COMPLETED nahi; auto-sync / candidate verify karega
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- admit card / registration PDF / files / verify
 
 
@@ -576,7 +701,7 @@ async def admit_card(request: Request, body: dict, db: AsyncSession = Depends(ge
         "school_name": reg.school_name, "address": reg.address, "class_level": reg.class_level,
         "aadhaar_last4": reg.aadhaar_last4, "issued_at": reg.admit_card_issued_at,
         "exam": {
-            "title": exam.title, "code": exam.code, "exam_date": exam.exam_date,
+            "title": exam.title, "code": exam.code, "exam_date": exam.exam_date, "exam_date_note": exam.exam_date_note,
             "exam_time": (slot.slot_time if slot else "") or exam.exam_time,
             "reporting_time": (slot.reporting_time if slot else None) or exam.reporting_time,
             "venue": (slot.venue if slot else "") or exam.venue, "instructions": exam.instructions,
@@ -617,10 +742,14 @@ async def question_paper_download(body: dict, db: AsyncSession = Depends(get_db_
     if reg.status not in (StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED):
         raise ApiError(status.HTTP_400_BAD_REQUEST, "Your payment has not been confirmed yet. Please complete payment first.")
     exam, _slot = await _exam_and_slot(db, reg)
+    from app.stre.exam_engine import class_band_for_level
+    band = class_band_for_level(reg.class_level)
     questions = (
         await db.execute(
             select(StreQuestion)
             .where(StreQuestion.exam_id == exam.id, StreQuestion.is_active == True)  # noqa: E712
+            .where(or_(StreQuestion.subject == "", StreQuestion.subject.ilike((reg.subject or "").strip())))
+            .where(or_(StreQuestion.class_band == "all", StreQuestion.class_band == band))
             .order_by(StreQuestion.order, StreQuestion.created_at)
         )
     ).scalars().all()
@@ -652,14 +781,16 @@ async def registration_download(body: dict, db: AsyncSession = Depends(get_db_se
 
     token = str(body.get("token", ""))
     reg = await _by_token(db, token)
-    if reg.status not in (StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED):
-        raise ApiError(status.HTTP_400_BAD_REQUEST, "Your payment has not been confirmed yet. Please complete payment first.")
-    exam, _slot = await _exam_and_slot(db, reg)
-    pdf_bytes = create_registration_pdf(reg, exam, get_settings().site_url)
+    if reg.status == StreRegistration.Status.CANCELLED:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "This registration was cancelled.")
+    # Before payment this is a registration slip (fee pending, no roll number); after, the confirmation.
+    exam, slot = await _exam_and_slot(db, reg)
+    pdf_bytes = create_registration_pdf(reg, exam, get_settings().site_url, slot)
+    kind = "Registration" if reg.status in (StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED) else "Registration-Slip"
     return RawResponse(
         content=pdf_bytes, media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="STRE-Registration-{reg.registration_no}.pdf"',
+            "Content-Disposition": f'attachment; filename="STRE-{kind}-{reg.registration_no}.pdf"',
             "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
         },
     )
@@ -687,7 +818,7 @@ async def verify_roll(roll_no: str, db: AsyncSession = Depends(get_db_session)):
 # ---------------------------------------------------------------- OTP + captcha
 
 
-@router.post("/otp/send/", dependencies=[Depends(shared_ip_rate_limit(scope="stre_otp_send", limit=5, window_seconds=3600))])
+@router.post("/otp/send/", dependencies=[Depends(shared_school_limit("stre_otp_send", "email", 5, 60, 3600))])
 async def otp_send(body: dict, db: AsyncSession = Depends(get_db_session)):
     email = str(body.get("email", "")).strip().lower()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
@@ -703,7 +834,7 @@ async def otp_send(body: dict, db: AsyncSession = Depends(get_db_session)):
     return {"detail": f"OTP sent to {email}. It is valid for {OTP_VALID_MINUTES} minutes.", "resend_after": OTP_RESEND_SECONDS}
 
 
-@router.post("/otp/verify/", dependencies=[Depends(shared_ip_rate_limit(scope="stre_otp_verify", limit=10, window_seconds=600))])
+@router.post("/otp/verify/", dependencies=[Depends(shared_school_limit("stre_otp_verify", "email", 10, 120, 600))])
 async def otp_verify(body: dict, db: AsyncSession = Depends(get_db_session)):
     email = str(body.get("email", "")).strip().lower()
     code = "".join(ch for ch in str(body.get("code", "")) if ch.isdigit())
@@ -722,6 +853,12 @@ async def captcha_view(db: AsyncSession = Depends(get_db_session)):
 # ---------------------------------------------------------------- notices
 
 
+async def _notice_exam(db: AsyncSession) -> StreExam | None:
+    """The exam whose dates fill {exam_date} etc. in notices: the one taking registrations,
+    else the next/latest one."""
+    return await _current_exam(db) or (await db.execute(select(StreExam).order_by(StreExam.exam_date.desc()))).scalars().first()
+
+
 async def _active_stre_notices(db: AsyncSession):
     today = date.today()
     stmt = (
@@ -735,9 +872,10 @@ async def _active_stre_notices(db: AsyncSession):
 @router.get("/notices/", dependencies=[Depends(shared_ip_rate_limit(scope="stre_public_notices", limit=60, window_seconds=60))])
 async def public_notices(db: AsyncSession = Depends(get_db_session)):
     notices = (await _active_stre_notices(db))[:20]
+    values = exam_values(await _notice_exam(db))
     return [
         {
-            "id": str(n.id), "title": n.title, "body": n.body, "is_pinned": n.is_pinned, "is_active": n.is_active,
+            "id": str(n.id), "title": fill(n.title, values), "body": fill(n.body, values), "is_pinned": n.is_pinned, "is_active": n.is_active,
             "publish_on": n.publish_on, "expires_on": n.expires_on, "created_at": n.created_at,
             "attachment_url": f"/api/v1/stre/notice-files/{n.id}/" if n.attachment else None,
             "attachment_name": n.attachment.rsplit("/", 1)[-1] if n.attachment else None,

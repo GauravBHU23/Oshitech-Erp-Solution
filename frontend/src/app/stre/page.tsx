@@ -1,15 +1,17 @@
 "use client";
+import HeroArtwork from "@/components/HeroArtwork";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { getStrePublicInfo, type StrePublicInfo } from "@/lib/strePublic";
-import { formatDate, STRE_CASTE_CATEGORIES, STRE_EXAM_MODES, STRE_GENDERS, STRE_STATES, STRE_REGISTRATION_LEVELS, STRE_COLLEGE_LEVELS, streCasteCategoryLabel, streClassLabel, streGenderLabel, streSchoolFieldLabel, streStateLabel, type StrePublicReg } from "@/lib/stre";
+import { formatDate, streExamDateText, STRE_CASTE_CATEGORIES, STRE_EXAM_MODES, STRE_GENDERS, STRE_STATES, STRE_REGISTRATION_LEVELS, STRE_COLLEGE_LEVELS, streCasteCategoryLabel, streClassLabel, streGenderLabel, streSchoolFieldLabel, streStateLabel, type StrePublicReg } from "@/lib/stre";
 import { toast } from "@/lib/toast";
 import { imageErrorMessage, shrinkPhoto, shrinkSignature } from "@/lib/image";
 import { PHONE_HINT, cleanPhone, fieldErrors, isValidPhone, nameError } from "@/lib/validation";
 import Icon from "@/components/Icon";
 import Spinner from "@/components/Spinner";
 import StrePayment from "@/components/StrePayment";
+import StreOfflineFee from "@/components/StreOfflineFee";
 import StreShell from "@/components/StreShell";
 import EmailOtpField from "@/components/EmailOtpField";
 import StreOfflineForm from "@/components/StreOfflineForm";
@@ -68,8 +70,18 @@ async function printStreOfflineForm(
   const fee = Number(exam.fee) > 0 ? `Rs. ${Number(exam.fee).toLocaleString("en-IN")}` : "Free";
   const confirmation = !!result;
   const photoDataUrl = await fileToDataUrl(files.photo);
+  const signatureDataUrl = await fileToDataUrl(files.signature);
+  const dobIso = values.date_of_birth ?? "";
+  const dobText = dobIso ? new Date(`${dobIso}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
   const aadhaarDigits = (values.aadhaar_number ?? "").replace(/\D/g, "");
   const maskedAadhaar = aadhaarDigits.length === 12 ? `XXXX XXXX ${aadhaarDigits.slice(-4)}` : "";
+  const examMode = result?.exam_mode ?? values.exam_mode ?? "offline";
+  const onlineExam = examMode === "online";
+  const paid = result?.status === "paid" || result?.status === "admit_card_issued";
+  const methodLabels: Record<string, string> = { phonepe: "Online · PhonePe", cashfree: "Online · Cashfree", razorpay: "Online · Razorpay", manual: "UPI / bank transfer", upi: "UPI", cash: "Cash", bank: "Bank transfer", cheque: "Cheque / DD", other: "Other", free: "No payment required" };
+  const paymentMethod = result ? (methodLabels[result.payment_method] ?? result.payment_method ?? "") : "";
+  const paidAt = result?.paid_at ? new Date(result.paid_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) + " IST" : "";
+  const venueText = onlineExam ? "Online exam through the STRE website" : values.school_name?.trim() || exam.venue || "To be announced";
   const field = (label: string, value: string, wide = false) =>
     `<div class="field${wide ? " wide" : ""}"><span>${escapeHtml(label)}</span><b>${value || "&nbsp;"}</b></div>`;
 
@@ -81,7 +93,7 @@ async function printStreOfflineForm(
     .sheet { position:relative; width:200mm; height:287mm; margin:5mm auto; border:1.5px solid #4338ca; background:#fff; overflow:hidden }
     .sheet::before { content:""; position:absolute; inset:2.6mm; border:1px solid #c7d2fe; pointer-events:none; z-index:0 }
     header { position:relative; z-index:1; margin:0; display:flex; align-items:center; gap:4mm; border-top:2mm solid #4338ca; border-image:linear-gradient(90deg,#312e81,#4f46e5 45%,#0ea5e9) 1; border-bottom:2px solid #4338ca; padding:3mm 8mm 3.5mm; font-family:Arial,sans-serif; background:#ede9fe; background:linear-gradient(120deg,#ede9fe,#e0e7ff 60%,#dbeafe) }
-    header .crest { display:flex; height:13mm; width:13mm; flex:none; align-items:center; justify-content:center; border-radius:50%; background:#4338ca; background:linear-gradient(135deg,#4f46e5,#4338ca); font-family:Georgia,serif; font-size:14pt; font-weight:bold; color:#fff; box-shadow:0 0 0 1.5px #4338ca }
+    header .crest { display:block; height:16mm; width:16mm; flex:none; border-radius:50%; background:#fff; object-fit:contain }
     header .title-block { flex:1; text-align:center }
     header p { margin:0 0 1mm; color:#4338ca; font-size:7.5pt; font-weight:bold; letter-spacing:.2em; text-transform:uppercase }
     header h1 { margin:0; color:#1e1b4b; font-size:16pt; letter-spacing:.01em }
@@ -104,7 +116,7 @@ async function printStreOfflineForm(
     .field { min-height:8.5mm; border-bottom:1.5px solid #a5b4fc; padding:0 0 1mm; margin-bottom:2.5mm }
     .field.wide { grid-column:1/-1 }
     .field span { color:#7c3aed }
-    .field b { display:block; min-height:4mm; margin-top:1.5mm; font-size:9pt; font-weight:normal; color:#1c1917 }
+    .field b { display:block; min-height:4mm; margin-top:1.5mm; overflow-wrap:anywhere; word-break:break-word; font-size:9pt; font-weight:normal; line-height:1.2; color:#1c1917 }
     .student-details { position:relative }
     .photo-slot { position:absolute; top:11mm; right:0; width:28mm; height:35mm; border:1.5px solid #4338ca; background:#f5f3ff; text-align:center }
     .photo-slot img { width:100%; height:100%; object-fit:cover }
@@ -116,21 +128,24 @@ async function printStreOfflineForm(
     .checklist { display:grid; grid-template-columns:repeat(3,1fr); gap:3mm; margin-top:2mm }
     .checklist div { border:0; background:transparent; padding:0; color:#44403c; font-size:7.3pt }
     .checklist b { display:inline-block; width:3mm; height:3mm; margin-right:1.5mm; border:1.5px solid #4338ca; vertical-align:-0.5mm; font-weight:normal }
+    .payment-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:0 6mm; margin-top:2.6mm }
     .verification { display:grid; grid-template-columns:repeat(3,1fr); gap:0; margin-top:4mm; border:1.5px solid #4338ca; border-radius:2mm; overflow:hidden }
     .verification div { min-height:15mm; border-right:1px solid #c7d2fe; background:#faf9ff; padding:2mm 3mm }
     .verification div:last-child { border-right:0 }
     .verification span { display:block; color:#7c3aed; font-size:6.8pt; font-weight:bold; letter-spacing:.06em; text-transform:uppercase }
     .verification b { display:block; margin-top:1.5mm; color:#1e1b4b; font-size:8pt; font-weight:normal; line-height:1.25 }
-    footer { display:grid; grid-template-columns:repeat(2,1fr); gap:12mm; margin:11mm 0 0 }
-    footer div { height:9mm; border-top:1.5px solid #4338ca }
+    footer { display:flex; justify-content:flex-end; margin:8mm 0 0 }
+    footer .candidate-signature { position:relative; width:72mm; height:18mm; border-bottom:1.5px solid #4338ca }
+    footer .candidate-signature img { position:absolute; left:50%; bottom:2mm; transform:translateX(-50%); max-width:60mm; max-height:13mm; object-fit:contain }
     footer span { display:block; margin-top:1.5mm; text-align:center; color:#44403c; font-size:7.5pt; font-weight:bold; letter-spacing:.03em; text-transform:uppercase }
     .foot-note { position:absolute; bottom:4mm; left:8mm; right:8mm; z-index:1; display:flex; justify-content:space-between; border-top:1px solid #d6d3d1; padding-top:1.5mm; font-family:Arial,sans-serif; color:#a8a29e; font-size:6.5pt; letter-spacing:.03em }
-  </style></head><body><article class="sheet"><header><span class="crest">O</span><div class="title-block"><p>Student Talent Recognition Exam</p><h1>${confirmation ? "Registration Acknowledgement" : "Offline Registration Form"}</h1><span>${escapeHtml(exam.title)} &middot; ${escapeHtml(exam.code)}</span></div><div class="regno"><em>${confirmation ? "Registration no." : "Application ID"}</em><b>${confirmation ? escapeHtml(result.registration_no) : "To be generated"}</b></div></header><div class="body">
+  </style></head><body><article class="sheet"><header><img class="crest" src="${window.location.origin}/logo-oshitech-256.png" alt="Oshitech"><div class="title-block"><p>Student Talent Recognition Exam</p><h1>${confirmation ? "Registration Acknowledgement" : "Offline Registration Form"}</h1><span>${escapeHtml(exam.title)} &middot; ${escapeHtml(exam.code)}</span></div><div class="regno"><em>${confirmation ? "Registration no." : "Application ID"}</em><b>${confirmation ? escapeHtml(result.registration_no) : "To be generated"}</b></div></header><div class="body">
   ${confirmation ? `<div class="confirmation"><div><span>Registration number</span><b>${escapeHtml(result.registration_no)}</b></div><div><span>Status</span><b>${escapeHtml(result.status_label)}</b></div><div><span>Roll number</span><b>${escapeHtml(result.roll_no || "To be issued")}</b></div></div>` : `<p class="note">Please fill in block letters. This sheet can be printed and kept for your records. Submit the online form to complete registration.</p>`}
   <section class="student-details"><h2><span class="num">1</span>Student Details</h2><div class="grid">
     ${field("First Name", confirmation ? escapeHtml(result.full_name) : v("first_name"), !confirmation)}
     ${!confirmation ? field("Last Name", v("last_name")) : ""}
     ${field("Father's Name", v("father_name"))}
+    ${field("Date of Birth", escapeHtml(dobText))}
     ${field("Gender", streGenderLabel(v("gender")))}
     ${field("Caste Category", streCasteCategoryLabel(v("caste_category")))}
     ${field("State", streStateLabel(v("state_code")))}
@@ -143,10 +158,11 @@ async function printStreOfflineForm(
     ${field("Address", v("address"), true)}
   </div><div class="photo-slot">${photoDataUrl ? `<img src="${photoDataUrl}" alt="Candidate photo">` : ""}<span>Passport-size photo</span></div></section>
   ${confirmation ? "" : `<section><h2><span class="num">2</span>Interests & Goals</h2><div class="grid">${field("Hobbies & Interests", escapeHtml(interests.join(", ")), true)}${field("Subject Interest", v("subject_interest"), true)}${field("Aim Of Life", v("aim_of_life"), true)}</div></section>`}
-  <section><h2><span class="num">${confirmation ? "2" : "3"}</span>Exam Details</h2><div class="grid">${field("Exam Date (Tentative)", escapeHtml(formatDate(exam.exam_date)))}${field("Reporting / Exam Time", escapeHtml(exam.exam_time || "To Be Announced"))}${field("Registration Closes", escapeHtml(formatDate(exam.last_date)))}${field("Registration Fee", fee)}${field("Venue", escapeHtml(exam.venue || "To Be Announced"), true)}</div></section>
+  <section><h2><span class="num">${confirmation ? "2" : "3"}</span>Exam Details</h2><div class="grid">${field("Exam Date", escapeHtml(streExamDateText(formatDate(exam.exam_date), exam.exam_date_note)))}${field("Reporting / Exam Time", escapeHtml(exam.exam_time || "To Be Announced"))}${field("Registration Closes", escapeHtml(formatDate(exam.last_date)))}${field("Registration Fee", fee)}${field(onlineExam ? "Exam mode / venue" : "Exam centre (school / college)", escapeHtml(venueText), true)}</div></section>
+  ${confirmation ? `<section><h2><span class="num">3</span>Payment Details</h2><div class="payment-grid">${field("Payment Status", escapeHtml(result.status_label))}${field("Amount", `Rs. ${Number(result.amount || 0).toLocaleString("en-IN")}`)}${field("Payment method", escapeHtml(paid ? paymentMethod : result.payment_method ? `${paymentMethod} · pending` : "Not paid"))}${field("Transaction / receipt number", escapeHtml(paid ? result.payment_reference || "Not provided" : result.payment_reference || "—"))}${field("Payment date & time", escapeHtml(paidAt || "Not paid"))}</div></section>` : ""}
   <section class="declaration"><h3>Candidate declaration</h3><p>I declare that the information provided is true and complete. I agree to follow the examination rules and will bring the required identity proof and admit card to the examination centre.</p><div class="checklist"><div><b></b>Photo attached</div><div><b></b>Details verified</div><div><b></b>Fee / rules accepted</div></div></section>
   <div class="verification"><div><span>Application ID</span><b>${confirmation ? escapeHtml(result.registration_no) : "To be generated"}</b></div><div><span>Exam centre</span><b>${escapeHtml(exam.venue || "To be announced")}</b></div><div><span>Office stamp</span><b></b></div></div>
-  <footer><div><span>Student signature</span></div><div><span>Parent / guardian signature</span></div></footer>
+  <footer><div class="candidate-signature">${signatureDataUrl ? `<img src="${signatureDataUrl}" alt="Student signature">` : ""}<span>Student signature</span></div></footer>
   </div><div class="foot-note"><span>Oshitech Education ERP &middot; Student Talent Recognition Exam</span><span>Generated ${escapeHtml(new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }))}</span></div></article></body></html>`;
 
   const frame = document.createElement("iframe");
@@ -257,7 +273,6 @@ export default function StreRegisterPage() {
     if ((v.aim_of_life ?? "").trim().length < 5) e.aim_of_life = "Please write a few words about your aim in life.";
     if (!/^\d{12}$/.test(v.aadhaar_number ?? "")) e.aadhaar_number = "Aadhaar number must have exactly 12 digits.";
     if (!photo) e.photo = "Upload your photo.";
-    if (!signature) e.signature = "Upload your signature.";
     if (captcha.captcha.length !== 5) e.captcha = "Type the 5 characters shown in the image.";
     else if (!turnstileToken) e.captcha = "Please complete the verification check.";
     return e;
@@ -284,7 +299,7 @@ export default function StreRegisterPage() {
     form.append("captcha", captcha.captcha);
     form.append("turnstile_token", turnstileToken);
     form.append("photo", photo as File);
-    form.append("signature", signature as File);
+    if (signature) form.append("signature", signature);
     try {
       const reg = await api<StrePublicReg>("/stre/register/", { method: "POST", body: form, silent: true });
       setDone(reg);
@@ -316,7 +331,13 @@ export default function StreRegisterPage() {
     return (
       <StreShell notices={false}>
         <section className="stre-registration-page font-sans overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-xl shadow-slate-200/70">
-          {done.status === "payment_pending" || done.status === "payment_submitted" ? (
+          {done.status === "payment_pending" && done.exam_mode !== "online" ? (
+            <div className="stre-hero bg-gradient-to-r from-amber-600 to-orange-600 px-5 py-6 text-white sm:px-8">
+              <Icon name="wallet" size={28} />
+              <h1 className="mt-2 text-2xl font-semibold">Registration received — pay the fee in cash</h1>
+              <p className="mt-1 text-sm text-amber-50">Your registration is <b>not confirmed</b> until you pay the fee at the STRE exam cell. Download your registration slip and take it with you.</p>
+            </div>
+          ) : done.status === "payment_pending" || done.status === "payment_submitted" ? (
             <div className="stre-hero bg-gradient-to-r from-amber-600 to-orange-600 px-5 py-6 text-white sm:px-8">
               <Icon name="wallet" size={28} />
               <h1 className="mt-2 text-2xl font-semibold">One step left — pay the fee to confirm</h1>
@@ -335,18 +356,20 @@ export default function StreRegisterPage() {
               <div className="public-info-card [--card-start:177] rounded-xl border border-slate-200 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Status</p><p className="mt-1 text-sm font-semibold text-slate-900">{done.status_label}</p></div>
               {done.slot_label && <div className="public-info-card [--card-start:177] rounded-xl border border-slate-200 p-3 sm:col-span-2"><p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Exam slot</p><p className="mt-1 text-sm font-semibold text-slate-900">{done.slot_label}{done.slot_time ? ` — ${done.slot_time}` : ""}</p></div>}
             </div>
-            {info && <StrePayment reg={done} payment={info.payment} onUpdate={setDone} autoStart />}
+            {done.status === "payment_pending" && done.exam_mode !== "online"
+              ? <StreOfflineFee token={done.access_token} amount={done.amount} />
+              : info && <StrePayment reg={done} payment={info.payment} onUpdate={setDone} autoStart />}
             {done.status === "paid" && done.exam_mode === "online" && <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">Payment received — your registration is confirmed{done.roll_no ? ` (Roll no. ${done.roll_no})` : ""}. On exam day, open your status page and use the "Start exam" link during the exam window.</p>}
             {done.status === "paid" && done.exam_mode !== "online" && <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">Payment received — your registration is confirmed{done.roll_no ? ` (Roll no. ${done.roll_no})` : ""}. The admit card will be available after the exam cell issues it.</p>}
             {done.status === "admit_card_issued" && <div className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800"><b className="block">Your admit card is ready — Roll no. {done.roll_no}</b><span className="block">The exam cell has issued it.</span><Link href={`/stre/admit-card#token=${encodeURIComponent(done.access_token)}`} className="btn-primary mt-3 flex w-full sm:inline-flex sm:w-auto">Download admit card</Link></div>}
-            <p className="text-xs leading-5 text-slate-500">Keep your registration number safe. You can check your status, pay the fee later and download your admit card any time using your registration number and mobile number.</p>
+            <p className="text-xs leading-5 text-slate-500">Keep your registration number safe. You can check your status, pay the fee later and download your admit card any time using your registration number and date of birth.</p>
             <p className="rounded-xl bg-indigo-50 p-3 text-xs leading-5 text-indigo-800">Once the exam cell enables candidate portal login for you, you can also sign in at the candidate portal using your <b>registration number</b> as username and your <b>date of birth (DDMMYYYY)</b> as password.</p>
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
               <Link href={`/stre/status#token=${encodeURIComponent(done.access_token)}`} className="btn-primary w-full !py-3 sm:w-auto">Open my status page</Link>
               {info?.exam && <button type="button" className="btn-ghost w-full !py-3 sm:w-auto" onClick={() => void printStreOfflineForm(info.exam, v, interests, done, { photo, signature })}><Icon name="printer" size={16} className="mr-2" />Download / Print PDF</button>}
             </div>
           </div>
-          {info?.exam && <StreOfflineForm exam={info.exam} result={done} values={v} interests={interests} />}
+          {info?.exam && <StreOfflineForm exam={info.exam} result={done} values={v} interests={interests} signature={preview.signature} />}
         </section>
       </StreShell>
     );
@@ -354,10 +377,11 @@ export default function StreRegisterPage() {
 
   return (
     <StreShell notices={false} wide>
-      <section className="relative isolate mb-5 overflow-hidden rounded-[28px] bg-[#0e172a] px-5 py-9 text-white sm:px-8 sm:py-11">
+      <section className="light-hero illustrated-hero illustrated-hero--exam relative isolate mb-5 overflow-hidden rounded-[28px] bg-[#0e172a] px-5 py-9 text-white sm:px-8 sm:py-11">
+        <HeroArtwork file="17-dark-stre-exam-registration" />
         <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-indigo-500/30 blur-3xl" />
         <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 left-1/3 h-60 w-60 rounded-full bg-fuchsia-400/15 blur-3xl" />
-        <div className="relative flex flex-wrap items-start justify-between gap-3">
+        <div className="hero-full relative flex flex-wrap items-start justify-between gap-3">
           <span className="inline-flex min-w-0 items-center justify-center gap-1 rounded-md border border-white/20 bg-white/10 px-2 py-1 text-center text-[9px] font-semibold uppercase leading-tight tracking-[.08em] text-indigo-200 sm:gap-2 sm:px-3 sm:text-[10px] sm:tracking-[.16em]"><Icon name="award" size={13} className="shrink-0" />Exam registration only</span>
           {info?.exam && (
             <button type="button" className="no-print inline-flex min-w-0 items-center justify-center gap-1 rounded-md border border-white/25 bg-white/10 px-2 py-2 text-center font-sans text-xs font-medium leading-tight tracking-normal text-white transition hover:bg-white/20 sm:gap-0 sm:px-3 sm:text-sm" onClick={() => void printStreOfflineForm(info.exam, v, interests, undefined, { photo, signature })}><Icon name="download" size={15} className="shrink-0 sm:mr-1.5" />Download offline form</button>
@@ -366,8 +390,8 @@ export default function StreRegisterPage() {
         <h1 className="relative mt-3 max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl">STRE Student Talent Recognition Exam</h1>
         <p className="relative mt-3 max-w-xl text-sm leading-6 text-slate-300 sm:text-base">This registration is only for the talent exam. It does not create a school portal account.</p>
         {info?.exam && (
-          <div className="relative mt-5 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-            {[["Exam date (tentative)", formatDate(info.exam.exam_date)], ["Registration closes", formatDate(info.exam.last_date)], ["Fee", Number(info.exam.fee) > 0 ? `₹${Number(info.exam.fee).toLocaleString("en-IN")}` : "Free"], ["Time", info.exam.exam_time || "To be announced"]].map(([k, val]) => (
+          <div className="hero-full relative mt-5 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+            {[["Exam date", streExamDateText(formatDate(info.exam.exam_date), info.exam.exam_date_note)], ["Registration closes", formatDate(info.exam.last_date)], ["Fee", Number(info.exam.fee) > 0 ? `₹${Number(info.exam.fee).toLocaleString("en-IN")}` : "Free"], ["Time", info.exam.exam_time || "To be announced"]].map(([k, val]) => (
               <div key={k} className="rounded-xl border border-white/15 bg-white/10 px-3 py-2"><span className="block text-[10px] uppercase tracking-wider text-indigo-200">{k}</span><b className="mt-0.5 block">{val}</b></div>
             ))}
           </div>
@@ -518,7 +542,7 @@ export default function StreRegisterPage() {
                   <Err msg={errors.aadhaar_number} />
                 </label>
                 {(["photo", "signature"] as const).map((kind) => (
-                  <label key={kind} className={`stre-upload block text-xs font-semibold text-slate-800 ${errors[kind] ? "has-error" : ""}`}>{kind === "photo" ? "Passport-size photo" : "Signature"}<Req />
+                  <label key={kind} className={`stre-upload block text-sm font-semibold text-slate-800 ${errors[kind] ? "has-error" : ""}`}>{kind === "photo" ? "Passport-size photo" : "Signature (optional)"}{kind === "photo" && <Req />}
                     <span className="mt-1.5 flex items-center gap-3 rounded-xl border border-dashed border-slate-300 p-3">
                       <span className={`grid shrink-0 place-items-center overflow-hidden rounded-lg bg-slate-100 text-slate-400 ${kind === "photo" ? "h-20 w-16" : "h-12 w-28"}`}>
                         {preview[kind] ? <img src={preview[kind]} alt="" className="h-full w-full object-contain" /> : <Icon name={kind === "photo" ? "student" : "layers"} size={20} />}

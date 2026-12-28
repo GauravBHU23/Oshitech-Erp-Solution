@@ -33,6 +33,7 @@ class StreExam(Base, BaseModel):
     title: Mapped[str] = mapped_column(String(200), default="Student Talent Recognition Exam")
     code: Mapped[str] = mapped_column(String(20), unique=True)
     exam_date: Mapped[date] = mapped_column(Date)
+    exam_date_note: Mapped[str] = mapped_column(String(60), default="Tentative")
     reporting_time: Mapped[time | None] = mapped_column(Time, nullable=True)
     exam_time: Mapped[str] = mapped_column(String(60), default="")
     venue: Mapped[str] = mapped_column(Text, default="")
@@ -48,6 +49,9 @@ class StreExam(Base, BaseModel):
     online_window_start: Mapped[time | None] = mapped_column(Time, nullable=True)
     online_window_end: Mapped[time | None] = mapped_column(Time, nullable=True)
     online_duration_minutes: Mapped[int] = mapped_column(SmallInteger, default=90)
+    online_exam_open: Mapped[bool] = mapped_column(Boolean, default=False)
+    admit_card_open: Mapped[bool] = mapped_column(Boolean, default=False)
+    section_time_limits: Mapped[dict] = mapped_column(JSONB, default=dict)
     negative_marking: Mapped[Decimal] = mapped_column(Numeric(4, 2), default=Decimal("0"))
 
 
@@ -276,6 +280,10 @@ class StreResult(Base):
     registration_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("stre_streregistration.id", ondelete="CASCADE"), unique=True)
     exam_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("stre_streexam.id", ondelete="CASCADE"))
     marks: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    correct_answers: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    wrong_answers: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    unanswered_answers: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    accuracy: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
     is_absent: Mapped[bool] = mapped_column(Boolean, default=False)
     rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
     percentile: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
@@ -290,9 +298,13 @@ class StreResult(Base):
     def award(self, exam: "StreExam") -> str:
         if self.is_absent or self.marks is None:
             return ""
-        if self.rank and self.rank <= exam.merit_count:
-            return "Certificate of Merit"
+        # Ranks 1-3 are the toppers; a top rank with 0 marks is not a topper.
+        if self.rank in TOPPER_AWARDS and self.marks > 0:
+            return TOPPER_AWARDS[self.rank]
         return "Certificate of Participation"
+
+
+TOPPER_AWARDS = {1: "First Topper Certificate", 2: "Second Topper Certificate", 3: "Third Topper Certificate"}
 
 
 class StreQuestion(Base):
@@ -300,6 +312,9 @@ class StreQuestion(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     exam_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("stre_streexam.id", ondelete="CASCADE"))
+    subject: Mapped[str] = mapped_column(String(100), default="")
+    class_band: Mapped[str] = mapped_column(String(10), default="all")
+    section: Mapped[str] = mapped_column(String(100), default="General")
     text: Mapped[str] = mapped_column(Text)
     marks: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("1"))
     order: Mapped[int] = mapped_column(Integer, default=0)
@@ -333,10 +348,29 @@ class StreExamSession(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    issue_reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    issue_note: Mapped[str] = mapped_column(String(500), default="")
+    issue_resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    warning_count: Mapped[int] = mapped_column(Integer, default=0)
+    warnings: Mapped[list] = mapped_column(JSONB, default=list)
+    auto_submit_reason: Mapped[str] = mapped_column(String(120), default="")
     question_order: Mapped[list] = mapped_column(JSONB, default=list)
+    section_plan: Mapped[list] = mapped_column(JSONB, default=list)
     score: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class StreExamAttendance(Base):
+    __tablename__ = "stre_streexamattendance"
+
+    id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    registration_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("stre_streregistration.id", ondelete="CASCADE"), unique=True)
+    status: Mapped[str] = mapped_column(String(10))
+    source: Mapped[str] = mapped_column(String(10))
+    marked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    note: Mapped[str] = mapped_column(String(200), default="")
 
 
 class StreProctorSnapshot(Base):
