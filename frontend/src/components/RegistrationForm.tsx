@@ -312,7 +312,7 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
             <label htmlFor="reg-school-search">Search school by name<Req /></label>
             <div className="relative mt-1.5">
               <input
-                id="reg-school-search" className="input pr-9" type="text" autoComplete="off"
+                id="reg-school-search" className={`input ${options ? "border-emerald-300 bg-emerald-50/60 pr-20" : "pr-9"}`} type="text" autoComplete="off"
                 value={options ? options.school.name : schoolQuery}
                 readOnly={!!options}
                 onChange={(event) => { setSchoolQuery(event.target.value); setSchoolOpen(true); setSchoolCode(""); setOptions(null); setSelectedCourses([]); setErrors((prev) => ({...prev, school_code: ""})); }}
@@ -323,7 +323,7 @@ export default function RegistrationForm({ portal }: { portal: Portal }) {
                 aria-expanded={schoolOpen && !options && schools.length > 0} aria-controls="reg-school-list"
               />
               {options ? (
-                <button type="button" aria-label="Change school" title="Change school" className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-600" onClick={() => { setOptions(null); setSchoolCode(""); setSchoolQuery(""); }}><Icon name="close" size={14} /></button>
+                <button type="button" aria-label="Change school" title="Not your school? Click to change it" className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-500 shadow-sm hover:border-slate-300 hover:text-slate-700" onClick={() => { setOptions(null); setSchoolCode(""); setSchoolQuery(""); }}><Icon name="close" size={12} />Change</button>
               ) : loadingOptions ? (
                 <Spinner className="absolute right-2.5 top-1/2 -translate-y-1/2" />
               ) : null}
