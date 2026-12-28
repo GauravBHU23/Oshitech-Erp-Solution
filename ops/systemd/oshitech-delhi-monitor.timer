@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Delhi ERP availability every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5sec
+Unit=oshitech-delhi-monitor.service
+
+[Install]
+WantedBy=timers.target

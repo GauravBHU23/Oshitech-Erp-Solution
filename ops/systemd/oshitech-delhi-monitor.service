@@ -1,0 +1,10 @@
+[Unit]
+Description=Monitor Delhi ERP availability and send email alerts
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Oshitech-Erp-Solution/backend
+Environment=DJANGO_SETTINGS_MODULE=config.settings.prod
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/Oshitech-Erp-Solution/backend/.venv/bin/python %h/Oshitech-Erp-Solution/backend/scripts/monitor_delhi.py
+TimeoutStartSec=45

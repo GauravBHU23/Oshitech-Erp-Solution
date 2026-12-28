@@ -40,6 +40,59 @@ In production, rebuild/redeploy the frontend after changing environment values.
 frontend. Every page shows the maintenance screen; the API, support form, static assets and
 `/maintenance` stay available. Set it back to `false` when done.
 
+**Linux production runner (local PostgreSQL and Redis):** after configuring `backend/.env` and
+installing the backend/frontend dependencies, run `bash start-production.sh`. It checks production
+settings, migrations, Redis, and ports before building and starting Django, Next.js, Celery, and Celery
+Beat. It uses loopback ports 8001/3001 by default; `BACKEND_PORT` and `FRONTEND_PORT` can override
+them. Use `bash start-production.sh --check-only` for preflight checks or
+`bash start-production.sh --stop` to stop only its own recorded processes. Production secrets and the
+PostgreSQL password policy are still required; this runner checks migrations but does not apply them.
+
+### Patna Delhi availability monitor
+
+The optional systemd user timer under `ops/systemd` checks Delhi's Tailscale peer, PostgreSQL port,
+and public website/API every minute. It emails `admin@oshitech.in` after three consecutive unhealthy
+checks and sends a recovery email. It never starts failover or changes the Cloudflare tunnel automatically.
+Enable it on Patna with:
+
+```bash
+mkdir -p ~/.config/systemd/user
+ln -s "$PWD/ops/systemd/oshitech-delhi-monitor.service" ~/.config/systemd/user/
+ln -s "$PWD/ops/systemd/oshitech-delhi-monitor.timer" ~/.config/systemd/user/
+sudo -A loginctl enable-linger "$USER"
+systemctl --user daemon-reload
+systemctl --user enable --now oshitech-delhi-monitor.timer
+systemctl --user list-timers oshitech-delhi-monitor.timer
+```
+
+Run `backend/.venv/bin/python backend/scripts/monitor_delhi.py --check-only` for an immediate
+read-only check. Review logs with `journalctl --user -u oshitech-delhi-monitor.service`.
+An alert is not proof the Delhi primary is fenced; confirm the server is truly down before using
+`./start-patna-failover.sh`. It refuses to stop Patna while either the Delhi Tailnet peer or
+PostgreSQL is reachable, then requires an explicit confirmation before starting the local replica,
+application services, Celery Beat, and the staged Cloudflare tunnel. Reconcile databases before
+failback after Patna has accepted writes. The confirmation must be `DELHI-POWERED-OFF`; losing
+internet or Tailnet connectivity alone does not prove that the Delhi primary has been fenced.
+If Patna was already promoted and its app processes were stopped for maintenance, restart that
+existing local primary with
+`CONFIRM_DELHI_APP_STOPPED=YES BACKEND_PORT=8000 FRONTEND_PORT=3000 ./start-production.sh --resume-failover`.
+Use this only after verifying the Delhi ERP app is stopped. It refuses if Delhi's database is
+reachable, the Patna subscription is enabled, or the local replica is not writable and synchronized.
+
+To run Patna as an application standby while Delhi remains the sole writable database, check and start
+Patna with:
+
+```bash
+BACKEND_PORT=8000 FRONTEND_PORT=3000 ./start-production.sh --check-only --standby
+BACKEND_PORT=8000 FRONTEND_PORT=3000 ./start-production.sh --standby
+```
+
+Standby mode verifies the Delhi primary (`erp_old_restore` at `100.82.179.14`) and waits for Patna's
+enabled logical subscription to reach the publisher's current WAL position with all relations ready.
+It omits Celery Beat and starts Patna's Cloudflare connector only after both local app health checks
+pass. Both app instances then use the same Delhi database; this is not database failover and Patna
+must not be promoted while Delhi can still accept writes. Keep Delhi as the only Beat scheduler.
+
 ### Database
 Settings read `DATABASE_URL` from `backend/.env`. Without it, a local SQLite file is used (development
 only). For real use, point it to PostgreSQL:
