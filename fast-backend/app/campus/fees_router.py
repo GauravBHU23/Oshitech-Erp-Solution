@@ -67,42 +67,75 @@ def _invoice_balance_exprs():
     return paid_sq, adjusted_sq, pending_checkout_sq
 
 
+async def _invoices_out_bulk(db: AsyncSession, invoices: list[FeeInvoice]) -> list[dict]:
+    if not invoices:
+        return []
+    invoice_ids = [invoice.id for invoice in invoices]
+    student_ids = list({invoice.student_id for invoice in invoices if invoice.student_id})
+
+    paid_rows = (await db.execute(
+        select(FeePayment.invoice_id, func.coalesce(func.sum(FeePayment.amount), 0))
+        .where(FeePayment.invoice_id.in_(invoice_ids))
+        .group_by(FeePayment.invoice_id)
+    )).all()
+    paid_by_invoice = {invoice_id: Decimal(str(amount)) for invoice_id, amount in paid_rows}
+
+    adj_rows = (await db.execute(
+        select(FeePayment.invoice_id, func.coalesce(func.sum(FeeAdjustment.amount), 0))
+        .select_from(FeeAdjustment)
+        .join(FeePayment, FeePayment.id == FeeAdjustment.payment_id)
+        .where(FeePayment.invoice_id.in_(invoice_ids))
+        .group_by(FeePayment.invoice_id)
+    )).all()
+    adj_by_invoice = {invoice_id: Decimal(str(amount)) for invoice_id, amount in adj_rows}
+
+    pending_rows = (await db.execute(
+        select(FeeCheckout.invoice_id, FeeCheckout.id)
+        .where(FeeCheckout.invoice_id.in_(invoice_ids), FeeCheckout.closed.is_(False))
+    )).all()
+    pending_by_invoice: dict[uuid.UUID, uuid.UUID] = {}
+    for invoice_id, checkout_id in pending_rows:
+        pending_by_invoice.setdefault(invoice_id, checkout_id)
+
+    students_by_id: dict[uuid.UUID, tuple[str, str, str]] = {}
+    if student_ids:
+        student_rows = (await db.execute(
+            select(Student, User).join(User, User.id == Student.user_id).where(Student.id.in_(student_ids))
+        )).all()
+        for student, user in student_rows:
+            name = f"{user.first_name} {user.last_name}".strip() or user.email
+            students_by_id[student.id] = (name, student.admission_no, student.class_level)
+
+    today = date.today()
+    out: list[dict] = []
+    for invoice in invoices:
+        received = paid_by_invoice.get(invoice.id, Decimal("0"))
+        adjusted = adj_by_invoice.get(invoice.id, Decimal("0"))
+        paid = received - adjusted
+        total = invoice.amount - invoice.discount + invoice.fine
+        balance = total - paid
+        if paid >= total:
+            invoice_status = "paid"
+        elif paid > 0:
+            invoice_status = "partial"
+        elif invoice.due_date < today:
+            invoice_status = "overdue"
+        else:
+            invoice_status = "unpaid"
+        student_name, admission_no, class_level = students_by_id.get(invoice.student_id, ("", "", ""))
+        out.append({
+            "id": invoice.id, "school_id": invoice.school_id, "student_id": invoice.student_id,
+            "student_name": student_name, "admission_no": admission_no, "class_level": class_level,
+            "fee_structure_id": invoice.fee_structure_id, "invoice_no": invoice.invoice_no, "title": invoice.title,
+            "amount": invoice.amount, "discount": invoice.discount, "fine": invoice.fine, "due_date": invoice.due_date,
+            "notes": invoice.notes, "total": total, "paid": paid, "balance": balance, "status": invoice_status,
+            "pending_checkout_id": pending_by_invoice.get(invoice.id), "created_at": invoice.created_at, "updated_at": invoice.updated_at,
+        })
+    return out
+
+
 async def _invoice_out(db: AsyncSession, invoice: FeeInvoice) -> dict:
-    paid_sq, adjusted_sq, pending_sq = _invoice_balance_exprs()
-    row = (await db.execute(
-        select(paid_sq, adjusted_sq, pending_sq).where(FeeInvoice.id == invoice.id)
-    )).first()
-    received, adjusted, pending_checkout_id = row if row else (Decimal("0"), Decimal("0"), None)
-    paid = received - adjusted
-    total = invoice.amount - invoice.discount + invoice.fine
-    balance = total - paid
-    if paid >= total:
-        invoice_status = "paid"
-    elif paid > 0:
-        invoice_status = "partial"
-    elif invoice.due_date < date.today():
-        invoice_status = "overdue"
-    else:
-        invoice_status = "unpaid"
-
-    student_row = (await db.execute(
-        select(Student, User).join(User, User.id == Student.user_id).where(Student.id == invoice.student_id)
-    )).first()
-    student_name, admission_no, class_level = "", "", ""
-    if student_row:
-        student, user = student_row
-        student_name = f"{user.first_name} {user.last_name}".strip() or user.email
-        admission_no = student.admission_no
-        class_level = student.class_level
-
-    return {
-        "id": invoice.id, "school_id": invoice.school_id, "student_id": invoice.student_id,
-        "student_name": student_name, "admission_no": admission_no, "class_level": class_level,
-        "fee_structure_id": invoice.fee_structure_id, "invoice_no": invoice.invoice_no, "title": invoice.title,
-        "amount": invoice.amount, "discount": invoice.discount, "fine": invoice.fine, "due_date": invoice.due_date,
-        "notes": invoice.notes, "total": total, "paid": paid, "balance": balance, "status": invoice_status,
-        "pending_checkout_id": pending_checkout_id, "created_at": invoice.created_at, "updated_at": invoice.updated_at,
-    }
+    return (await _invoices_out_bulk(db, [invoice]))[0]
 
 
 def _new_invoice_no() -> str:
@@ -306,11 +339,19 @@ async def list_fee_invoices(
 ):
     check_roles(current, FEE_READERS)
     stmt = await _invoice_base_stmt(current, db)
-    page = await paginate(db, stmt.order_by(FeeInvoice.due_date.desc(), FeeInvoice.created_at.desc()), params, request)
-    rows = [await _invoice_out(db, invoice) for invoice in page["results"]]
     if status_filter in ("paid", "partial", "unpaid", "overdue"):
-        rows = [row for row in rows if row["status"] == status_filter]
-    page["results"] = rows
+        received, adjusted, _ = _invoice_balance_exprs()
+        paid = received - adjusted
+        total = FeeInvoice.amount - FeeInvoice.discount + FeeInvoice.fine
+        if status_filter == "paid":
+            stmt = stmt.where(paid >= total)
+        elif status_filter == "partial":
+            stmt = stmt.where(paid > 0, paid < total)
+        else:
+            due = FeeInvoice.due_date < date.today()
+            stmt = stmt.where(paid <= 0, paid < total, due if status_filter == "overdue" else ~due)
+    page = await paginate(db, stmt.order_by(FeeInvoice.due_date.desc(), FeeInvoice.created_at.desc()), params, request)
+    page["results"] = await _invoices_out_bulk(db, page["results"])
     return page
 
 
@@ -327,7 +368,7 @@ async def fee_invoice_summary(
     check_roles(current, [*FEE_STAFF, Role.STUDENT])
     stmt = await _invoice_base_stmt(current, db)
     invoices = (await db.execute(stmt)).scalars().all()
-    rows = [await _invoice_out(db, invoice) for invoice in invoices]
+    rows = await _invoices_out_bulk(db, invoices)
     if status_filter in ("paid", "partial", "unpaid", "overdue"):
         rows = [row for row in rows if row["status"] == status_filter]
     total = sum((row["total"] for row in rows), Decimal("0"))

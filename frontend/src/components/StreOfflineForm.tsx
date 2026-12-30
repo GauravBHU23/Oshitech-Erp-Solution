@@ -1,6 +1,6 @@
 "use client";
 
-import { streExamDateText, streCasteCategoryLabel, streClassLabel, streGenderLabel, streSchoolFieldLabel, streStateLabel, type StrePublicReg } from "@/lib/stre";
+import { streExamDateText, streCasteCategoryLabel, streClassLabel, streGenderLabel, streIdProofLabel, streSchoolFieldLabel, streStateLabel, type StrePublicReg } from "@/lib/stre";
 
 type Exam = { title: string; code: string; exam_date: string; exam_date_note?: string; exam_time: string; last_date: string; fee: string; venue: string; instructions: string };
 
@@ -62,7 +62,7 @@ export default function StreOfflineForm({
           <Field label={streSchoolFieldLabel(v.class_level)} value={confirmation ? undefined : v.school_name} wide />
           <Field label="Mobile Number" value={confirmation ? result.mobile : v.mobile} />
           <Field label="Email" value={confirmation ? result.email : v.email} />
-          <Field label="Aadhaar Number" value={confirmation ? undefined : v.aadhaar_number} />
+          <Field label={`${streIdProofLabel(v.id_proof_type || "aadhaar")} number`} value={confirmation ? undefined : v.id_proof_number} />
           <Field label="Subject" value={confirmation ? result.subject : v.subject} />
           <Field label="Address" value={confirmation ? undefined : v.address} wide />
         </div>
@@ -102,7 +102,10 @@ export default function StreOfflineForm({
       </section>}
 
       <footer>
-        <div className="stre-form-signature">{signature && <img src={signature} alt="Student signature" />}<span>Student signature</span></div>
+        <div className="stre-form-signature-block">
+          <div className="stre-form-signature">{signature && <img src={signature} alt="Student signature" />}</div>
+          <span>Student signature</span>
+        </div>
       </footer>
     </article>
   );

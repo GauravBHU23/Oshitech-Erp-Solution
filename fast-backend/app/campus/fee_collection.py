@@ -26,11 +26,12 @@ async def export_collection(db: AsyncSession, payment_ids: list, start: date, en
     )).scalars().all()
 
     payments_by_id = {p.id: p for p in receipts}
+    # A refund can fall in the selected period even when its receipt predates it.
+    missing_ids = {adj.payment_id for adj in adjustments} - payments_by_id.keys()
+    if missing_ids:
+        original = await db.execute(select(FeePayment).where(FeePayment.id.in_(missing_ids)))
+        payments_by_id.update({p.id: p for p in original.scalars()})
     receipt_rows = [(payment.paid_on, payment, "Payment", payment.amount, payment.reference) for payment in receipts]
-    # Adjustments whose payment isn't in this result set (outside the same
-    # date range/payment-id scope the caller already filtered by) are dropped —
-    # matches Django's payment__invoice relation lookup implicitly scoping the
-    # same way via the `payments` queryset it filters FeeAdjustment against.
     adjustment_rows = [
         (adj.effective_date, payments_by_id[adj.payment_id], ADJUSTMENT_LABELS.get(adj.kind, adj.kind), -adj.amount, adj.reference)
         for adj in adjustments if adj.payment_id in payments_by_id
@@ -59,7 +60,7 @@ async def export_collection(db: AsyncSession, payment_ids: list, start: date, en
             yield (
                 day.isoformat(), school.name if school else "", invoice.invoice_no, payment.receipt_no,
                 student.admission_no if student else "", (f"{user.first_name} {user.last_name}".strip() if user else ""),
-                entry, MODE_LABELS.get(payment.mode, payment.mode), str(amount.quantize(Decimal("0.01"))), reference,
+                entry, MODE_LABELS.get(payment.mode, payment.mode), amount.quantize(Decimal("0.01")), reference,
             )
 
     return csv_download(

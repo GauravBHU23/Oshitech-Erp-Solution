@@ -55,7 +55,7 @@ def _dumps(value) -> bytes:
     return pickle.dumps(value, pickle.HIGHEST_PROTOCOL)
 
 
-def _loads(raw: bytes | None):
+def _loads(raw: bytes | None, *, admin_otp: bool = False):
     if raw is None:
         return None
     # Django's Redis cache stores these session primitives as pickles. Refuse
@@ -75,6 +75,14 @@ def _loads(raw: bytes | None):
     try:
         value = PrimitiveUnpickler(io.BytesIO(raw)).load()
     except (pickle.UnpicklingError, EOFError, ValueError, TypeError, AttributeError):
+        return None
+    if admin_otp:
+        # Only admin login challenges share this exact dictionary with Django.
+        fields = {"user_id": str, "code": str, "attempts": int, "sends": int, "sent_at": float, "portal_role": str}
+        if type(value) is dict and value.keys() == fields.keys() and all(
+            type(value[key]) is expected for key, expected in fields.items()
+        ):
+            return value
         return None
     if type(value) is float or type(value) is str:
         return value

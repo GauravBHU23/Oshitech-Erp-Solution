@@ -47,7 +47,7 @@ From the repository root, run:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1
 ```
-The launcher uses the configured PostgreSQL database (it refuses SQLite), starts the installed
+The launcher requires PostgreSQL, starts the installed
 PostgreSQL and Redis Windows services if they are stopped, checks that Django and FastAPI use the
 same database, applies Django migrations, and starts Django, FastAPI, the Celery worker, Celery Beat,
 the Next.js development server, and Traefik. Open the full app through Traefik at
@@ -81,8 +81,7 @@ used through its existing Windows service; if installed but stopped, the launche
 it. Installing Netdata itself requires its official MSI and Administrator rights. PgBouncer is not
 started in this Windows local stack: upstream supports Windows builds only with MinGW, and no
 supported PgBouncer binary/toolchain is present here, so app connections remain direct to the same
-PostgreSQL database. Uptime Kuma is intentionally excluded because its upstream data store is SQLite,
-which conflicts with the PostgreSQL-only requirement. No SQLite fallback is used. The launcher does
+PostgreSQL database. The launcher does
 not rewrite Windows service configuration. Run
 `powershell -NoProfile -ExecutionPolicy Bypass -File .\local-infra\secure-windows-services.ps1`
 from an elevated PowerShell session to back up the PostgreSQL and Netdata configs, bind PostgreSQL
@@ -155,7 +154,7 @@ Then run from the repository root:
 ```
 docker compose --env-file backend/.env -f backend/docker-compose.yml up --build --remove-orphans
 ```
-Production settings now refuse to start with sample secrets, an invalid Aadhaar key, SQLite, a weak
+Production settings require PostgreSQL and refuse to start with sample secrets, an invalid Aadhaar key, a weak
 PostgreSQL password, localhost-only hosts, an HTTP `SITE_URL`, or the default/placeholder admin path.
 Set `REDIS_CACHE_URL` to a Redis instance reachable by every backend replica; DRF throttles and shared
 cache locks use it; public STRE metadata is cached for 30 seconds. Terminate HTTPS at the public load

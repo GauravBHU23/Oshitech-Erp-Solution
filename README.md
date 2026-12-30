@@ -6,7 +6,7 @@ A complete, role-based ERP for schools and colleges, plus a separate public port
 ```
 oshitech-erp/
 ├── backend/    Django 5 + DRF + PostgreSQL   (API, security, roles, STRE)
-└── frontend/   Next.js 14 + TypeScript + Tailwind   (website, login, portals, PWA)
+└── frontend/   Next.js 15 + TypeScript + Tailwind   (website, login, portals, PWA)
 ```
 
 ## Run locally (two terminals)
@@ -17,7 +17,7 @@ cd backend
 python -m venv .venv
 .venv\Scripts\activate          # Windows   (macOS/Linux: source .venv/bin/activate)
 pip install -r requirements.txt
-copy .env.example .env          # then fill in your own values
+copy .env.example .env          # set DATABASE_URL for your local PostgreSQL database before migrating
 python manage.py migrate
 python manage.py createsuperuser    # Super Admin (email + password)
 python manage.py runserver          # http://localhost:8000
@@ -41,11 +41,15 @@ frontend. Every page shows the maintenance screen; the API, support form, static
 `/maintenance` stay available. Set it back to `false` when done.
 
 ### Database
-Settings read `DATABASE_URL` from `backend/.env`. Without it, a local SQLite file is used (development
-only). For real use, point it to PostgreSQL:
+Development, tests and production use PostgreSQL. Create a local PostgreSQL database and user
+before running migrations. Configure `DATABASE_URL` in `backend/.env` or `backend/.env.local`.
+Process environment values take precedence, followed by `.env.local` and then `.env`.
+Django requires a PostgreSQL URL at startup. For example:
 ```
 DATABASE_URL=postgres://erp:<password>@localhost:5432/erp
 ```
+
+Run `python manage.py test` with a dedicated local PostgreSQL role that can create the test database.
 
 ## First-time setup
 1. Log in as **Super Admin** → **Schools** → create the school/college → **Create admin** (that school's admin).

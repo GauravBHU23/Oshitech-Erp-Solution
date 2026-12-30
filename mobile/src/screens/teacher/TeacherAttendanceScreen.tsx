@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { colors } from "../../theme/colors";
 import { localDate, validDate } from "../../dates";
-import { ApiError, fetchMyClassrooms, fetchMyStudents, markAttendance } from "../../api/client";
+import { ApiError, fetchClassAttendance, fetchMyClassrooms, fetchMyStudents, markAttendance } from "../../api/client";
 import { ScreenShell, shellStyles, useScreenData } from "../student/ScreenShell";
 
 type Status = "present" | "absent" | "late" | "leave";
@@ -35,8 +35,17 @@ export default function TeacherAttendanceScreen() {
     return state.data.students.filter((s) => s.classroom === classroomId);
   }, [state, classroomId]);
 
+  const loadAttendance = useCallback(
+    () => classroomId && validDate(date) ? fetchClassAttendance(classroomId, date) : Promise.resolve([]),
+    [classroomId, date],
+  );
+  const { state: attendance, reload } = useScreenData(loadAttendance);
+  const saved = useMemo(() => new Map(
+    attendance.status === "ready" ? attendance.data.map(row => [row.student, row]) : [],
+  ), [attendance]);
+
   const setStatus = (studentId: string, status: Status) => {
-    if (submitting) return;
+    if (submitting || attendance.status !== "ready") return;
     setSavedCount(null);
     setStatuses((prev) => ({ ...prev, [studentId]: status }));
   };
@@ -58,13 +67,26 @@ export default function TeacherAttendanceScreen() {
       setFormError("Enter a valid attendance date (YYYY-MM-DD).");
       return;
     }
+    if (attendance.status !== "ready") return;
+    const entries = classroomStudents.flatMap(student => {
+      const previous = saved.get(student.id);
+      const status = statuses[student.id] ?? (previous?.status as Status | undefined) ?? "present";
+      if (previous?.status === status) return [];
+      return [{ student: student.id, status, ...(previous && { remarks: previous.remarks }) }];
+    });
+    if (!entries.length) {
+      setFormError("No attendance changes to save.");
+      return;
+    }
     setSubmitting(true);
     try {
       const result = await markAttendance({
         classroom: classroomId,
         date,
-        entries: classroomStudents.map((s) => ({ student: s.id, status: statuses[s.id] ?? "present" })),
+        entries,
       });
+      setStatuses({});
+      await reload();
       setSavedCount(result.saved);
     } catch (err) {
       setFormError(err instanceof ApiError ? "Could not save attendance. Check the date and try again." : "Check your connection and try again.");
@@ -110,7 +132,7 @@ export default function TeacherAttendanceScreen() {
                       <Chip
                         key={status}
                         label={status}
-                        selected={(statuses[student.id] ?? "present") === status}
+                        selected={attendance.status === "ready" && (statuses[student.id] ?? saved.get(student.id)?.status ?? "present") === status}
                         onPress={() => setStatus(student.id, status)}
                       />
                     ))}
@@ -118,9 +140,13 @@ export default function TeacherAttendanceScreen() {
                 </View>
               ))}
 
+              {attendance.status === "loading" && <Text>Loading attendance...</Text>}
+              {attendance.status === "error" && (
+                <Pressable onPress={reload}><Text style={styles.formError}>Attendance unavailable. Tap to retry.</Text></Pressable>
+              )}
               {formError ? <Text style={styles.formError}>{formError}</Text> : null}
               {savedCount !== null ? <Text style={styles.formSuccess}>Saved attendance for {savedCount} student(s).</Text> : null}
-              <Pressable style={[styles.submitButton, submitting && styles.submitButtonDisabled]} onPress={() => void submit()} disabled={submitting}>
+              <Pressable style={[styles.submitButton, submitting && styles.submitButtonDisabled]} onPress={() => void submit()} disabled={submitting || attendance.status !== "ready"}>
                 <Text style={styles.submitButtonText}>{submitting ? "Saving…" : "Save attendance"}</Text>
               </Pressable>
             </View>

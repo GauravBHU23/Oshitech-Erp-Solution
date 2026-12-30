@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useToastMessage } from "@/lib/toast";
 import { api, ApiError } from "@/lib/api";
 import { downloadCsv } from "@/lib/downloadCsv";
@@ -25,6 +25,17 @@ function readOfflineQueue(): AttendancePayload[] {
 
 function writeOfflineQueue(queue: AttendancePayload[]) {
   try { window.localStorage.setItem(OFFLINE_ATTENDANCE_KEY, JSON.stringify(queue.slice(-10))); } catch { /* storage may be unavailable */ }
+}
+
+async function fetchAllPages(path: string, maxPages = 50): Promise<Row[]> {
+  const out: Row[] = [];
+  const sep = path.includes("?") ? "&" : "?";
+  for (let page = 1; page <= maxPages; page += 1) {
+    const data = await api<Paginated<Row>>(`${path}${sep}page_size=200&page=${page}`);
+    out.push(...data.results);
+    if (!data.next) return out;
+  }
+  throw new Error("Could not load all records because the list exceeded the page limit.");
 }
 
 function localDate(date = new Date()) {
@@ -111,6 +122,8 @@ function StaffAttendance() {
   const [error, setError] = useState("");
   const [flash, setFlash] = useState("");
   const [offlineCount, setOfflineCount] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const loadSeqRef = useRef(0);
   useToastMessage(flash, "success");
   const [saving, setSaving] = useState(false);
 
@@ -135,27 +148,42 @@ function StaffAttendance() {
   }, [syncOffline]);
 
   useEffect(() => {
-    api<Paginated<Row>>("/academics/classrooms/?page_size=200")
-      .then((d) => { setClassrooms(d.results); if (d.results.length === 1) setClassroom(d.results[0].id); })
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Unable to load classrooms."));
+    let active = true;
+    fetchAllPages("/academics/classrooms/")
+      .then((list) => {
+        if (!active) return;
+        setClassrooms(list);
+        if (list.length === 1) setClassroom(list[0].id);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setError(e instanceof ApiError || e instanceof Error ? e.message : "Unable to load classrooms.");
+      });
+    return () => { active = false; };
   }, []);
 
   const loadDay = useCallback(async () => {
-    if (!classroom) { setStudents(null); return; }
+    const seq = ++loadSeqRef.current;
+    if (!classroom) { setStudents(null); setLoadFailed(false); return; }
     setStudents(null);
+    setLoadFailed(false);
     setFlash("");
     try {
       const [list, records] = await Promise.all([
-        api<Paginated<Row>>(`/students/?classroom=${classroom}&is_active=true&page_size=200`),
-        api<Paginated<Row>>(`/attendance/?classroom=${classroom}&date=${date}&page_size=200`),
+        fetchAllPages(`/students/?classroom=${classroom}&is_active=true`),
+        fetchAllPages(`/attendance/?classroom=${classroom}&date=${date}`),
       ]);
-      const byStudent = Object.fromEntries(records.results.map((r) => [r.student, r]));
-      setExisting(records.results.length);
-      setMarks(Object.fromEntries(list.results.map((s) => [s.id, { status: (byStudent[s.id]?.status ?? "present") as Status, remarks: byStudent[s.id]?.remarks ?? "" }])));
-      setStudents(list.results);
+      if (seq !== loadSeqRef.current) return;
+      const byStudent = Object.fromEntries(records.map((r) => [r.student, r]));
+      setExisting(records.length);
+      setMarks(Object.fromEntries(list.map((s) => [s.id, { status: (byStudent[s.id]?.status ?? "present") as Status, remarks: byStudent[s.id]?.remarks ?? "" }])));
+      setStudents(list);
+      setLoadFailed(false);
       setError("");
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Unable to load students.");
+      if (seq !== loadSeqRef.current) return;
+      setError(e instanceof ApiError || e instanceof Error ? e.message : "Unable to load students.");
+      setLoadFailed(true);
       setStudents([]);
     }
   }, [classroom, date]);
@@ -180,7 +208,7 @@ function StaffAttendance() {
   const setAll = (status: Status) => setMarks((current) => Object.fromEntries(Object.entries(current).map(([id, m]) => [id, { ...m, status }])));
 
   const save = async () => {
-    if (!students?.length) return;
+    if (!students?.length || loadFailed) return;
     setSaving(true);
     setFlash("");
     setError("");
@@ -258,7 +286,8 @@ function StaffAttendance() {
               <thead className="border-b border-slate-100 bg-slate-50/80 text-[10px] uppercase tracking-[0.12em] text-slate-500"><tr><th className="px-4 py-3">Roll</th><th className="px-4 py-3">Student</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Remarks</th></tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {students === null && <tr><td colSpan={4} className="px-4 py-6 text-slate-400">Loading…</td></tr>}
-                {students?.length === 0 && <tr><td colSpan={4} className="px-4 py-6 text-slate-400">No active students are placed in this classroom.</td></tr>}
+                {loadFailed && <tr><td colSpan={4} className="px-4 py-6 text-red-700">Could not load all students or existing attendance records. Saving is disabled until loading succeeds.</td></tr>}
+                {!loadFailed && students?.length === 0 && <tr><td colSpan={4} className="px-4 py-6 text-slate-400">No active students are placed in this classroom.</td></tr>}
                 {students?.map((s) => (
                   <tr key={s.id}>
                     <td className="whitespace-nowrap px-4 py-2.5 text-slate-500">{s.roll_no || "—"}</td>
@@ -276,9 +305,9 @@ function StaffAttendance() {
               </tbody>
             </table>
           </div>
-          {students && students.length > 0 && (
+          {students && students.length > 0 && !loadFailed && (
             <div className="flex justify-end">
-              <button className="btn-primary" disabled={saving} onClick={save}>{saving ? <><Spinner className="mr-2" />Saving…</> : `Save attendance (${students.length})`}</button>
+              <button className="btn-primary" disabled={saving || loadFailed} onClick={save}>{saving ? <><Spinner className="mr-2" />Saving…</> : `Save attendance (${students.length})`}</button>
             </div>
           )}
         </>

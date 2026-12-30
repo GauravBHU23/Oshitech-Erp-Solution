@@ -26,6 +26,8 @@ def _async_url(database_url: str) -> str:
     """Rewrite Django's sync DATABASE_URL (postgres:// or postgresql://) to the asyncpg
     driver, and percent-encode the password so SQLAlchemy's URL parser never has to
     guess where the password ends and the host begins."""
+    if not database_url.startswith(("postgres://", "postgresql://", "postgresql+asyncpg://")):
+        raise RuntimeError("FastAPI requires a PostgreSQL DATABASE_URL.")
     match = _DSN_RE.match(database_url)
     if not match:
         return database_url

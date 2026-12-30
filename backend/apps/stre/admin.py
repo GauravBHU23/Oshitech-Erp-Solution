@@ -19,7 +19,7 @@ class StreRegistrationAdmin(admin.ModelAdmin):
     list_display = ("registration_no", "first_name", "last_name", "email", "mobile", "status", "exam_mode", "roll_no")
     list_filter = ("status", "exam_mode", "exam")
     search_fields = ("registration_no", "email", "mobile", "first_name", "last_name")
-    exclude = ("aadhaar_encrypted",)
+    exclude = ("aadhaar_encrypted", "id_proof_number_encrypted")
 
 
 class StreQuestionOptionInline(admin.TabularInline):

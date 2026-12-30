@@ -13,6 +13,8 @@ from app.core.demographics import CASTE_CATEGORY_LABELS, STATE_LABELS
 from app.core.validators import normalize_mobile, validate_person_name
 from app.stre.models import CLASS_LEVEL_LABELS, GENDER_CHOICES, StreRegistration, StreSupportTicket
 
+ID_PROOF_TYPES = {"school_id", "college_id", "aadhaar", "government_id"}
+
 INTEREST_OPTIONS = [
     "Game Development", "App Development", "Web Development", "Artificial Intelligence", "Robotics",
     "Coding / Programming", "Science Experiments", "Mathematics Olympiad", "Drawing & Painting", "Music",
@@ -289,7 +291,9 @@ class StreRegistrationCreate(BaseModel):
     subject_interest: str = Field(default="", max_length=1000)
     interests: list[str] = Field(max_length=15)
     aim_of_life: str = Field(max_length=1000)
-    aadhaar_number: str
+    id_proof_type: str | None = None
+    id_proof_number: str | None = Field(default=None, max_length=100)
+    aadhaar_number: str | None = None  # backwards compatibility for existing API clients
     slot: uuid.UUID | None = None
     email_token: str = ""
     exam_mode: str = "offline"
@@ -408,12 +412,24 @@ class StreRegistrationCreate(BaseModel):
     @field_validator("aadhaar_number")
     @classmethod
     def _validate_aadhaar(cls, value: str) -> str:
-        if not (len(value) == 12 and value.isdigit()):
+        if value is not None and not (len(value) == 12 and value.isdigit()):
             raise ValueError("Aadhaar number must have exactly 12 digits.")
         return value
 
     @model_validator(mode="after")
     def _capitalize_text_fields(self):
+        legacy_aadhaar = (self.aadhaar_number or "").strip()
+        if not self.id_proof_type and legacy_aadhaar:
+            self.id_proof_type = "aadhaar"
+        if not (self.id_proof_number or "").strip() and legacy_aadhaar:
+            self.id_proof_number = legacy_aadhaar
+        if self.id_proof_type not in ID_PROOF_TYPES:
+            raise ValueError("Select an identity document type.")
+        self.id_proof_number = (self.id_proof_number or "").strip()
+        if not self.id_proof_number:
+            raise ValueError("Enter the identity document number.")
+        if self.id_proof_type == "aadhaar" and not (len(self.id_proof_number) == 12 and self.id_proof_number.isdigit()):
+            raise ValueError("Aadhaar number must have exactly 12 digits.")
         for field in ("first_name", "last_name", "father_name", "school_name", "address", "subject", "subject_interest", "aim_of_life"):
             setattr(self, field, _capitalize_initials(getattr(self, field)))
         self.interests = [_capitalize_initials(item) for item in self.interests]
@@ -495,6 +511,8 @@ class StreAdminRegistrationOut(BaseModel):
     subject_interest: str
     interests: list[str]
     aim_of_life: str
+    id_proof_type: str = ""
+    id_proof_number: str = ""
     aadhaar_number: str = ""
     photo_url: str | None = None
     signature_url: str | None = None
@@ -520,7 +538,7 @@ class StreAdminRegistrationOut(BaseModel):
     exam_mode: str = "offline"
 
 
-def stre_admin_registration_out(reg: StreRegistration, exam, slot=None, *, aadhaar_number: str = "") -> StreAdminRegistrationOut:
+def stre_admin_registration_out(reg: StreRegistration, exam, slot=None, *, aadhaar_number: str = "", id_proof_type: str = "", id_proof_number: str = "") -> StreAdminRegistrationOut:
     from app.core.demographics import CASTE_CATEGORY_LABELS as _CASTE, STATE_LABELS as _STATE
 
     gender_labels = dict(GENDER_CHOICES)
@@ -533,7 +551,7 @@ def stre_admin_registration_out(reg: StreRegistration, exam, slot=None, *, aadha
         caste_category_label=_CASTE.get(reg.caste_category, reg.caste_category), state_code=reg.state_code,
         state_label=_STATE.get(reg.state_code, reg.state_code), school_name=reg.school_name, class_level=reg.class_level,
         address=reg.address, subject=reg.subject, subject_interest=reg.subject_interest, interests=list(reg.interests or []),
-        aim_of_life=reg.aim_of_life, aadhaar_number=aadhaar_number,
+        aim_of_life=reg.aim_of_life, id_proof_type=id_proof_type, id_proof_number=id_proof_number, aadhaar_number=aadhaar_number,
         photo_url=f"/api/v1/stre/admin/registrations/{reg.id}/file/photo/" if reg.photo else None,
         signature_url=f"/api/v1/stre/admin/registrations/{reg.id}/file/signature/" if reg.signature else None,
         status=reg.status, status_label=reg.status_label(), amount=reg.amount, payment_method=reg.payment_method,
@@ -566,6 +584,8 @@ class StreAdminRegistrationUpdate(BaseModel):
     subject_interest: str | None = Field(default=None, max_length=1000)
     interests: list[str] | None = Field(default=None, max_length=15)
     aim_of_life: str | None = Field(default=None, max_length=1000)
+    id_proof_type: str | None = None
+    id_proof_number: str | None = Field(default=None, max_length=100)
     aadhaar_number: str | None = None
     admin_note: str | None = Field(default=None, max_length=300)
 
@@ -626,6 +646,21 @@ class StreAdminRegistrationUpdate(BaseModel):
     def _validate_aadhaar(cls, value: str | None) -> str | None:
         if value is not None and not (len(value) == 12 and value.isdigit()):
             raise ValueError("Aadhaar number must have exactly 12 digits.")
+        return value
+
+    @field_validator("id_proof_type")
+    @classmethod
+    def _validate_id_proof_type(cls, value: str | None) -> str | None:
+        if value is not None and value not in ID_PROOF_TYPES:
+            raise ValueError("Select a valid identity document type.")
+        return value
+
+    @field_validator("id_proof_number")
+    @classmethod
+    def _validate_id_proof_number(cls, value: str | None) -> str | None:
+        value = value.strip() if value is not None else value
+        if value == "":
+            raise ValueError("Enter the identity document number.")
         return value
 
     @model_validator(mode="after")

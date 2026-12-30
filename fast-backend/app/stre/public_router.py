@@ -24,7 +24,7 @@ from app.core.deps import AuthenticatedUser, get_current_user_optional, get_db_s
 from app.core.emails import deliver, send_admit_card, send_payment_confirmed, send_test_email
 from app.db.base import async_session_maker
 from app.core.errors import ApiError
-from app.core.pii import encrypt_aadhaar
+from app.core.pii import encrypt_aadhaar, encrypt_sensitive_id
 from app.core.roles import Role
 from app.core.security.captcha import CaptchaError, check_captcha_and_turnstile, new_captcha
 from app.core.security.email_otp import OTP_RESEND_SECONDS, OTP_VALID_MINUTES, create_otp, verify_otp
@@ -200,7 +200,9 @@ async def register(
     subject_interest: str = Form(""),
     interests: list[str] = Form(...),
     aim_of_life: str = Form(...),
-    aadhaar_number: str = Form(...),
+    id_proof_type: str = Form(""),
+    id_proof_number: str = Form(""),
+    aadhaar_number: str = Form(""),
     slot: uuid.UUID | None = Form(None),
     email_token: str = Form(""),
     exam_mode: str = Form("offline"),
@@ -217,7 +219,8 @@ async def register(
             first_name=first_name, last_name=last_name, email=email, mobile=mobile, father_name=father_name,
             gender=gender, caste_category=caste_category, state_code=state_code, school_name=school_name,
             class_level=class_level, address=address, subject=subject, subject_interest=subject_interest,
-            interests=interests, aim_of_life=aim_of_life, aadhaar_number=aadhaar_number, slot=slot,
+            interests=interests, aim_of_life=aim_of_life, id_proof_type=id_proof_type,
+            id_proof_number=id_proof_number, aadhaar_number=aadhaar_number, slot=slot,
             exam_mode=exam_mode,
         )
     except PydanticValidationError as exc:
@@ -252,8 +255,12 @@ async def register(
         father_name=data.father_name, gender=data.gender, caste_category=data.caste_category,
         state_code=data.state_code, school_name=data.school_name, class_level=data.class_level,
         address=data.address, subject=data.subject, subject_interest=data.subject_interest,
-        interests=data.interests, aim_of_life=data.aim_of_life, aadhaar_encrypted=encrypt_aadhaar(data.aadhaar_number),
-        aadhaar_last4=data.aadhaar_number[-4:], photo=photo_path, signature=signature_path, amount=exam.fee,
+        interests=data.interests, aim_of_life=data.aim_of_life, id_proof_type=data.id_proof_type,
+        id_proof_number_encrypted=encrypt_sensitive_id(data.id_proof_number),
+        id_proof_number_last4=data.id_proof_number[-4:],
+        aadhaar_encrypted=encrypt_aadhaar(data.id_proof_number) if data.id_proof_type == "aadhaar" else "",
+        aadhaar_last4=data.id_proof_number[-4:] if data.id_proof_type == "aadhaar" else "",
+        photo=photo_path, signature=signature_path, amount=exam.fee,
         exam_mode=data.exam_mode,
     )
     if exam.fee <= 0:

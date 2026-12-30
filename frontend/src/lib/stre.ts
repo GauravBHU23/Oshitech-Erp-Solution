@@ -48,6 +48,17 @@ export const STRE_EXAM_MODES = [
   { value: "online", label: "Online (through the website)" },
 ] as const;
 
+export const STRE_ID_PROOF_TYPES = [
+  { value: "school_id", label: "School ID Card" },
+  { value: "college_id", label: "College ID Card" },
+  { value: "aadhaar", label: "Aadhaar Number" },
+  { value: "government_id", label: "Other Government ID Card" },
+] as const;
+
+export function streIdProofLabel(value?: string | null) {
+  return STRE_ID_PROOF_TYPES.find((item) => item.value === value)?.label ?? "";
+}
+
 export function streExamModeLabel(value?: string | null) {
   return STRE_EXAM_MODES.find((item) => item.value === value)?.label ?? "";
 }

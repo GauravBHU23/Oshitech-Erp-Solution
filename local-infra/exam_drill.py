@@ -24,8 +24,8 @@ def exercise():
     for size in (100, 250, 500, 1000):
         cache.clear()
         exam = StreExam.objects.create(code=f'QA{size}', exam_date=today,
-            last_date=today, fee=0, online_window_start=time(0),
-            online_window_end=time(23, 59), online_duration_minutes=90)
+            last_date=today, fee=0, online_exam_open=True, online_window_start=time(0),
+            online_window_end=time.max, online_duration_minutes=90)
         question = StreQuestion.objects.create(exam=exam, class_band='6-8', section='Section A — Mathematics', text='2+2?', marks=2, order=1)
         option = StreQuestionOption.objects.create(question=question, text='4', is_correct=True, order=1)
         StreQuestionOption.objects.create(question=question, text='5', order=2)
@@ -43,6 +43,10 @@ def exercise():
                     ('answer', {**data, 'question_id': str(question.id), 'selected_option_id': str(option.id)}),
                     ('snapshot', {**data, 'image': SimpleUploadedFile('test.jpg', image.getvalue(), 'image/jpeg')}),
                     ('state', data), ('submit', data)]:
+                    if route == 'submit':
+                        # Advance only this synthetic session to its deadline.
+                        StreExamSession.objects.filter(registration=reg).update(
+                            ends_at=timezone.now() - timedelta(seconds=1))
                     response = client.post(f'/api/v1/stre/exam/{route}/', payload,
                         format='multipart' if route == 'snapshot' else 'json', REMOTE_ADDR='192.0.2.1')
                     if response.status_code != 200:

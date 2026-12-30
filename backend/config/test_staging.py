@@ -13,7 +13,7 @@ class StagingIsolationTests(TestCase):
             return runpy.run_module("config.settings.staging")
 
     def test_wrong_target(self):
-        for url in ("", "postgresql://localhost/erp", "sqlite:///erp_staging",
+        for url in ("", "postgresql://localhost/erp", "mysql://localhost/erp_staging",
                     "postgresql://localhost/erp_staging?dbname=erp"):
             with self.subTest(url=url), self.assertRaises(ImproperlyConfigured):
                 self.load(url)

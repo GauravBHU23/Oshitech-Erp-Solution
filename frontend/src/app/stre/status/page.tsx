@@ -9,7 +9,6 @@ import { toast } from "@/lib/toast";
 import Icon from "@/components/Icon";
 import Spinner from "@/components/Spinner";
 import StrePayment from "@/components/StrePayment";
-import StreOfflineFee from "@/components/StreOfflineFee";
 import { downloadStrePdf } from "@/lib/streDownload";
 import StreShell from "@/components/StreShell";
 import TurnstileWidget from "@/components/TurnstileWidget";
@@ -275,10 +274,9 @@ export default function StreStatusPage() {
                 )}
                 <button type="button" className="btn-ghost w-full !py-3 sm:w-auto" onClick={() => { setReg(null); window.history.replaceState(null, "", "/stre/status"); }}><Icon name="arrow" size={15} className="mr-2 rotate-180" />Check another registration</button>
               </div>
-              {reg.status === "payment_pending" && reg.exam_mode !== "online" && <StreOfflineFee token={reg.access_token} amount={reg.amount} />}
               {reg.status !== "cancelled" && <p className="rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 text-sm text-slate-700">Exam mode: <b className="text-slate-900">{reg.exam_mode === "online" ? "Online" : "At the exam centre (offline)"}</b><span className="mt-0.5 block text-xs text-slate-500">To change the exam mode, contact the STRE exam cell.</span></p>}
-              {paymentLoadError && (reg.status === "payment_submitted" || (reg.status === "payment_pending" && reg.exam_mode === "online")) && <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700"><p role="alert">{paymentLoadError}</p><button type="button" className="btn-ghost mt-2" onClick={() => void loadPayment()}>Retry loading payment options</button></div>}
-              {payment && (reg.status === "payment_submitted" || (reg.status === "payment_pending" && reg.exam_mode === "online")) && (
+              {paymentLoadError && (reg.status === "payment_submitted" || reg.status === "payment_pending") && <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700"><p role="alert">{paymentLoadError}</p><button type="button" className="btn-ghost mt-2" onClick={() => void loadPayment()}>Retry loading payment options</button></div>}
+              {payment && (reg.status === "payment_submitted" || reg.status === "payment_pending") && (
                 <StrePayment reg={reg} payment={payment} onUpdate={setReg} />
               )}
             </div>

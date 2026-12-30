@@ -1631,9 +1631,7 @@ class StreRegistrationAdminViewSet(viewsets.ReadOnlyModelViewSet):
         qs = self.filter_queryset(self.get_queryset())
         by_status = dict(qs.values_list("status").annotate(n=Count("id")).values_list("status", "n"))
         collected = qs.filter(status__in=[StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED]).aggregate(t=Sum("amount"))["t"] or 0
-        unpaid_qs = StreRegistration.objects.filter(status=StreRegistration.Status.PAYMENT_PENDING)
-        if self.request.query_params.get("exam"):
-            unpaid_qs = unpaid_qs.filter(exam_id=self.request.query_params["exam"])
+        unpaid_qs = qs.filter(status=StreRegistration.Status.PAYMENT_PENDING)
         failed = unpaid_qs.filter(last_payment_status__in=["failed", "cancelled"]).count()
         by_status["payment_pending"] = unpaid_qs.count()
         email_failed = StreEmailLog.objects.filter(registration__in=qs, status=StreEmailLog.Status.FAILED).count()

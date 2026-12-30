@@ -1,7 +1,6 @@
 """STRE registration slip / confirmation PDF — one layout for both backends (no Django/FastAPI
 imports here). Same visual language as the admit card (admit_card_layout.py), on one full A4 page:
-identity, exam schedule, payment, next steps and, for an unpaid offline form, a box the exam cell
-fills in when it takes the fee in cash."""
+identity, exam schedule, payment and next steps for both online and offline exam modes."""
 
 from datetime import datetime
 from io import BytesIO
@@ -162,10 +161,8 @@ def render_registration_slip(d, *, photo=None, signature=None, logo_path=None, a
         fill, line, color = GREEN_PALE, GREEN_LINE, GREEN
     else:
         head = f"Fee pending: {_rupees(d['amount'])}"
-        body = ("Pay the fee in cash at the STRE exam cell and show this slip. Your registration is confirmed, "
-                "and your roll number and admit card are issued, only after the payment."
-                if not online else
-                "Pay the fee online from your status page. Your registration is confirmed only after the payment.")
+        body = ("Pay the fee online from your status page. Your registration is confirmed, "
+                "and your roll number and admit card are issued, only after the payment.")
         fill, line, color = AMBER_PALE, AMBER_LINE, AMBER
     lines = _wrap(body, "Helvetica", 9, cw - 28)[:2]
     bh = 28 + 12 * len(lines)
@@ -249,7 +246,7 @@ def render_registration_slip(d, *, photo=None, signature=None, logo_path=None, a
     y -= 12
     pay_w = (cw - 12) / 2
     amount = "No fee" if free else _rupees(d["amount"])
-    method = d["method_label"] if paid else ("-" if free else ("Cash at the exam cell" if not online else "Online, from the status page"))
+    method = d["method_label"] if paid else ("-" if free else "Online, from the status page")
     reference = _wrap_identifier(d.get("payment_reference") if paid else "-", "Helvetica-Bold", 8.5, pay_w - 18)
     pay_h = 48 + 9 * len(reference)
     _box(pdf, m, y - pay_h, pay_w, pay_h, fill=ACCENT_PALE)
@@ -279,11 +276,8 @@ def render_registration_slip(d, *, photo=None, signature=None, logo_path=None, a
     y -= 12
     if confirmed:
         steps = ["Check your status and download the admit card using your registration number and date of birth."]
-    elif online:
-        steps = ["Pay online from your status page, then check payment and admit-card updates there."]
     else:
-        steps = ["Pay at the exam cell, then check payment and admit-card updates on your status page."]
-    cash_box = not confirmed and not online
+        steps = ["Pay online from your status page, then check payment and admit-card updates there."]
     floor = 124  # every slip carries the exam authority signature at the bottom
     for n, step in enumerate(steps, start=1):
         wrapped = _wrap(step, "Helvetica", 9, cw - 18)[:2]
@@ -299,29 +293,8 @@ def render_registration_slip(d, *, photo=None, signature=None, logo_path=None, a
             y -= 10
         y -= 2
 
-    # ---------------------------------------------------------------- exam cell box (cash forms)
-    aw = cw * 0.25
-    if cash_box:
-        bh = 56
-        by = 56
-        bw = cw - aw - 10
-        _box(pdf, m, by, bw, bh, fill=colors.white, radius=5)
-        pdf.setFillColor(ACCENT)
-        pdf.setFont("Helvetica-Bold", 8)
-        pdf.drawString(m + 12, by + bh - 14, "FOR EXAM CELL USE")
-        cols = [("Fee received (Rs.)", 0.22), ("Receipt no.", 0.24), ("Date", 0.18), ("Signature & stamp", 0.36)]
-        cx = m + 12
-        usable = bw - 24
-        for label, share in cols:
-            w = usable * share - 10
-            pdf.setStrokeColor(LINE)
-            pdf.line(cx, by + 20, cx + w, by + 20)
-            pdf.setFillColor(MUTED)
-            pdf.setFont("Helvetica", 7)
-            pdf.drawString(cx, by + 9, label)
-            cx += usable * share
-
     # Every slip is signed by the exam authority, like the admit card.
+    aw = cw * 0.25
     draw_authority_signature(pdf, W - m - aw, 56, aw, 58, authority_signature_path)
 
     pdf.setStrokeColor(LINE)

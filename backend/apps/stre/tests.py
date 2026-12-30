@@ -890,6 +890,21 @@ class StreAdminEditTests(StreBase):
         dup = self.client.patch(f"/api/v1/stre/admin/registrations/{reg.id}/", {"email": "other@example.com"}, format="json")
         self.assertIn("email", dup.data)
 
+    def test_number_only_edit_validates_existing_and_legacy_aadhaar(self):
+        self.register()
+        reg = StreRegistration.objects.get()
+        self.client.force_authenticate(self.stre_admin)
+        url = f"/api/v1/stre/admin/registrations/{reg.id}/"
+        for proof_type in ("aadhaar", ""):
+            with self.subTest(proof_type=proof_type):
+                reg.id_proof_type = proof_type
+                reg.save(update_fields=["id_proof_type"])
+                response = self.client.patch(url, {"id_proof_number": "abc"}, format="json")
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertIn("id_proof_number", response.data)
+                reg.refresh_from_db()
+                self.assertEqual(reg.aadhaar_last4, "9012")
+
     def test_photo_aadhaar_update_and_admit_card_resend(self):
         self.register()
         reg = StreRegistration.objects.get()

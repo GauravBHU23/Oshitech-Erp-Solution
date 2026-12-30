@@ -31,3 +31,12 @@ def encrypt_aadhaar(value: str) -> str:
 
 def decrypt_aadhaar(value: str) -> str:
     return _fernet().decrypt(value.encode("ascii")).decode("ascii")
+
+
+def encrypt_sensitive_id(value: str) -> str:
+    """Encrypt an identity document number using the shared PII key."""
+    return _fernet().encrypt(value.encode("utf-8")).decode("ascii")
+
+
+def decrypt_sensitive_id(value: str) -> str:
+    return _fernet().decrypt(value.encode("ascii")).decode("utf-8")

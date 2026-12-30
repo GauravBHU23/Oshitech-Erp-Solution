@@ -216,7 +216,7 @@ def render_admit_card(d, *, photo=None, signature=None, logo_path=None, authorit
         ("Candidate's name", d["full_name"]), ("Father's / guardian's name", d.get("father_name") or "-"),
         ("Date of birth", d.get("date_of_birth") or "-"), ("Gender", d.get("gender") or "-"),
         ("Class / qualification", d.get("class_level") or "-"), ("Subject", d.get("subject") or "-"),
-        ("Aadhaar", d.get("aadhaar") or "-"), ("Category", d.get("category") or "-"),
+        ("Identity proof", d.get("id_proof") or "-"), ("Category", d.get("category") or "-"),
     ]
     gap = 14
     fw = (px - m - 16 - gap) / 2
@@ -343,7 +343,8 @@ def admit_card_data(reg, exam, slot, site_url, *, gender_label="", category_labe
         "roll_no": reg.roll_no, "registration_no": reg.registration_no, "full_name": reg.full_name,
         "father_name": reg.father_name, "date_of_birth": reg.date_of_birth.strftime("%d %b %Y") if reg.date_of_birth else "",
         "gender": gender_label, "category": category_label, "class_level": class_label, "subject": reg.subject,
-        "school_name": reg.school_name, "aadhaar": f"XXXX XXXX {reg.aadhaar_last4}" if reg.aadhaar_last4 else "",
+        "school_name": reg.school_name,
+        "id_proof": f"{reg.get_id_proof_type_display() or ('Aadhaar' if reg.aadhaar_last4 else '')} · •••• {reg.id_proof_number_last4 or reg.aadhaar_last4}" if (reg.id_proof_number_last4 or reg.aadhaar_last4) else "",
         "slot": slot.label if slot else "",
         "exam_date": exam.exam_date.strftime("%a, %d %b %Y"),
         "reporting_time": reporting.strftime("%I:%M %p").lstrip("0") if reporting else "",

@@ -5,7 +5,9 @@ temporary Redis instance; this test never targets the default production service
 """
 import asyncio
 import os
+import re
 import unittest
+from unittest.mock import patch
 import uuid
 from datetime import datetime, timezone
 
@@ -89,7 +91,7 @@ class AuthIntegrationTests(unittest.TestCase):
         from redis import Redis
         from sqlalchemy import delete, select
 
-        from app.accounts.models import BlacklistedToken, OutstandingToken, User
+        from app.accounts.models import AdminLoginRecord, BlacklistedToken, OutstandingToken, User
         from app.config import get_settings
         from app.db.base import async_session_maker, engine
 
@@ -104,6 +106,7 @@ class AuthIntegrationTests(unittest.TestCase):
                 await session.execute(
                     delete(OutstandingToken).where(OutstandingToken.user_id == cls.user_id)
                 )
+                await session.execute(delete(AdminLoginRecord).where(AdminLoginRecord.user_id == cls.user_id))
                 await session.execute(delete(User).where(User.id == cls.user_id))
                 await session.commit()
             await engine.dispose()
@@ -127,10 +130,23 @@ class AuthIntegrationTests(unittest.TestCase):
     def test_login_me_refresh_logout(self):
         from fastapi.testclient import TestClient
 
-        from app.core.security.captcha import TURNSTILE_TEST_TOKEN
+        from app.core.security.captcha import make_test_captcha_fields
+        from app.db.base import async_session_maker, engine
+
+        async def prepare_login():
+            try:
+                async with async_session_maker() as db:
+                    return await make_test_captcha_fields(db)
+            finally:
+                await engine.dispose()
+
         from app.main import app
 
-        with TestClient(app, base_url="https://testserver") as client:
+        captcha = asyncio.run(prepare_login())
+        with (
+            patch("app.accounts.admin_login_otp._send", return_value=(True, "")) as outbox,
+            TestClient(app, base_url="https://testserver", client=("127.0.0.1", 51001)) as client,
+        ):
             csrf_response = client.get("/api/v1/auth/csrf/")
             self.assertEqual(csrf_response.status_code, 200, csrf_response.text)
             csrf_token = client.cookies.get("csrftoken")
@@ -142,8 +158,19 @@ class AuthIntegrationTests(unittest.TestCase):
                 json={
                     "email": self.email,
                     "password": self.password,
-                    "turnstile_token": TURNSTILE_TEST_TOKEN,
+                    **captcha,
                 },
+            )
+            self.assertEqual(login_response.status_code, 202, login_response.text)
+            outbox.assert_awaited_once()
+            recipient, subject = outbox.await_args.args[:2]
+            self.assertEqual(recipient, self.email)
+            code = re.search(r"\b\d{6}\b", subject)
+            self.assertIsNotNone(code)
+            login_response = client.post(
+                "/api/v1/auth/login/verify-otp/",
+                headers={"X-CSRFToken": csrf_token},
+                json={"challenge_id": login_response.json()["challenge_id"], "code": code.group()},
             )
             self.assertEqual(login_response.status_code, 200, login_response.text)
             self.assertEqual(login_response.json()["user"]["email"], self.email)

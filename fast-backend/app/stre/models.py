@@ -142,6 +142,9 @@ class StreRegistration(Base, BaseModel):
     aim_of_life: Mapped[str] = mapped_column(String(1000))
     aadhaar_encrypted: Mapped[str] = mapped_column(Text, default="")
     aadhaar_last4: Mapped[str] = mapped_column(String(4), default="")
+    id_proof_type: Mapped[str] = mapped_column(String(20), default="")
+    id_proof_number_encrypted: Mapped[str] = mapped_column(Text, default="")
+    id_proof_number_last4: Mapped[str] = mapped_column(String(4), default="")
     photo: Mapped[str] = mapped_column(String(100))
     signature: Mapped[str] = mapped_column(String(100))
 

@@ -25,7 +25,7 @@ from app.core.deps import AuthenticatedUser, get_current_user, get_db_session
 from app.core.emails import deliver, send_admit_card, send_test_email
 from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, paginate
-from app.core.pii import decrypt_aadhaar, encrypt_aadhaar
+from app.core.pii import decrypt_aadhaar, decrypt_sensitive_id, encrypt_aadhaar, encrypt_sensitive_id
 from app.core.roles import Role
 from app.stre import payments
 from app.stre.placeholders import window_label
@@ -467,12 +467,27 @@ def _masked_aadhaar(reg: StreRegistration) -> str:
         return f"XXXX XXXX {reg.aadhaar_last4}" if reg.aadhaar_last4 else ""
 
 
+def _masked_id_proof(reg: StreRegistration) -> str:
+    last4 = reg.id_proof_number_last4 or reg.aadhaar_last4
+    if not last4:
+        try:
+            number = decrypt_sensitive_id(reg.id_proof_number_encrypted) if reg.id_proof_number_encrypted else ""
+            last4 = number[-4:]
+        except Exception:  # noqa: BLE001
+            last4 = ""
+    return f"•••• {last4}" if last4 else ""
+
+
 async def _reg_out(db: AsyncSession, reg: StreRegistration) -> StreAdminRegistrationOut:
     exam = (await db.execute(select(StreExam).where(StreExam.id == reg.exam_id))).scalar_one()
     slot = None
     if reg.slot_id:
         slot = (await db.execute(select(StreExamSlot).where(StreExamSlot.id == reg.slot_id))).scalar_one_or_none()
-    return stre_admin_registration_out(reg, exam, slot, aadhaar_number=_masked_aadhaar(reg))
+    return stre_admin_registration_out(
+        reg, exam, slot, aadhaar_number=_masked_aadhaar(reg),
+        id_proof_type=reg.id_proof_type or ("aadhaar" if reg.aadhaar_last4 else ""),
+        id_proof_number=_masked_id_proof(reg),
+    )
 
 
 async def _get_reg_or_404(db: AsyncSession, reg_id: uuid.UUID) -> StreRegistration:
@@ -533,19 +548,21 @@ async def registration_stats(
 ):
     _require_admin(current)
     stmt = _registrations_base_stmt(exam, reg_status, subject, payment_issue, search)
-    rows = (await db.execute(select(StreRegistration.status, func.count()).select_from(stmt.subquery()).group_by(StreRegistration.status))).all()
+    rows = (await db.execute(stmt.with_only_columns(
+        StreRegistration.status, func.count()
+    ).group_by(StreRegistration.status))).all()
     by_status = dict(rows)
     collected_stmt = stmt.where(StreRegistration.status.in_([StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED]))
-    collected = await db.scalar(select(func.coalesce(func.sum(StreRegistration.amount), 0)).select_from(collected_stmt.subquery())) or 0
+    collected = await db.scalar(collected_stmt.with_only_columns(
+        func.coalesce(func.sum(StreRegistration.amount), 0)
+    )) or 0
 
-    unpaid_stmt = select(StreRegistration).where(StreRegistration.status == StreRegistration.Status.PAYMENT_PENDING)
-    if exam:
-        unpaid_stmt = unpaid_stmt.where(StreRegistration.exam_id == exam)
+    unpaid_stmt = stmt.where(StreRegistration.status == StreRegistration.Status.PAYMENT_PENDING)
     failed = await db.scalar(select(func.count()).select_from(unpaid_stmt.where(StreRegistration.last_payment_status.in_(["failed", "cancelled"])).subquery())) or 0
     by_status["payment_pending"] = await db.scalar(select(func.count()).select_from(unpaid_stmt.subquery())) or 0
     total = await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     email_failed_stmt = select(func.count()).select_from(StreEmailLog).where(
-        StreEmailLog.registration_id.in_(select(StreRegistration.id).select_from(stmt.subquery())),
+        StreEmailLog.registration_id.in_(stmt.with_only_columns(StreRegistration.id)),
         StreEmailLog.status == StreEmailLog.Status.FAILED,
     )
     email_failed = await db.scalar(email_failed_stmt) or 0
@@ -941,7 +958,8 @@ async def update_registration(
     caste_category: str | None = Form(None), state_code: str | None = Form(None), school_name: str | None = Form(None),
     class_level: str | None = Form(None), address: str | None = Form(None), subject: str | None = Form(None),
     subject_interest: str | None = Form(None), interests: list[str] | None = Form(None),
-    aim_of_life: str | None = Form(None), aadhaar_number: str | None = Form(None), admin_note: str | None = Form(None),
+    aim_of_life: str | None = Form(None), id_proof_type: str | None = Form(None),
+    id_proof_number: str | None = Form(None), aadhaar_number: str | None = Form(None), admin_note: str | None = Form(None),
     resend_admit_card: str = Form(""), photo: UploadFile | None = File(None), signature: UploadFile | None = File(None),
     current: AuthenticatedUser = Depends(get_current_user), db: AsyncSession = Depends(get_db_session),
 ):
@@ -958,7 +976,8 @@ async def update_registration(
         "date_of_birth": date_of_birth, "login_enabled": login_enabled, "father_name": father_name,
         "gender": gender, "caste_category": caste_category, "state_code": state_code, "school_name": school_name,
         "class_level": class_level, "address": address, "subject": subject, "subject_interest": subject_interest,
-        "interests": interests, "aim_of_life": aim_of_life, "aadhaar_number": aadhaar_number, "admin_note": admin_note,
+        "interests": interests, "aim_of_life": aim_of_life, "id_proof_type": id_proof_type,
+        "id_proof_number": id_proof_number, "aadhaar_number": aadhaar_number, "admin_note": admin_note,
     }
     provided = {k: v for k, v in raw.items() if v is not None}
     try:
@@ -966,6 +985,17 @@ async def update_registration(
     except PydanticValidationError as exc:
         raise ApiError(status.HTTP_400_BAD_REQUEST, _pydantic_errors_to_dict(exc)) from None
     changed_data = data.model_dump(exclude_unset=True)
+
+    current_type = reg.id_proof_type or ("aadhaar" if reg.aadhaar_last4 else "")
+    proof_type = changed_data.get("id_proof_type", current_type)
+    if proof_type != current_type and "id_proof_number" not in changed_data:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"id_proof_number": ["Enter the new identity document number when changing its type."]})
+    if "id_proof_number" in changed_data and not proof_type:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, {"id_proof_type": ["Select an identity document type."]})
+    if proof_type == "aadhaar" and "id_proof_number" in changed_data:
+        number = changed_data["id_proof_number"] or ""
+        if len(number) != 12 or not number.isdigit():
+            raise ApiError(status.HTTP_400_BAD_REQUEST, {"id_proof_number": ["Aadhaar number must have exactly 12 digits."]})
 
     if changed_data.get("login_enabled") and changed_data.get("date_of_birth", reg.date_of_birth) is None:
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"login_enabled": ["Set the candidate's date of birth before enabling portal login (it is used as the password)."]})
@@ -977,11 +1007,25 @@ async def update_registration(
         raise ApiError(status.HTTP_400_BAD_REQUEST, {"mobile": ["Another candidate is already registered with this mobile number for this exam."]})
 
     changed: list[str] = []
+    proof_type = changed_data.pop("id_proof_type", None)
+    proof_number = changed_data.pop("id_proof_number", None)
+    if proof_number is not None:
+        proof_type = proof_type or reg.id_proof_type or ("aadhaar" if reg.aadhaar_last4 else "")
+        proof_number = proof_number.strip()
+        reg.id_proof_type = proof_type
+        reg.id_proof_number_encrypted = encrypt_sensitive_id(proof_number)
+        reg.id_proof_number_last4 = proof_number[-4:]
+        reg.aadhaar_encrypted = encrypt_aadhaar(proof_number) if proof_type == "aadhaar" else ""
+        reg.aadhaar_last4 = proof_number[-4:] if proof_type == "aadhaar" else ""
+        changed.extend(["id_proof_type", "id_proof_number"])
     if "aadhaar_number" in changed_data:
         aadhaar = changed_data.pop("aadhaar_number")
+        reg.id_proof_type = "aadhaar"
+        reg.id_proof_number_encrypted = encrypt_sensitive_id(aadhaar)
+        reg.id_proof_number_last4 = aadhaar[-4:]
         reg.aadhaar_encrypted = encrypt_aadhaar(aadhaar)
         reg.aadhaar_last4 = aadhaar[-4:]
-        changed.append("aadhaar_number")
+        changed.extend(["id_proof_type", "id_proof_number"])
     old_files: list[str] = []
     if photo is not None:
         photo_bytes = await validate_registration_photo(photo)
@@ -1511,7 +1555,9 @@ async def email_log_summary(
         stmt = stmt.where(StreEmailLog.batch == batch)
     if exam:
         stmt = stmt.where(StreEmailLog.registration_id.in_(select(StreRegistration.id).where(StreRegistration.exam_id == exam)))
-    rows = (await db.execute(select(StreEmailLog.status, func.count()).select_from(stmt.subquery()).group_by(StreEmailLog.status))).all()
+    rows = (await db.execute(stmt.with_only_columns(
+        StreEmailLog.status, func.count()
+    ).group_by(StreEmailLog.status))).all()
     counts = dict(rows)
     total = await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     return {"queued": counts.get(StreEmailLog.Status.QUEUED, 0), "sent": counts.get(StreEmailLog.Status.SENT, 0), "failed": counts.get(StreEmailLog.Status.FAILED, 0), "total": total}

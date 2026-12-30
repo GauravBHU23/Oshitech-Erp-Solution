@@ -569,14 +569,26 @@ export interface Page<T> {
   results: T[];
 }
 
-/** Every tenant_router()-backed list endpoint returns this shape — a student
- * screen only ever needs the first page (page_size large enough to cover a
- * school term's worth of rows) so there is no pagination UI to build. */
-async function fetchPage<T>(path: string): Promise<T[]> {
-  const res = await apiFetch(path);
-  const data = await parseBody(res);
-  if (!res.ok) throw new ApiError(res.status, data);
-  return (data as Page<T>).results;
+/** Follows paginated `next` links so mobile lists do not silently truncate
+ * beyond the first page (while staying safe if a backend sends absolute URLs). */
+function nextApiPath(nextUrl: string): string {
+  const apiIndex = nextUrl.indexOf("/api/v1/");
+  return apiIndex >= 0 ? nextUrl.slice(apiIndex) : nextUrl;
+}
+
+async function fetchPage<T>(path: string, maxPages = 50): Promise<T[]> {
+  const out: T[] = [];
+  let currentPath: string | null = path;
+  for (let page = 1; currentPath && page <= maxPages; page += 1) {
+    const res = await apiFetch(currentPath);
+    const data = await parseBody(res);
+    if (!res.ok) throw new ApiError(res.status, data);
+    const body = data as Page<T>;
+    out.push(...body.results);
+    if (!body.next) return out;
+    currentPath = nextApiPath(body.next);
+  }
+  throw new Error("Could not load all records because the list exceeded the page limit.");
 }
 
 export interface StudentAttendanceSummary {
@@ -827,6 +839,19 @@ export interface TeacherStudentRow {
 
 export function fetchMyStudents(): Promise<TeacherStudentRow[]> {
   return fetchPage<TeacherStudentRow>("/api/v1/students/?page_size=200");
+}
+
+export async function fetchClassAttendance(classroom: string, date: string) {
+  const records: (StudentAttendanceRow & { student: string })[] = [];
+  for (let page = 1; ; page++) {
+    const query = new URLSearchParams({ classroom, date, page: String(page), page_size: "200" });
+    const response = await apiFetch(`/api/v1/attendance/?${query}`);
+    const data = await parseBody(response);
+    if (!response.ok) throw new ApiError(response.status, data);
+    const batch = data as Page<StudentAttendanceRow & { student: string }>;
+    records.push(...batch.results);
+    if (!batch.next) return records;
+  }
 }
 
 export async function markAttendance(body: {

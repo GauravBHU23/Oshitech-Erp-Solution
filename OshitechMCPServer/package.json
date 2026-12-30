@@ -1,0 +1,30 @@
+{
+  "name": "oshitech-mcp-server",
+  "version": "1.0.0",
+  "description": "Oshitech Education ERP MCP Server (Node.js + Pure TypeScript, Port 8100) routing ERP tools to Django (Port 8000) and analytics/reports tools to FastAPI (Port 8001).",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "start:stdio": "tsx src/index.ts --stdio",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/mcp.integration.test.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "dotenv": "^16.4.7",
+    "express": "^5.2.1",
+    "tsx": "^4.19.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.1",
+    "@types/node": "^22.13.0",
+    "typescript": "^5.8.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

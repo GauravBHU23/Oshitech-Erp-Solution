@@ -17,7 +17,7 @@ from app.accounts.models import User
 from app.campus.fee_adjustments import record_adjustment, verify_cashfree_refund
 from app.campus.fee_checkout import checkout_status, merchant_account, reserve_checkout
 from app.campus.fee_collection import export_collection
-from app.campus.fees_router import FEE_READERS, _invoice_base_stmt, _invoice_out, _payment_base_stmt
+from app.campus.fees_router import FEE_READERS, _invoice_base_stmt, _invoice_out, _invoices_out_bulk, _payment_base_stmt
 from app.campus.models import FeeAdjustment, FeeCheckout, FeeInvoice, FeePayment
 from app.campus.payments import PaymentError, verify_cashfree_webhook
 from app.campus.schemas import (
@@ -224,7 +224,7 @@ async def fee_payment_collection(
 ):
     check_roles(current, FEE_READERS)
     stmt = await _payment_base_stmt(current, db)
-    payment_ids = (await db.execute(select(FeePayment.id).select_from(stmt.subquery()))).scalars().all()
+    payment_ids = (await db.execute(stmt.with_only_columns(FeePayment.id))).scalars().all()
 
     today = date.today()
     month_start = today.replace(day=1)
@@ -249,7 +249,7 @@ async def fee_payment_collection_csv(
     check_roles(current, FEE_STAFF)
     dates = CollectionDatesIn(start=start, end=end)
     stmt = await _payment_base_stmt(current, db)
-    payment_ids = (await db.execute(select(FeePayment.id).select_from(stmt.subquery()))).scalars().all()
+    payment_ids = (await db.execute(stmt.with_only_columns(FeePayment.id))).scalars().all()
     return await export_collection(db, payment_ids, dates.start, dates.end)
 
 
@@ -261,14 +261,18 @@ async def fee_invoice_pending_csv(
     check_roles(current, FEE_STAFF)
     stmt = await _invoice_base_stmt(current, db)
     invoices = (await db.execute(stmt)).scalars().all()
+    rows = await _invoices_out_bulk(db, invoices)
+    school_ids = list({invoice.school_id for invoice in invoices})
+    schools_by_id: dict[uuid.UUID, str] = {}
+    if school_ids:
+        school_rows = (await db.execute(select(School.id, School.name).where(School.id.in_(school_ids)))).all()
+        schools_by_id = {school_id: name for school_id, name in school_rows}
     rows_data = []
-    for invoice in invoices:
-        row = await _invoice_out(db, invoice)
+    for invoice, row in zip(invoices, rows):
         if row["balance"] <= 0:
             continue
-        school = (await db.execute(select(School).where(School.id == invoice.school_id))).scalar_one()
         rows_data.append((
-            school.name, row["class_level"], row["admission_no"], row["student_name"], invoice.invoice_no,
+            schools_by_id.get(invoice.school_id, ""), row["class_level"], row["admission_no"], row["student_name"], invoice.invoice_no,
             invoice.title, invoice.due_date.isoformat(), str(row["total"]), str(row["paid"]), str(row["balance"]),
         ))
     rows_data.sort(key=lambda r: (r[0], r[1], r[2]))

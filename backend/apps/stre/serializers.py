@@ -1,8 +1,10 @@
+import re
+
 from rest_framework import serializers
 
 from apps.core.serializers import PdfAttachmentMixin
 
-from apps.accounts.pii import decrypt_aadhaar, encrypt_aadhaar
+from apps.accounts.pii import decrypt_aadhaar, encrypt_aadhaar, encrypt_sensitive_id
 from apps.accounts.serializers import validate_profile_photo_file
 from apps.core.validators import normalize_mobile, validate_person_name
 
@@ -11,6 +13,7 @@ from .models import (
     CLASS_LEVEL_CHOICES,
     EXAM_MODE_CHOICES,
     GENDER_CHOICES,
+    ID_PROOF_CHOICES,
     STATE_CHOICES,
     StreEmailLog,
     StreExam,
@@ -225,7 +228,12 @@ class StreRegistrationCreateSerializer(serializers.Serializer):
     subject_interest = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
     interests = serializers.ListField(child=serializers.CharField(max_length=60), allow_empty=False, max_length=15)
     aim_of_life = serializers.CharField(max_length=1000)
-    aadhaar_number = serializers.RegexField(r"^\d{12}$", error_messages={"invalid": "Aadhaar number must have exactly 12 digits."})
+    id_proof_type = serializers.ChoiceField(choices=ID_PROOF_CHOICES, required=False)
+    id_proof_number = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    aadhaar_number = serializers.RegexField(
+        r"^\d{12}$", required=False, allow_blank=True, write_only=True,
+        error_messages={"invalid": "Aadhaar number must have exactly 12 digits."},
+    )
     photo = serializers.FileField()
     signature = serializers.FileField(required=False)
     slot = serializers.PrimaryKeyRelatedField(queryset=StreExamSlot.objects.filter(is_active=True), required=False, allow_null=True, default=None)
@@ -304,6 +312,21 @@ class StreRegistrationCreateSerializer(serializers.Serializer):
         from .security import check_email_token
 
         _capitalize_registration_text(attrs)
+        legacy_aadhaar = attrs.pop("aadhaar_number", "").strip()
+        proof_type = attrs.get("id_proof_type")
+        proof_number = attrs.get("id_proof_number", "").strip()
+        if not proof_type and legacy_aadhaar:
+            proof_type = "aadhaar"
+        if not proof_number and legacy_aadhaar:
+            proof_number = legacy_aadhaar
+        if not proof_type:
+            raise serializers.ValidationError({"id_proof_type": "Select an identity document type."})
+        if not proof_number:
+            raise serializers.ValidationError({"id_proof_number": "Enter the identity document number."})
+        if proof_type == "aadhaar" and not re.fullmatch(r"\d{12}", proof_number):
+            raise serializers.ValidationError({"id_proof_number": "Aadhaar number must have exactly 12 digits."})
+        attrs["id_proof_type"] = proof_type
+        attrs["id_proof_number"] = proof_number
         exam = self.context["exam"]
         # Email OTP se verify hua ho tabhi registration
         check_email_token(attrs["email"], attrs.pop("email_token", ""))
@@ -320,12 +343,16 @@ class StreRegistrationCreateSerializer(serializers.Serializer):
 
     def create(self, validated):
         exam = self.context["exam"]
-        aadhaar = validated.pop("aadhaar_number")
+        proof_type = validated.pop("id_proof_type")
+        proof_number = validated.pop("id_proof_number")
         reg = StreRegistration(
             exam=exam,
             amount=exam.fee,
-            aadhaar_encrypted=encrypt_aadhaar(aadhaar),
-            aadhaar_last4=aadhaar[-4:],
+            id_proof_type=proof_type,
+            id_proof_number_encrypted=encrypt_sensitive_id(proof_number),
+            id_proof_number_last4=proof_number[-4:],
+            aadhaar_encrypted=encrypt_aadhaar(proof_number) if proof_type == "aadhaar" else "",
+            aadhaar_last4=proof_number[-4:] if proof_type == "aadhaar" else "",
             **validated,
         )
         if exam.fee <= 0:
@@ -364,13 +391,22 @@ class StreAdminRegistrationSerializer(serializers.ModelSerializer):
     state_label = serializers.CharField(source="get_state_code_display", read_only=True)
     exam_title = serializers.CharField(source="exam.title", read_only=True)
     slot_label = serializers.CharField(source="slot.label", read_only=True, default="")
+    id_proof_type = serializers.SerializerMethodField()
+    id_proof_number = serializers.SerializerMethodField()
     aadhaar_number = serializers.SerializerMethodField()
     photo_url = serializers.SerializerMethodField()
     signature_url = serializers.SerializerMethodField()
 
     class Meta:
         model = StreRegistration
-        exclude = ["aadhaar_encrypted", "access_token", "photo", "signature"]
+        exclude = ["aadhaar_encrypted", "id_proof_number_encrypted", "access_token", "photo", "signature"]
+
+    def get_id_proof_type(self, obj):
+        return obj.id_proof_type or ("aadhaar" if obj.aadhaar_last4 else "")
+
+    def get_id_proof_number(self, obj):
+        last4 = obj.id_proof_number_last4 or obj.aadhaar_last4
+        return f"•••• {last4}" if last4 else ""
 
     def get_aadhaar_number(self, obj):
         try:
@@ -415,6 +451,8 @@ class StreAdminRegistrationUpdateSerializer(serializers.Serializer):
     subject_interest = serializers.CharField(max_length=1000, required=False, allow_blank=True)
     interests = serializers.ListField(child=serializers.CharField(max_length=60), required=False, allow_empty=False, max_length=15)
     aim_of_life = serializers.CharField(max_length=1000, required=False)
+    id_proof_type = serializers.ChoiceField(choices=ID_PROOF_CHOICES, required=False)
+    id_proof_number = serializers.CharField(max_length=100, required=False, allow_blank=False)
     aadhaar_number = serializers.RegexField(r"^\d{12}$", required=False, error_messages={"invalid": "Aadhaar number must have exactly 12 digits."})
     photo = serializers.FileField(required=False)
     signature = serializers.FileField(required=False)
@@ -439,6 +477,14 @@ class StreAdminRegistrationUpdateSerializer(serializers.Serializer):
     def validate(self, attrs):
         _capitalize_registration_text(attrs)
         reg = self.instance
+        current_type = reg.id_proof_type or ("aadhaar" if reg.aadhaar_last4 else "")
+        proof_type = attrs.get("id_proof_type", current_type)
+        if proof_type != current_type and "id_proof_number" not in attrs:
+            raise serializers.ValidationError({"id_proof_number": "Enter the new identity document number when changing its type."})
+        if "id_proof_number" in attrs and not proof_type:
+            raise serializers.ValidationError({"id_proof_type": "Select an identity document type."})
+        if proof_type == "aadhaar" and "id_proof_number" in attrs and not re.fullmatch(r"\d{12}", attrs["id_proof_number"].strip()):
+            raise serializers.ValidationError({"id_proof_number": "Aadhaar number must have exactly 12 digits."})
         others = StreRegistration.objects.filter(exam=reg.exam).exclude(pk=reg.pk)
         if "email" in attrs and others.filter(email=attrs["email"]).exists():
             raise serializers.ValidationError({"email": "Another candidate is already registered with this email for this exam."})
@@ -450,11 +496,25 @@ class StreAdminRegistrationUpdateSerializer(serializers.Serializer):
 
     def update(self, reg, validated):
         changed = []
+        proof_type = validated.pop("id_proof_type", None)
+        proof_number = validated.pop("id_proof_number", None)
         aadhaar = validated.pop("aadhaar_number", None)
+        if proof_number is not None:
+            proof_type = proof_type or reg.id_proof_type or ("aadhaar" if reg.aadhaar_last4 else "")
+            proof_number = proof_number.strip()
+            reg.id_proof_type = proof_type
+            reg.id_proof_number_encrypted = encrypt_sensitive_id(proof_number)
+            reg.id_proof_number_last4 = proof_number[-4:]
+            reg.aadhaar_encrypted = encrypt_aadhaar(proof_number) if proof_type == "aadhaar" else ""
+            reg.aadhaar_last4 = proof_number[-4:] if proof_type == "aadhaar" else ""
+            changed.extend(["id_proof_type", "id_proof_number"])
         if aadhaar:
+            reg.id_proof_type = "aadhaar"
+            reg.id_proof_number_encrypted = encrypt_sensitive_id(aadhaar)
+            reg.id_proof_number_last4 = aadhaar[-4:]
             reg.aadhaar_encrypted = encrypt_aadhaar(aadhaar)
             reg.aadhaar_last4 = aadhaar[-4:]
-            changed.append("aadhaar_number")
+            changed.extend(["id_proof_type", "id_proof_number"])
         old_files = []
         for field in ("photo", "signature"):
             if field in validated:

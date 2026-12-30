@@ -1,0 +1,18 @@
+services:
+  oshitech-mcp-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: oshitech-mcp-server
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8100:8100"
+    env_file:
+      - .env
+    environment:
+      MCP_HOST: "0.0.0.0"
+      MCP_PORT: "8100"
+      DJANGO_API_URL: "${DJANGO_API_URL:-http://host.docker.internal:8000}"
+      FASTAPI_API_URL: "${FASTAPI_API_URL:-http://host.docker.internal:8001}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

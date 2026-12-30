@@ -73,6 +73,7 @@ changePassword POST auth/change-password
 fetchParentPortal GET parent-portal
 fetchMyAttendanceSummary GET attendance/summary
 fetchMyAttendance GET attendance 200
+fetchClassAttendance GET attendance 200
 fetchMyHomework GET homework 100
 fetchMyTimetable GET timetable 100
 fetchMyFeeInvoices GET fee-invoices 100
@@ -202,6 +203,7 @@ const special = {
   submitRegistration: [{ email, role: 'teacher', course_ids: ['1','2'] }],
   updateProfile: [{ firstName: 'A', lastName: 'B', phone: '000', isPublic: false }],
   fetchAllFeeInvoices: ['paid'],
+  fetchClassAttendance: ['class-1', '2026-12-29'],
   cancelAppointment: ['row'],
   updateExamStatus: ['row','active'],
   acknowledgeSecurityAlert: ['row','a note'],
@@ -242,6 +244,7 @@ test('all endpoint exports have explicit request cases', () => {
 for (const [name, verb, route, size] of matrix) {
   const args = special[name] ?? (route.includes('/row') ? ['row',sample] : verb === 'GET' ? [] : [sample]);
   const query = name === 'fetchRegistrationOptions' ? '?school_code=A%20%26%20B' :
+    name === 'fetchClassAttendance' ? '?classroom=class-1&date=2026-12-29&page=1&page_size=200' :
     name === 'fetchStreRegistrationStats' ? '?exam=exam-1' :
     name === 'fetchStreResults' ? '?exam=exam-1' :
     name === 'fetchImportStatus' ? '?job=job-1' :

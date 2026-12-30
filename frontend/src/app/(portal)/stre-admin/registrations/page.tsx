@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import { STRE_STATUS_TONE, formatDate, streClassLabel, streSchoolFieldLabel, streStateLabel } from "@/lib/stre";
+import { STRE_STATUS_TONE, formatDate, streClassLabel, streIdProofLabel, streSchoolFieldLabel, streStateLabel } from "@/lib/stre";
 import { toast } from "@/lib/toast";
 import type { Paginated, Row } from "@/lib/types";
 import Icon from "@/components/Icon";
@@ -26,6 +26,8 @@ function Detail({ label, value }: { label: string; value: unknown }) {
 
 export default function StreRegistrationsPage() {
   const [exams, setExams] = useState<Row[]>([]);
+  const [examsError, setExamsError] = useState("");
+  const [examsLoading, setExamsLoading] = useState(true);
   const [exam, setExam] = useState("");
   const [status, setStatus] = useState("");
   const [paymentIssue, setPaymentIssue] = useState(false);
@@ -34,15 +36,30 @@ export default function StreRegistrationsPage() {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Paginated<Row> | null>(null);
   const [stats, setStats] = useState<Row | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [isStale, setIsStale] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [selected, setSelected] = useState<Row | null>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState("");
   const [paying, setPaying] = useState<Row | null>(null);
   const [payForm, setPayForm] = useState({ method: "cash", reference: "", issue_admit_card: true });
 
-  useEffect(() => {
-    api<Paginated<Row>>("/stre/admin/exams/?page_size=200").then((d) => { setExams(d.results); if (d.results[0]) setExam(d.results[0].id); }).catch(() => {});
+  const loadExams = useCallback(async () => {
+    setExamsLoading(true);
+    setExamsError("");
+    try {
+      const d = await api<Paginated<Row>>("/stre/admin/exams/?page_size=200", { silent: true });
+      setExams(d.results);
+      setExam((current) => current || d.results[0]?.id || "");
+    } catch (e) {
+      setExamsError(e instanceof ApiError ? e.message : "Could not load exams.");
+    } finally {
+      setExamsLoading(false);
+    }
   }, []);
+
+  useEffect(() => { void loadExams(); }, [loadExams]);
 
   const params = useCallback((extra: Record<string, string> = {}) => {
     const qs = new URLSearchParams(extra);
@@ -53,30 +70,42 @@ export default function StreRegistrationsPage() {
     return qs;
   }, [exam, status, query, paymentIssue]);
 
-  const lastTotal = useRef<number | null>(null);
+  const lastConfirmed = useRef<number | null>(null);
   const load = useCallback(async (quiet = false) => {
-    if (!quiet) setData(null);
+    if (!quiet) {
+      setData(null);
+      setLoadError("");
+    }
     try {
       const [list, st] = await Promise.all([
-        api<Paginated<Row>>(`/stre/admin/registrations/?${params({ page: String(page) })}`),
-        api<Row>(`/stre/admin/registrations/stats/?${params()}`),
+        api<Paginated<Row>>(`/stre/admin/registrations/?${params({ page: String(page) })}`, { silent: quiet }),
+        api<Row>(`/stre/admin/registrations/stats/?${params()}`, { silent: quiet }),
       ]);
-      // Background me naye paid registration aaye to batao
-      if (quiet && lastTotal.current !== null && typeof st.total === "number" && st.total > lastTotal.current) {
-        const n = st.total - lastTotal.current;
-        toast.success(`${n} new paid registration${n > 1 ? "s" : ""} — roll numbers assigned.`);
+      const confirmed = Number(st.login_eligible ?? 0);
+      if (quiet && lastConfirmed.current !== null && confirmed > lastConfirmed.current) {
+        const increase = confirmed - lastConfirmed.current;
+        toast.success(`Confirmed registrations increased by ${increase}.`);
       }
-      if (typeof st.total === "number") lastTotal.current = st.total;
+      lastConfirmed.current = confirmed;
       setData(list);
       setStats(st);
+      setLoadError("");
+      setIsStale(false);
+      setLastUpdated(new Date());
     } catch (e) {
-      if (quiet) return;
-      toast.error(e instanceof ApiError ? e.message : "Could not load registrations.");
-      setData({ count: 0, next: null, previous: null, results: [] });
+      const msg = e instanceof ApiError ? e.message : "Could not load registrations.";
+      if (quiet) {
+        setIsStale(true);
+        setLoadError(msg);
+        return;
+      }
+      toast.error(msg);
+      setLoadError(msg);
+      setIsStale(false);
     }
   }, [params, page]);
 
-  useEffect(() => { lastTotal.current = null; void load(); }, [load]);
+  useEffect(() => { lastConfirmed.current = null; void load(); }, [load]);
   // Har minute apne aap refresh (server har 2 minute PhonePe / Cashfree se payments khud confirm karta hai)
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -293,7 +322,7 @@ export default function StreRegistrationsPage() {
       <StreEmailCenter exam={exam} paidCount={by.paid ?? 0} onChanged={load} />
 
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-        {[["Confirmed", stats?.total ?? "—", ""], ["Unpaid (not confirmed)", by.payment_pending ?? 0, "payment_pending"], ["To verify", by.payment_submitted ?? 0, "payment_submitted"], ["Payment failed", stats?.payment_failed ?? 0, "__failed"], ["Paid", by.paid ?? 0, "paid"], ["Admit cards", by.admit_card_issued ?? 0, "admit_card_issued"], ["Collected", `₹${Number(stats?.collected ?? 0).toLocaleString("en-IN")}`, ""]].map(([label, value, key]) => (
+        {[["Confirmed", stats?.login_eligible ?? "—", ""], ["Unpaid (not confirmed)", by.payment_pending ?? 0, "payment_pending"], ["To verify", by.payment_submitted ?? 0, "payment_submitted"], ["Payment failed", stats?.payment_failed ?? 0, "__failed"], ["Paid", by.paid ?? 0, "paid"], ["Admit cards", by.admit_card_issued ?? 0, "admit_card_issued"], ["Collected", `₹${Number(stats?.collected ?? 0).toLocaleString("en-IN")}`, ""]].map(([label, value, key]) => (
           <button key={String(label)} type="button" disabled={!key} onClick={() => { setPage(1); if (key === "__failed") { setPaymentIssue((v) => !v); setStatus(""); } else { setPaymentIssue(false); setStatus(status === key ? "" : String(key)); } }} className={`rounded-2xl border bg-white p-3 text-left shadow-sm transition ${(key === "__failed" ? paymentIssue : key && status === key) ? "border-indigo-400 ring-2 ring-indigo-100" : "border-slate-200/80"} ${key ? "hover:border-indigo-200" : "cursor-default"}`}>
             <span className="block text-[11px] text-slate-500">{label}</span>
             <span className="mt-1 block text-xl font-semibold text-slate-900">{value}</span>
@@ -320,7 +349,21 @@ export default function StreRegistrationsPage() {
         <button className="btn-primary">Search</button>
       </form>
 
-      {exams.length === 0 && <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No exam has been created yet. Go to <b>Exams & Fees</b> to create the exam, set the fee and open registration.</p>}
+      {examsError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          <span>Could not load exams: {examsError}</span>
+          <button type="button" className="btn-ghost !py-1.5 text-xs" onClick={() => void loadExams()}>Retry exams</button>
+        </div>
+      )}
+
+      {loadError && (
+        <div role="alert" className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-sm ${isStale ? "border-amber-200 bg-amber-50 text-amber-900" : "border-red-200 bg-red-50 text-red-800"}`}>
+          <span>{isStale ? `Showing last loaded data (stale${lastUpdated ? `, updated ${lastUpdated.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}` : ""}) — refresh failed: ${loadError}` : `Could not load registrations: ${loadError}`}</span>
+          <button type="button" className="btn-ghost !py-1.5 text-xs" onClick={() => void load()}>Retry</button>
+        </div>
+      )}
+
+      {!examsLoading && !examsError && exams.length === 0 && <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No exam has been created yet. Go to <b>Exams & Fees</b> to create the exam, set the fee and open registration.</p>}
 
       <div className="hidden overflow-x-auto rounded-2xl border border-slate-200/80 bg-white shadow-sm md:block">
         <table className="w-full min-w-[880px] text-left text-sm">
@@ -328,7 +371,8 @@ export default function StreRegistrationsPage() {
             <tr><th className="px-4 py-3">Candidate</th><th className="px-4 py-3">Reg. / Roll no.</th><th className="px-4 py-3">Contact</th><th className="px-4 py-3">Subject</th><th className="px-4 py-3">Payment</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Actions</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-100 align-top">
-            {!data && <tr><td colSpan={7} className="px-4 py-6 text-slate-400"><Spinner className="mr-2" />Loading…</td></tr>}
+            {!data && !loadError && <tr><td colSpan={7} className="px-4 py-6 text-slate-400"><Spinner className="mr-2" />Loading…</td></tr>}
+            {!data && loadError && <tr><td colSpan={7} className="px-4 py-8 text-center text-red-700">Failed to load registrations. Use Retry above to try again.</td></tr>}
             {data?.results.length === 0 && <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-500">No registrations found.</td></tr>}
             {data?.results.map((r) => (
               <tr key={r.id} className="hover:bg-indigo-50/30">
@@ -337,7 +381,7 @@ export default function StreRegistrationsPage() {
                 <td className="px-4 py-3 text-xs"><span className="block break-all text-slate-700">{r.email}</span><span className="text-slate-500">{r.mobile}</span></td>
                 <td className="px-4 py-3 text-xs text-slate-700">{r.subject}</td>
                 <td className="px-4 py-3 text-xs"><span className="block font-semibold text-slate-800">₹{Number(r.amount).toLocaleString("en-IN")}</span><span className="font-mono text-slate-500">{r.payment_reference || r.razorpay_payment_id || r.payment_method || "—"}</span></td>
-                <td className="px-4 py-3"><span className={`status-pill status-pill--${STRE_STATUS_TONE[r.status] ?? "slate"}`}>{r.status_label}</span><span className="mt-1 block text-[11px] font-medium text-slate-500">{r.exam_mode === "online" ? "Online exam" : r.status === "payment_pending" ? "Offline · pay in cash" : "Offline exam"}</span></td>
+                <td className="px-4 py-3"><span className={`status-pill status-pill--${STRE_STATUS_TONE[r.status] ?? "slate"}`}>{r.status_label}</span><span className="mt-1 block text-[11px] font-medium text-slate-500">{r.exam_mode === "online" ? "Online exam" : "Offline exam"}</span></td>
                 <td className="px-4 py-3">{rowActions(r)}</td>
               </tr>
             ))}
@@ -346,7 +390,8 @@ export default function StreRegistrationsPage() {
       </div>
 
       <ul className="space-y-3 md:hidden">
-        {!data && <li className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-400"><Spinner className="mr-2" />Loading…</li>}
+        {!data && !loadError && <li className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-400"><Spinner className="mr-2" />Loading…</li>}
+        {!data && loadError && <li className="rounded-2xl border border-red-200 bg-red-50 p-4 text-center text-sm text-red-700">Failed to load registrations. Use Retry above to try again.</li>}
         {data?.results.length === 0 && <li className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">No registrations found.</li>}
         {data?.results.map((r) => (
           <li key={r.id} className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
@@ -429,7 +474,8 @@ export default function StreRegistrationsPage() {
               <Detail label="Mobile" value={selected.mobile} />
               <Detail label="Date of birth" value={selected.date_of_birth ? formatDate(String(selected.date_of_birth)) : ""} />
               <Detail label="Candidate portal login" value={selected.login_enabled ? "Enabled" : "Disabled"} />
-              <Detail label="Aadhaar" value={selected.aadhaar_number} />
+              <Detail label="Identity document type" value={streIdProofLabel(String(selected.id_proof_type ?? ""))} />
+              <Detail label="Identity document number" value={selected.id_proof_number || selected.aadhaar_number} />
               <Detail label="Roll no." value={selected.roll_no} />
               <Detail label="Subject interest" value={selected.subject_interest} />
               <Detail label="Hobbies & interests" value={selected.interests} />

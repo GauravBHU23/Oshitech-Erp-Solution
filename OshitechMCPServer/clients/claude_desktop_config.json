@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "oshitech-erp": {
+      "command": "node",
+      "args": [
+        "--import",
+        "tsx",
+        "E:/Oshitech-Erp-Solution-main/OshitechMCPServer/src/index.ts",
+        "--stdio"
+      ],
+      "cwd": "E:/Oshitech-Erp-Solution-main/OshitechMCPServer",
+      "env": {
+        "DJANGO_API_URL": "http://localhost:8000",
+        "FASTAPI_API_URL": "http://localhost:8001",
+        "OSHITECH_ACCESS_TOKEN": "REPLACE_WITH_YOUR_JWT_ACCESS_TOKEN",
+        "OSHITECH_CLIENT_HEADER": "mobile"
+      }
+    }
+  }
+}

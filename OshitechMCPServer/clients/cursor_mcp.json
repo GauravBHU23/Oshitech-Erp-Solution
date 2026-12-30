@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "oshitech-erp": {
+      "url": "http://127.0.0.1:8100/mcp",
+      "headers": {
+        "Authorization": "Bearer REPLACE_WITH_YOUR_JWT_ACCESS_TOKEN",
+        "X-MCP-API-Key": "OPTIONAL_IF_MCP_API_KEY_IS_SET"
+      }
+    }
+  }
+}

@@ -23,7 +23,7 @@ User = get_user_model()
 
 
 
-TEACHER_CLASS_LEVELS = ["Nursery", "LKG", "UKG", *[f"Class {n}" for n in range(1, 13)]]
+TEACHER_CLASS_LEVELS = ["Nursery", "LKG", "UKG", *[f"Class {n}" for n in range(1, 13)], "Graduation", "Postgraduation"]
 
 class UserSerializer(serializers.ModelSerializer):
     profile_photo = serializers.SerializerMethodField()

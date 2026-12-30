@@ -232,25 +232,21 @@ def build_registration(reg, exam, **_) -> tuple[str, list[str], str]:
         ("Fee", "Free" if reg.amount <= 0 else _rupees(reg.amount)),
         ("Status", reg.status_label()),
     ]
-    cash = not paid and reg.exam_mode != "online"
     intro = (
         "Your registration is confirmed."
         if paid else
-        f"Your registration is saved but NOT confirmed yet. Pay the fee of {_rupees(reg.amount)} in cash at the STRE exam cell and show your registration slip."
-        if cash else
-        f"Your registration is NOT confirmed yet. Pay the registration fee of {_rupees(reg.amount)} to confirm it."
+        f"Your registration is NOT confirmed yet. Pay the registration fee of {_rupees(reg.amount)} online to confirm it."
     )
     html = render(
         preheader=f"Registration {reg.registration_no} received" + ("" if paid else " — pay the fee to confirm"),
         title="You're registered for STRE!" if paid else "One step left — pay the fee to confirm",
         greeting=f"Dear {reg.full_name},", intro=intro,
         highlight_label="Registration number", highlight_value=reg.registration_no,
-        rows=rows, cta=("Check registration status" if paid else "Download registration slip" if cash else "Pay fee now", _status_link(reg)),
+        rows=rows, cta=("Check registration status" if paid else "Pay fee now", _status_link(reg)),
         note=["Your admit card is not ready yet. The exam cell will issue it and email it to you separately before the exam."] if paid
-        else ["Your roll number and admit card are issued after the exam cell receives your fee.", "Want to take the exam online instead? You can switch on your status page before the exam."] if cash
-        else ["Keep your registration number safe.", "Use your registration number and date of birth to check status anytime."],
+        else ["Your roll number and admit card are issued after your online payment is confirmed.", "Keep your registration number safe. Use your registration number and date of birth to check status anytime."],
     )
-    text = [f"Dear {reg.full_name},", intro, f"Registration number: {reg.registration_no}", f"Check status{'' if cash else ' / pay fee'}: {_status_link(reg)}"]
+    text = [f"Dear {reg.full_name},", intro, f"Registration number: {reg.registration_no}", f"Check status / pay fee: {_status_link(reg)}"]
     subject = (f"STRE registration confirmed — {reg.registration_no}" if paid else f"Complete your payment — STRE registration {reg.registration_no} is not confirmed yet")
     return subject, text, html
 

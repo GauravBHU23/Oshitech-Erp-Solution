@@ -202,23 +202,47 @@ const schoolData={
   fetchMyExamSchedule:[{exam:'e',subject:'math',max_marks:50,pass_marks:15}],
 };
 for(const file of ['teacher/TeacherAttendanceScreen','admin/AdminAttendanceScreen']){
-  test(file+' separates drafts by date and prevents invalid attendance',async()=>{
-    const h=harness(file,false,{...schoolData,markAttendance:{saved:1},markAttendanceForClassroom:{saved:1}});
+  test(file+' preserves saved attendance and remarks when editing another student',async()=>{
+    const roster=[...students,{...students[0],id:'other'}];
+    const h=harness(file,false,{
+      ...schoolData,fetchMyStudents:roster,fetchAllStudents:roster,
+      fetchClassAttendance:[
+        {student:'s',status:'absent',remarks:'Sick'},
+        {student:'other',status:'present',remarks:'Bus delay'},
+      ],
+      markAttendance:{saved:1},markAttendanceForClassroom:{saved:1},
+    });
     await h.render();
     chip(await h.render(),'Class A').onPress();
+    await h.render();
+    const tree=await h.render();
+    assert.equal(chip(tree,'absent').selected,true);
+    nodes(tree).filter(n=>n.props.label==='late')[1].props.onPress();
+    await press(h,await h.render(),'Save attendance');
+    const writes=h.calls.filter(c=>c.name.startsWith('markAttendance'));
+    assert.equal(writes.length,1);
+    assert.deepEqual(writes[0].args[0].entries,[{student:'other',status:'late',remarks:'Bus delay'}]);
+  });
+  test(file+' separates drafts by date and prevents invalid attendance',async()=>{
+    const h=harness(file,false,{...schoolData,fetchClassAttendance:[],markAttendance:{saved:1},markAttendanceForClassroom:{saved:1}});
+    await h.render();
+    chip(await h.render(),'Class A').onPress();
+    await h.render();
     let tree=await h.render();
     chip(tree,'absent').onPress();
     assert.equal(chip(await h.render(),'absent').selected,true);
     inputs(tree)[0].onChangeText('2026-02-29');
+    await h.render();
     tree=await press(h,await h.render(),'Save attendance');
-    assert.equal(chip(tree,'present').selected,true);
+    assert.equal(chip(tree,'absent').selected,false);
     assert.match(labelOf(tree),/valid attendance date/);
-    assert.equal(h.calls.length,2);
+    assert.equal(h.calls.some(c=>c.name.startsWith('markAttendance')),false);
     inputs(tree)[0].onChangeText('2024-02-29');
+    await h.render();
     chip(await h.render(),'late').onPress();
     tree=await press(h,await h.render(),'Save attendance');
     assert.match(labelOf(tree),/Saved attendance for 1/);
-    assert.deepEqual(h.calls.at(-1).args[0],{date:'2024-02-29',classroom:'c',entries:[{student:'s',status:'late'}]});
+    assert.deepEqual(h.calls.find(c=>c.name.startsWith('markAttendance')).args[0],{date:'2024-02-29',classroom:'c',entries:[{student:'s',status:'late'}]});
   });
 }
 for(const file of ['teacher/TeacherMarksEntryScreen','examcontroller/ExamControllerResultsScreen']){

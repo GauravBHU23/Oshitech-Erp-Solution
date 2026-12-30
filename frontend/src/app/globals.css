@@ -200,9 +200,10 @@ button:active:not(:disabled) { transform: translateY(0) scale(.97); transition-d
   .stre-form-field span { display: block; color: #7c3aed; font-size: 6.8pt; font-weight: bold; letter-spacing: 0.06em; text-transform: uppercase; }
   .stre-form-field b { display: block; min-height: 4mm; margin-top: 1.5mm; overflow-wrap: anywhere; word-break: break-word; font-weight: normal; color: #1c1917; font-size: 9pt; line-height: 1.2; }
   .stre-offline-form footer { display: flex; justify-content: flex-end; margin-top: 7mm; font-family: Arial, sans-serif; }
-  .stre-offline-form footer .stre-form-signature { position: relative; width: 72mm; height: 18mm; border-bottom: 1.5px solid #4338ca; }
-  .stre-offline-form footer .stre-form-signature img { position: absolute; left: 50%; bottom: 2mm; max-width: 60mm; max-height: 13mm; object-fit: contain; transform: translateX(-50%); }
-  .stre-offline-form footer span { display: block; margin-top: 1.5mm; text-align: center; color: #44403c; font-size: 7.5pt; font-weight: bold; letter-spacing: 0.03em; text-transform: uppercase; }
+  .stre-offline-form footer .stre-form-signature-block { width: 72mm; text-align: center; }
+  .stre-offline-form footer .stre-form-signature { display: flex; align-items: flex-end; justify-content: center; width: 72mm; height: 18mm; border-bottom: 1.5px solid #4338ca; padding-bottom: 1mm; }
+  .stre-offline-form footer .stre-form-signature img { display: block; max-width: 60mm; max-height: 15mm; width: auto; height: auto; object-fit: contain; }
+  .stre-offline-form footer .stre-form-signature-block span { display: block; margin-top: 1.5mm; text-align: center; color: #44403c; font-size: 7.5pt; font-weight: bold; letter-spacing: 0.03em; text-transform: uppercase; }
 }
 
 @media print {

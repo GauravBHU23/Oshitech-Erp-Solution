@@ -252,8 +252,14 @@ class EmailBuilderTests(unittest.TestCase):
     def test_build_registration_unpaid(self):
         from app.core.emails import build_registration
 
-        subject, text, html = build_registration(self._reg(StreRegistration.Status.PAYMENT_PENDING), self._exam())
+        reg = self._reg(StreRegistration.Status.PAYMENT_PENDING)
+        reg.exam_mode = "offline"
+        subject, text, html = build_registration(reg, self._exam())
         self.assertIn("not confirmed", subject.lower())
+        self.assertIn("pay fee now", html.lower())
+        self.assertIn("online", html.lower())
+        self.assertNotIn("in cash", html.lower())
+        self.assertIn("pay fee", "\n".join(text).lower())
 
     def test_build_payment(self):
         from app.core.emails import build_payment

@@ -137,6 +137,13 @@ EXAM_MODE_CHOICES = [
     ("online", "Online (through the website)"),
 ]
 
+ID_PROOF_CHOICES = [
+    ("school_id", "School ID Card"),
+    ("college_id", "College ID Card"),
+    ("aadhaar", "Aadhaar"),
+    ("government_id", "Other Government ID Card"),
+]
+
 
 class StreRegistration(models.Model):
     class Status(models.TextChoices):
@@ -173,6 +180,9 @@ class StreRegistration(models.Model):
     aim_of_life = models.TextField(max_length=1000)
     aadhaar_encrypted = models.TextField(blank=True)
     aadhaar_last4 = models.CharField(max_length=4, blank=True)
+    id_proof_type = models.CharField(max_length=20, choices=ID_PROOF_CHOICES, blank=True, default="")
+    id_proof_number_encrypted = models.TextField(blank=True, default="")
+    id_proof_number_last4 = models.CharField(max_length=4, blank=True, default="")
     photo = models.FileField(upload_to=photo_path)
     signature = models.FileField(upload_to=signature_path)
 

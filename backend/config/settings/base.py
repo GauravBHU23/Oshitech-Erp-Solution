@@ -2,8 +2,10 @@ import json
 import os
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -124,8 +126,12 @@ TEMPLATES = [
     }
 ]
 
+_database_url = env("DATABASE_URL", "").strip()
+if not _database_url.startswith(("postgres://", "postgresql://")):
+    raise ImproperlyConfigured("Set DATABASE_URL to a PostgreSQL URL in backend/.env or the environment.")
+
 DATABASES = {
-    "default": dj_database_url.config(
+    "default": dj_database_url.parse(
         # No PgBouncer in front of Postgres (max_connections=100, shared with
         # fast-backend/Celery) — each waitress worker thread holds its own persistent
         # connection while it's non-idle, so a long conn_max_age under real concurrency
@@ -133,7 +139,7 @@ DATABASES = {
         # idle thread pin a connection for 10 minutes; 60s still reuses it across a
         # burst of requests from the same thread but frees it back to Postgres quickly
         # once that thread goes idle.
-        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}", conn_max_age=60
+        _database_url, conn_max_age=60
     )
 }
 
@@ -297,7 +303,8 @@ RELEASE_VERSION = (env("RELEASE_VERSION", "local") or "local").strip()[:80]
 
 # ---------- Celery ----------
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", "redis://localhost:6379/0")
-if os.name == "nt" and CELERY_BROKER_URL.startswith(("redis://localhost:", "redis://127.0.0.1:")):
+_broker = urlsplit(CELERY_BROKER_URL)
+if os.name == "nt" and _broker.scheme == "redis" and _broker.hostname in ("localhost", "127.0.0.1", "::1"):
     CELERY_BROKER_TRANSPORT = "config.redis_compat:Transport"
 CELERY_RESULT_BACKEND = env("CELERY_RESULT_BACKEND", "redis://localhost:6379/1")
 CELERY_BEAT_SCHEDULE = {

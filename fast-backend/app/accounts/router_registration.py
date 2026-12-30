@@ -50,7 +50,7 @@ from app.students.models import Student
 from app.teachers.models import Teacher
 
 
-TEACHER_CLASS_LEVELS = ["Nursery", "LKG", "UKG", *[f"Class {n}" for n in range(1, 13)]]
+TEACHER_CLASS_LEVELS = ["Nursery", "LKG", "UKG", *[f"Class {n}" for n in range(1, 13)], "Graduation", "Postgraduation"]
 
 router = APIRouter(tags=["accounts-registration"])
 

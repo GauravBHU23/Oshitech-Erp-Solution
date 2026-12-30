@@ -20,7 +20,7 @@ type Portal = "student" | "teacher";
 type Option = { id: string; name: string; code?: string; city?: string };
 /** Common Indian school levels, always offered so a teacher never waits for the school to create courses. */
 /** Classes are the same at every school, so a teacher can pick these without waiting for the school to set anything up. */
-const TEACHER_CLASS_LEVELS = ["Nursery", "LKG", "UKG", ...Array.from({ length: 12 }, (_, index) => `Class ${index + 1}`)];
+const TEACHER_CLASS_LEVELS = ["Nursery", "LKG", "UKG", ...Array.from({ length: 12 }, (_, index) => `Class ${index + 1}`), "Graduation", "Postgraduation"];
 
 type Options = { school: { id?: string; name: string; code: string }; courses: Option[]; academic_years: Option[] };
 

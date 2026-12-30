@@ -6,12 +6,12 @@ import { imageErrorMessage, shrinkPhoto, shrinkSignature } from "@/lib/image";
 import { PHONE_HINT, cleanPhone, fieldErrors, isValidPhone, nameError } from "@/lib/validation";
 import type { Row } from "@/lib/types";
 import Spinner from "@/components/Spinner";
-import { STRE_CASTE_CATEGORIES, STRE_GENDERS, STRE_STATES, STRE_CLASS_LEVELS, streSchoolFieldLabel } from "@/lib/stre";
+import { STRE_CASTE_CATEGORIES, STRE_GENDERS, STRE_STATES, STRE_CLASS_LEVELS, STRE_ID_PROOF_TYPES, streSchoolFieldLabel } from "@/lib/stre";
 
 const LABELS: Record<string, string> = {
   first_name: "First Name", last_name: "Last Name", email: "Email", mobile: "Mobile", date_of_birth: "Date Of Birth", father_name: "Father's Name", gender: "Gender", caste_category: "Caste Category", state_code: "State", school_name: "School / College Name", class_level: "Qualification", address: "Address",
   subject: "Subject", subject_interest: "Subject Interest", interests: "Hobbies & Interests", aim_of_life: "Aim Of Life",
-  aadhaar_number: "Aadhaar Number", photo: "Photo", signature: "Signature", admin_note: "Admin Note", login_enabled: "Candidate Portal Login",
+  id_proof_type: "Identity document type", id_proof_number: "Identity document number", photo: "Photo", signature: "Signature", admin_note: "Admin Note", login_enabled: "Candidate Portal Login",
 };
 
 /** STRE admin: candidate ki galti theek karne ka form. */
@@ -19,7 +19,7 @@ export default function StreEditRegistration({ reg, onSaved, onCancel }: { reg: 
   const [v, setV] = useState<Record<string, string>>({
     first_name: reg.first_name ?? "", last_name: reg.last_name ?? "", email: reg.email ?? "", mobile: reg.mobile ?? "", date_of_birth: reg.date_of_birth ?? "",
     father_name: reg.father_name ?? "", gender: reg.gender ?? "", caste_category: reg.caste_category ?? "", state_code: reg.state_code ?? "", school_name: reg.school_name ?? "", class_level: reg.class_level ?? "", address: reg.address ?? "", subject: reg.subject ?? "", subject_interest: reg.subject_interest ?? "",
-    interests: (reg.interests ?? []).join(", "), aim_of_life: reg.aim_of_life ?? "", aadhaar_number: "", admin_note: reg.admin_note ?? "",
+    interests: (reg.interests ?? []).join(", "), aim_of_life: reg.aim_of_life ?? "", id_proof_type: reg.id_proof_type || (reg.aadhaar_last4 ? "aadhaar" : ""), id_proof_number: "", admin_note: reg.admin_note ?? "",
   });
   const [photo, setPhoto] = useState<File | null>(null);
   const [signature, setSignature] = useState<File | null>(null);
@@ -42,7 +42,9 @@ export default function StreEditRegistration({ reg, onSaved, onCancel }: { reg: 
     if (v.address.trim().length < 10) e.address = "Enter the full address.";
     if (!v.interests.split(",").some((i) => i.trim())) e.interests = "Enter at least one interest.";
     if (v.aim_of_life.trim().length < 5) e.aim_of_life = "Write a few words.";
-    if (v.aadhaar_number && !/^\d{12}$/.test(v.aadhaar_number)) e.aadhaar_number = "Aadhaar number must have exactly 12 digits.";
+    const currentProofType = String(reg.id_proof_type || (reg.aadhaar_last4 ? "aadhaar" : ""));
+    if (v.id_proof_number && v.id_proof_type === "aadhaar" && !/^\d{12}$/.test(v.id_proof_number)) e.id_proof_number = "Aadhaar number must have exactly 12 digits.";
+    if (v.id_proof_type !== currentProofType && !v.id_proof_number) e.id_proof_number = "Enter the new identity document number when changing its type.";
     if (v.date_of_birth && new Date(v.date_of_birth) >= new Date()) e.date_of_birth = "Date of birth must be in the past.";
     if (loginEnabled && !v.date_of_birth) e.date_of_birth = "Set the date of birth before enabling portal login (it is used as the password).";
     if (Object.keys(e).length) { setErrors(e); toast.error("Please correct the fields marked in red."); return; }
@@ -50,7 +52,8 @@ export default function StreEditRegistration({ reg, onSaved, onCancel }: { reg: 
     const form = new FormData();
     for (const k of ["first_name", "last_name", "email", "mobile", "father_name", "gender", "caste_category", "state_code", "class_level", "school_name", "address", "subject", "subject_interest", "aim_of_life", "admin_note"]) form.append(k, v[k].trim());
     v.interests.split(",").map((i) => i.trim()).filter(Boolean).forEach((i) => form.append("interests", i));
-    if (v.aadhaar_number) form.append("aadhaar_number", v.aadhaar_number);
+    if (v.id_proof_type !== currentProofType || v.id_proof_number) form.append("id_proof_type", v.id_proof_type);
+    if (v.id_proof_number) form.append("id_proof_number", v.id_proof_number.trim());
     if (v.date_of_birth) form.append("date_of_birth", v.date_of_birth);
     form.append("login_enabled", loginEnabled ? "true" : "false");
     if (photo) form.append("photo", photo);
@@ -142,10 +145,17 @@ export default function StreEditRegistration({ reg, onSaved, onCancel }: { reg: 
         {errors.aim_of_life && <span role="alert" className="field-error mt-1 block text-xs font-medium">{errors.aim_of_life}</span>}
       </label>
       <div className="grid gap-3 sm:grid-cols-3">
-        <label className={`block text-sm ${errors.aadhaar_number ? "has-error" : ""}`}>
-          <span className="mb-1 block font-medium text-slate-600">New Aadhaar</span>
-          <input className="input font-mono" inputMode="numeric" maxLength={12} placeholder={reg.aadhaar_last4 ? `Current ••••${reg.aadhaar_last4}` : "12 digits"} value={v.aadhaar_number} onChange={(e) => set("aadhaar_number", e.target.value.replace(/\D/g, "").slice(0, 12))} />
-          {errors.aadhaar_number ? <span role="alert" className="field-error mt-1 block text-xs font-medium">{errors.aadhaar_number}</span> : <span className="mt-1 block text-[11px] text-slate-400">Leave empty to keep</span>}
+        <label className="block text-sm">
+          <span className="mb-1 block font-medium text-slate-600">Identity document type</span>
+          <select className="input" value={v.id_proof_type} onChange={(e) => set("id_proof_type", e.target.value)}>
+            <option value="">Not provided</option>
+            {STRE_ID_PROOF_TYPES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>
+        <label className={`block text-sm ${errors.id_proof_number ? "has-error" : ""}`}>
+          <span className="mb-1 block font-medium text-slate-600">New identity document number</span>
+          <input className="input font-mono" inputMode={v.id_proof_type === "aadhaar" ? "numeric" : "text"} maxLength={v.id_proof_type === "aadhaar" ? 12 : 100} placeholder={reg.id_proof_number || reg.aadhaar_last4 ? `Current ••••${String(reg.id_proof_number || reg.aadhaar_last4).slice(-4)}` : "Enter ID number"} value={v.id_proof_number} onChange={(e) => set("id_proof_number", v.id_proof_type === "aadhaar" ? e.target.value.replace(/\D/g, "").slice(0, 12) : e.target.value)} />
+          {errors.id_proof_number ? <span role="alert" className="field-error mt-1 block text-xs font-medium">{errors.id_proof_number}</span> : <span className="mt-1 block text-[11px] text-slate-400">Leave empty to keep current document. Number stays encrypted.</span>}
         </label>
         <label className={`block text-sm ${errors.photo ? "has-error" : ""}`}>
           <span className="mb-1 block font-medium text-slate-600">New photo</span>

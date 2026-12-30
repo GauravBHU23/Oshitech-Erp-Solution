@@ -5,6 +5,7 @@ encoding, so a code issued by either backend can be verified by the other.
 """
 import hashlib
 import hmac
+from ipaddress import ip_address
 import re
 import secrets
 import time
@@ -86,7 +87,14 @@ def parse_user_agent(ua: str):
 
 def _client_ip(request: Request) -> str | None:
     cloudflare = (request.headers.get("cf-connecting-ip") or "").strip()
-    return cloudflare[:39] or get_client_ip(request, use_x_forwarded_for=False, num_proxies=None)
+    peer = get_client_ip(request, use_x_forwarded_for=False, num_proxies=None)
+    for address in (cloudflare, peer):
+        if address:
+            try:
+                return str(ip_address(address))
+            except ValueError:
+                continue
+    return None
 
 
 def describe_request(request: Request) -> dict:
@@ -172,7 +180,7 @@ def mask_email(email: str) -> str:
 async def _get_state(challenge_id: str):
     if not challenge_id:
         return None
-    value = _loads(await get_redis().get(_key(challenge_id)))
+    value = _loads(await get_redis().get(_key(challenge_id)), admin_otp=True)
     return value if isinstance(value, dict) else None
 
 
@@ -199,7 +207,7 @@ async def start_challenge(request: Request, user: User, settings: Settings) -> R
 def serialize_record(record: AdminLoginRecord | None):
     if record is None:
         return None
-    return {"id": str(record.id), "created_at": record.created_at.isoformat(), "ip_address": record.ip_address,
+    return {"id": str(record.id), "created_at": record.created_at.isoformat(), "ip_address": str(record.ip_address) if record.ip_address else None,
             "browser": record.browser, "os": record.os, "device": record.device, "city": record.city,
             "region": record.region, "country": record.country, "location": record.location}
 
