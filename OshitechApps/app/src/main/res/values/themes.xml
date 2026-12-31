@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.OshitechERP" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/surface_bg</item>
+    </style>
+
+    <style name="Theme.OshitechERP.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/oshitech_splash_logo</item>
+        <item name="postSplashScreenTheme">@style/Theme.OshitechERP</item>
+    </style>
+</resources>

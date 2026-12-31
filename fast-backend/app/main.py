@@ -258,3 +258,28 @@ async def ready() -> JSONResponse:
 @app.get("/api/version/")
 async def version(settings: Settings = Depends(get_settings)):
     return {"service": "oshitech-api", "release": settings.release_version.strip()[:80] or "local"}
+
+
+@app.get("/api/app-version/")
+async def app_version():
+    import os
+
+    def _int_env(name: str, default: int) -> int:
+        try:
+            return int(os.environ.get(name, str(default)).strip() or default)
+        except ValueError:
+            return default
+
+    apk_url = os.environ.get("ANDROID_APK_URL", "").strip()
+    if apk_url and not apk_url.startswith("https://"):
+        apk_url = ""
+    return {
+        "platform": "android",
+        "latest_version_code": _int_env("ANDROID_LATEST_VERSION_CODE", 1),
+        "latest_version_name": os.environ.get("ANDROID_LATEST_VERSION_NAME", "1.0.0").strip() or "1.0.0",
+        "min_version_code": _int_env("ANDROID_MIN_VERSION_CODE", 1),
+        "force_update": os.environ.get("ANDROID_FORCE_UPDATE", "false").strip().lower() in ("1", "true", "yes"),
+        "apk_url": apk_url,
+        "play_store_url": os.environ.get("ANDROID_PLAY_STORE_URL", "https://play.google.com/store/apps/details?id=in.oshitech.erp").strip(),
+        "release_notes": os.environ.get("ANDROID_RELEASE_NOTES", "").strip(),
+    }

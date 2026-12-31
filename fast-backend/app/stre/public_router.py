@@ -189,6 +189,7 @@ async def register(
     last_name: str = Form(...),
     email: str = Form(...),
     mobile: str = Form(...),
+    date_of_birth: str = Form(...),
     father_name: str = Form(...),
     gender: str = Form(...),
     caste_category: str = Form(...),
@@ -216,7 +217,8 @@ async def register(
 
     try:
         data = StreRegistrationCreate(
-            first_name=first_name, last_name=last_name, email=email, mobile=mobile, father_name=father_name,
+            first_name=first_name, last_name=last_name, email=email, mobile=mobile,
+            date_of_birth=date_of_birth, father_name=father_name,
             gender=gender, caste_category=caste_category, state_code=state_code, school_name=school_name,
             class_level=class_level, address=address, subject=subject, subject_interest=subject_interest,
             interests=interests, aim_of_life=aim_of_life, id_proof_type=id_proof_type,
@@ -252,7 +254,7 @@ async def register(
     reg = StreRegistration(
         id=uuid.uuid4(), exam_id=exam.id, slot_id=chosen_slot.id if chosen_slot else None,
         first_name=data.first_name, last_name=data.last_name, email=data.email, mobile=data.mobile,
-        father_name=data.father_name, gender=data.gender, caste_category=data.caste_category,
+        date_of_birth=data.date_of_birth, father_name=data.father_name, gender=data.gender, caste_category=data.caste_category,
         state_code=data.state_code, school_name=data.school_name, class_level=data.class_level,
         address=data.address, subject=data.subject, subject_interest=data.subject_interest,
         interests=data.interests, aim_of_life=data.aim_of_life, id_proof_type=data.id_proof_type,

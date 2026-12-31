@@ -313,6 +313,8 @@ class RefreshView(APIView):
     def post(self, request):
         enforce_csrf(request)
         token = request.COOKIES.get(settings.AUTH_COOKIE_REFRESH)
+        if not token and _is_mobile_client(request) and isinstance(request.data, dict):
+            token = request.data.get("refresh")
         if not token:
             return Response({"detail": "No refresh token."}, status=status.HTTP_401_UNAUTHORIZED)
         import time
@@ -374,6 +376,8 @@ class LogoutView(APIView):
     def post(self, request):
         enforce_csrf(request)
         token = request.COOKIES.get(settings.AUTH_COOKIE_REFRESH)
+        if not token and _is_mobile_client(request) and isinstance(request.data, dict):
+            token = request.data.get("refresh")
         if token:
             try:
                 refresh = RefreshToken(token)

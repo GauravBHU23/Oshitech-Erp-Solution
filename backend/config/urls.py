@@ -35,6 +35,30 @@ def version(_request):
     return JsonResponse({"service": "oshitech-api", "release": settings.RELEASE_VERSION})
 
 
+def app_version(_request):
+    import os
+
+    def _int_env(name, default):
+        try:
+            return int(os.environ.get(name, str(default)).strip() or default)
+        except ValueError:
+            return default
+
+    apk_url = os.environ.get("ANDROID_APK_URL", "").strip()
+    if apk_url and not apk_url.startswith("https://"):
+        apk_url = ""
+    return JsonResponse({
+        "platform": "android",
+        "latest_version_code": _int_env("ANDROID_LATEST_VERSION_CODE", 1),
+        "latest_version_name": os.environ.get("ANDROID_LATEST_VERSION_NAME", "1.0.0").strip() or "1.0.0",
+        "min_version_code": _int_env("ANDROID_MIN_VERSION_CODE", 1),
+        "force_update": os.environ.get("ANDROID_FORCE_UPDATE", "false").strip().lower() in ("1", "true", "yes"),
+        "apk_url": apk_url,
+        "play_store_url": os.environ.get("ANDROID_PLAY_STORE_URL", "https://play.google.com/store/apps/details?id=in.oshitech.erp").strip(),
+        "release_notes": os.environ.get("ANDROID_RELEASE_NOTES", "").strip(),
+    })
+
+
 @csrf_exempt
 def _redirect_duplicated_api_prefix(request, rest):
     """A mobile build shipped with API_BASE_URL already including /api/v1, which the
@@ -54,6 +78,7 @@ urlpatterns = [
     path("api/health/", health),
     path("api/ready/", readiness),
     path("api/version/", version),
+    path("api/app-version/", app_version),
     path("api/v1/auth/", include("apps.accounts.urls")),
     path("api/v1/", include("apps.schools.urls")),
     path("api/v1/academics/", include("apps.academics.urls")),
