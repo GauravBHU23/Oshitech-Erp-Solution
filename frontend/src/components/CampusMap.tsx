@@ -2,6 +2,7 @@ import Icon from "@/components/Icon";
 
 // Real, zoomable Google Map of the Oshitech office (AIC BHU, Banaras Hindu University).
 const OFFICE = "AIC BHU, Banaras Hindu University, Varanasi, Uttar Pradesh 221005";
+const MAP_SHARE_URL = "https://maps.app.goo.gl/TATdmDqPwkr191mu5";
 const query = encodeURIComponent(OFFICE);
 
 export default function CampusMap() {
@@ -21,8 +22,8 @@ export default function CampusMap() {
           <p className="mt-1 text-xs text-slate-600">5th Floor, AIC BHU, Varanasi, Uttar Pradesh 221005</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a href={`https://www.google.com/maps/search/?api=1&query=${query}`} target="_blank" rel="noreferrer" className="btn-ghost !px-4 !py-2.5 text-xs">Open in Maps</a>
-          <a href={`https://www.google.com/maps/dir/?api=1&destination=${query}`} target="_blank" rel="noreferrer" className="btn-primary !px-4 !py-2.5 text-xs">
+          <a href={MAP_SHARE_URL} target="_blank" rel="noopener noreferrer" className="btn-ghost !px-4 !py-2.5 text-xs">Open in Maps</a>
+          <a href={MAP_SHARE_URL} target="_blank" rel="noopener noreferrer" className="btn-primary !px-4 !py-2.5 text-xs">
             Get directions <Icon name="arrow" size={15} className="-rotate-45" />
           </a>
         </div>
