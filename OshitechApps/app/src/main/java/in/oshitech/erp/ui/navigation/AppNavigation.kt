@@ -52,6 +52,8 @@ fun OshitechNavApp(
                         onOpenRegister = { r -> nav.navigate("register/$r") },
                         onOpenStreRegister = { nav.navigate("public/stre-register") },
                         onOpenStreStatus = { nav.navigate("public/stre-status") },
+                        onOpenStreResult = { nav.navigate("public/stre-result") },
+                        onOpenStreVerifyCert = { nav.navigate("public/stre-verify-cert") },
                         onOpenStreHub = { nav.navigate("public/stre") },
                         onOpenStreCandidate = { nav.navigate("public/stre-candidate") },
                         onOpenVerifyId = { nav.navigate("public/verify-id") },
@@ -117,9 +119,19 @@ fun OshitechNavApp(
                         api = api,
                         darkTheme = darkTheme,
                         onOpenStreRegister = { nav.navigate("public/stre-register") },
+                        onOpenOnlineExam = { t -> nav.navigate("public/stre-exam/${encodeRoute(t)}") },
                         onOpenPaymentCheckout = { title, url ->
                             nav.navigate("pay-webview/${encodeRoute(title)}/${encodeRoute(url)}")
                         },
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+                composable("public/stre-exam/{token}", arguments = listOf(navArgument("token") { type = NavType.StringType })) { entry ->
+                    StreOnlineExamScreen(
+                        token = Uri.decode(entry.arguments?.getString("token").orEmpty()),
+                        api = api,
+                        darkTheme = darkTheme,
+                        onOpenFeedback = { t -> nav.navigate("public/stre-feedback/${encodeRoute(t)}") },
                         onBack = { nav.popBackStack() }
                     )
                 }
@@ -146,6 +158,24 @@ fun OshitechNavApp(
                         title = Uri.decode(entry.arguments?.getString("title").orEmpty()),
                         url = Uri.decode(entry.arguments?.getString("url").orEmpty()),
                         darkTheme = darkTheme,
+                        onPaymentReturn = { nav.popBackStack() },
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+                composable("public/stre-result") {
+                    StreResultScreen(api = api, darkTheme = darkTheme, onBack = { nav.popBackStack() })
+                }
+                composable("public/stre-verify-cert") {
+                    StreCertificateVerifyScreen(api = api, darkTheme = darkTheme, onBack = { nav.popBackStack() })
+                }
+                composable("public/stre-forgot") {
+                    StreForgotRegNoScreen(api = api, darkTheme = darkTheme, onBack = { nav.popBackStack() })
+                }
+                composable("public/stre-feedback/{token}", arguments = listOf(navArgument("token") { type = NavType.StringType })) { entry ->
+                    StreExamFeedbackScreen(
+                        token = Uri.decode(entry.arguments?.getString("token").orEmpty()),
+                        api = api,
+                        darkTheme = darkTheme,
                         onBack = { nav.popBackStack() }
                     )
                 }
@@ -153,6 +183,10 @@ fun OshitechNavApp(
                     StreCandidatePortalScreen(
                         api = api,
                         darkTheme = darkTheme,
+                        onForgotRegNo = { nav.navigate("public/stre-forgot") },
+                        onOpenOnlineExam = { t -> nav.navigate("public/stre-exam/${encodeRoute(t)}") },
+                        onOpenResult = { nav.navigate("public/stre-result") },
+                        onOpenFeedback = { t -> nav.navigate("public/stre-feedback/${encodeRoute(t)}") },
                         onBack = { nav.popBackStack() }
                     )
                 }
@@ -295,6 +329,7 @@ fun OshitechNavApp(
                 composable("stre/questions") { StreQuestionsScreen(api, darkTheme, { nav.popBackStack() }) }
                 composable("stre/payments") { StrePaymentsScreen(api, darkTheme, { nav.popBackStack() }) }
                 composable("stre/support") { StreAdminSupportScreen(api, darkTheme, { nav.popBackStack() }) }
+                composable("stre/feedback") { StreAdminFeedbackScreen(api, darkTheme, { nav.popBackStack() }) }
                 composable("stre/notices") { StreAdminNoticesScreen(api, darkTheme, { nav.popBackStack() }) }
             }
         }

@@ -29,6 +29,10 @@ import kotlinx.serialization.json.put
 fun StreCandidatePortalScreen(
     api: ApiClient,
     darkTheme: Boolean,
+    onForgotRegNo: () -> Unit = {},
+    onOpenOnlineExam: (String) -> Unit = {},
+    onOpenResult: () -> Unit = {},
+    onOpenFeedback: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -126,6 +130,9 @@ fun StreCandidatePortalScreen(
                         }
                     }
                 })
+                TextButton(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), onClick = onForgotRegNo) {
+                    Text("Forgot Registration Number?")
+                }
             }
         } else {
             val rollNo = me.str("roll_no", "Pending")
@@ -164,6 +171,27 @@ fun StreCandidatePortalScreen(
                         Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Print / Save Admit Card PDF")
+                    }
+                }
+                val accessToken = me.str("access_token")
+                if (accessToken.isNotBlank() && me.str("exam_mode") == "online" &&
+                    me.str("exam_session_status") !in listOf("submitted", "auto_submitted")
+                ) {
+                    Spacer(Modifier.height(10.dp))
+                    PrimaryButton("Start Online Exam", leadingIcon = Icons.Filled.Quiz, onClick = { onOpenOnlineExam(accessToken) })
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onOpenResult) {
+                    Icon(Icons.Filled.EmojiEvents, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Check Published Result")
+                }
+                if (accessToken.isNotBlank() && me.str("exam_session_status") in listOf("submitted", "auto_submitted")) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onOpenFeedback(accessToken) }) {
+                        Icon(Icons.Filled.RateReview, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Submit Exam Feedback")
                     }
                 }
             }

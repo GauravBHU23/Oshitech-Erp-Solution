@@ -40,6 +40,8 @@ class TokenStorage(private val context: Context) {
     private val accessKey = stringPreferencesKey("enc_access_token")
     private val refreshKey = stringPreferencesKey("enc_refresh_token")
     private val darkModeKey = booleanPreferencesKey("pref_dark_mode")
+    private val biometricLockKey = booleanPreferencesKey("pref_biometric_lock")
+    private val fcmTokenKey = stringPreferencesKey("pref_fcm_token")
     private val backendModeKey = stringPreferencesKey("pref_backend_mode")
     private val debugFastApiUrlKey = stringPreferencesKey("debug_fastapi_url")
     private val debugDjangoUrlKey = stringPreferencesKey("debug_django_url")
@@ -119,6 +121,24 @@ class TokenStorage(private val context: Context) {
 
     suspend fun setDarkMode(enabled: Boolean) {
         context.oshitechDataStore.edit { it[darkModeKey] = enabled }
+    }
+
+    val biometricLockFlow: Flow<Boolean> = context.oshitechDataStore.data.map { it[biometricLockKey] ?: false }
+
+    suspend fun isBiometricLockEnabled(): Boolean =
+        context.oshitechDataStore.data.first()[biometricLockKey] ?: false
+
+    suspend fun setBiometricLockEnabled(enabled: Boolean) {
+        context.oshitechDataStore.edit { it[biometricLockKey] = enabled }
+    }
+
+    suspend fun getFcmToken(): String? =
+        context.oshitechDataStore.data.first()[fcmTokenKey]?.takeIf { it.isNotBlank() }
+
+    suspend fun setFcmToken(token: String) {
+        context.oshitechDataStore.edit {
+            if (token.isBlank()) it.remove(fcmTokenKey) else it[fcmTokenKey] = token.trim()
+        }
     }
 
     val backendModeFlow: Flow<BackendMode> = context.oshitechDataStore.data.map {

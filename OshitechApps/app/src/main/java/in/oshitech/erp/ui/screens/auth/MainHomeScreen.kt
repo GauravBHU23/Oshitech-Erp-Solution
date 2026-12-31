@@ -70,6 +70,8 @@ fun MainTabbedHomeScreen(
     onOpenRegister: (String) -> Unit,
     onOpenStreRegister: () -> Unit,
     onOpenStreStatus: () -> Unit,
+    onOpenStreResult: () -> Unit,
+    onOpenStreVerifyCert: () -> Unit,
     onOpenStreHub: () -> Unit,
     onOpenStreCandidate: () -> Unit,
     onOpenVerifyId: () -> Unit,
@@ -296,6 +298,42 @@ fun MainTabbedHomeScreen(
                                     }
                                     Spacer(Modifier.height(2.dp))
                                     Text("Payment, admit card & PDF downloads.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    item {
+                        OshitechCard(onClick = onOpenStreResult, contentPadding = PaddingValues(18.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Box(
+                                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(BrandColors.PortalEmerald.copy(alpha = if (isDark) 0.24f else 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Filled.EmojiEvents, contentDescription = null, tint = BrandColors.PortalEmerald, modifier = Modifier.size(24.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Check Result", style = MaterialTheme.typography.titleMedium)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text("Scores, rank, percentile & objections.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    item {
+                        OshitechCard(onClick = onOpenStreVerifyCert, contentPadding = PaddingValues(18.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Box(
+                                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(BrandColors.PortalCyan.copy(alpha = if (isDark) 0.24f else 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Filled.Verified, contentDescription = null, tint = BrandColors.PortalCyan, modifier = Modifier.size(24.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Verify Certificate", style = MaterialTheme.typography.titleMedium)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text("Scan QR or enter certificate code.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }

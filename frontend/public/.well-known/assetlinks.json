@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "in.oshitech.erp",
+      "sha256_cert_fingerprints": [
+        "88:8C:BB:5D:7A:88:48:EC:65:84:46:4C:B6:89:57:D0:F2:F6:38:4A:12:9B:08:96:A2:02:4F:4A:62:1C:20:53"
+      ]
+    }
+  }
+]

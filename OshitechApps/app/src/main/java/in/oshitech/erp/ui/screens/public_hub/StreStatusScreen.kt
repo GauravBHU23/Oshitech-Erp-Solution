@@ -36,6 +36,7 @@ fun StreStatusScreen(
     api: ApiClient,
     darkTheme: Boolean,
     onOpenStreRegister: () -> Unit,
+    onOpenOnlineExam: (String) -> Unit = {},
     onOpenPaymentCheckout: (title: String, url: String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -328,12 +329,23 @@ fun StreStatusScreen(
             // Downloads card
             if (status != "cancelled" && accessToken.isNotBlank()) {
                 OshitechCard {
-                    SectionLabel("Downloads")
-                    PrimaryButton(
-                        text = "Download Registration PDF",
-                        leadingIcon = Icons.Filled.PictureAsPdf,
+                    SectionLabel("Exam & Downloads")
+                    if (isConfirmed && examMode == "online") {
+                        PrimaryButton(
+                            text = "Start Online Exam",
+                            leadingIcon = Icons.Filled.Quiz,
+                            onClick = { onOpenOnlineExam(accessToken) }
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
                         onClick = { openStrePdf("/api/v1/stre/registration/download/", accessToken) }
-                    )
+                    ) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Download Registration PDF")
+                    }
                     if (status == "admit_card_issued") {
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(

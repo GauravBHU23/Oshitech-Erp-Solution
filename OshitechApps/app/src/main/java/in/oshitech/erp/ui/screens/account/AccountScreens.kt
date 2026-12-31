@@ -168,6 +168,9 @@ fun ProfileScreen(
         }
 
         OshitechCard {
+            val bioEnabled by api.tokenStorage.biometricLockFlow.collectAsState(initial = false)
+            val bioAvailable = remember { `in`.oshitech.erp.core.util.BiometricHelper.canAuthenticate(context) }
+
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (darkTheme) Icons.Filled.DarkMode else Icons.Filled.LightMode, contentDescription = null)
@@ -175,6 +178,25 @@ fun ProfileScreen(
                     Text("Dark Mode", style = MaterialTheme.typography.titleSmall)
                 }
                 Switch(checked = darkTheme, onCheckedChange = { onToggleTheme() })
+            }
+            if (bioAvailable) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Fingerprint, contentDescription = null)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Fingerprint / PIN App Lock", style = MaterialTheme.typography.titleSmall)
+                    }
+                    Switch(
+                        checked = bioEnabled,
+                        onCheckedChange = { checked ->
+                            scope.launch {
+                                api.tokenStorage.setBiometricLockEnabled(checked)
+                                message = if (checked) "App lock enabled." else "App lock disabled."
+                            }
+                        }
+                    )
+                }
             }
             HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
             TextButton(onClick = {

@@ -209,3 +209,40 @@ fun StrePaymentsScreen(api: ApiClient, darkTheme: Boolean, onBack: () -> Unit) {
         }
     }
 }
+
+/** STRE Admin Candidate Feedback Viewer (/api/v1/stre/admin/feedback/). */
+@Composable
+fun StreAdminFeedbackScreen(api: ApiClient, darkTheme: Boolean, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val state = rememberAsyncData { api.getAllPages("/api/v1/stre/admin/feedback/?page_size=100") }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    DataScreenScaffold("Candidate Feedback", "Ratings & comments from candidates", onBack, darkTheme, state.loading, state.refreshing, state.error, state.reload) {
+        msg?.let { SuccessBanner(it) }
+        err?.let { ErrorBanner(it) }
+        val list = state.data.orEmpty()
+        if (list.isEmpty()) EmptyState("No exam feedback submitted yet.", Icons.Filled.RateReview)
+        list.forEach { fb ->
+            OshitechCard {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(fb.str("full_name").ifBlank { fb.str("registration_no", "Candidate") }, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    StatusPill("${fb.int("rating")}/5 ★", StatusTone.WARNING)
+                }
+                InfoRow("Design Rating", "${fb.int("design_rating")}/5 ★")
+                if (fb.str("roll_no").isNotBlank()) InfoRow("Roll No", fb.str("roll_no"))
+                if (fb.str("comment").isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(fb.str("comment"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = {
+                    scope.launch {
+                        runCatching { api.delete("/api/v1/stre/admin/feedback/${fb.str("id")}/") }
+                            .onSuccess { msg = "Feedback deleted."; state.reload() }
+                            .onFailure { err = it.message }
+                    }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            }
+        }
+    }
+}

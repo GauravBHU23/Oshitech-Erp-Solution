@@ -88,6 +88,13 @@ class ApiClient(val tokenStorage: TokenStorage) {
     var lastServedBy: String = "Django"
         private set
 
+    @Volatile
+    var offlineCache: `in`.oshitech.erp.core.util.OfflineCache? = null
+
+    @Volatile
+    var lastResponseFromCache: Boolean = false
+        private set
+
     /** Currently preferred base URL for image loading & WebView origins. */
     val baseUrl: String
         get() = when (backendMode) {
@@ -500,8 +507,22 @@ class ApiClient(val tokenStorage: TokenStorage) {
     }
 
     suspend fun getJson(path: String, authenticated: Boolean = true): JsonElement {
-        val raw = requestRaw(path, "GET", authenticated = authenticated)
-        return if (raw.isBlank()) JsonNull else json.parseToJsonElement(raw)
+        return try {
+            val raw = requestRaw(path, "GET", authenticated = authenticated)
+            lastResponseFromCache = false
+            if (raw.isNotBlank() && !path.contains("captcha", ignoreCase = true) && !path.contains("health", ignoreCase = true)) {
+                offlineCache?.put("${if (authenticated) "auth" else "pub"}:$path", raw)
+            }
+            if (raw.isBlank()) JsonNull else json.parseToJsonElement(raw)
+        } catch (e: IOException) {
+            val cached = offlineCache?.get("${if (authenticated) "auth" else "pub"}:$path")
+            if (cached != null) {
+                lastResponseFromCache = true
+                json.parseToJsonElement(cached)
+            } else {
+                throw e
+            }
+        }
     }
 
     suspend fun getObject(path: String, authenticated: Boolean = true): JsonObject =

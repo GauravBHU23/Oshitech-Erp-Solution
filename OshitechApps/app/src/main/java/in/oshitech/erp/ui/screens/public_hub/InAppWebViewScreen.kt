@@ -23,10 +23,12 @@ fun InAppWebViewScreen(
     title: String,
     url: String,
     darkTheme: Boolean,
+    onPaymentReturn: ((String) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     var progress by remember { mutableIntStateOf(0) }
     var currentUrl by remember { mutableStateOf(url) }
+    var returnHandled by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         GradientHeroHeader(
@@ -53,7 +55,16 @@ fun InAppWebViewScreen(
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, loadedUrl: String?) {
-                            if (loadedUrl != null) currentUrl = loadedUrl
+                            if (loadedUrl != null) {
+                                currentUrl = loadedUrl
+                                if (!returnHandled && onPaymentReturn != null &&
+                                    loadedUrl.contains("oshitech.in/stre/status") &&
+                                    (loadedUrl.contains("order=") || loadedUrl.contains("cf_order="))
+                                ) {
+                                    returnHandled = true
+                                    onPaymentReturn(loadedUrl)
+                                }
+                            }
                         }
                     }
                     webChromeClient = object : WebChromeClient() {

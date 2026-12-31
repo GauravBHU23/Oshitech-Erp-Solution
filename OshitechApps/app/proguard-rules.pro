@@ -26,6 +26,9 @@
 # Preserve BuildConfig
 -keep class in.oshitech.erp.BuildConfig { *; }
 
+# Preserve Firebase Messaging service
+-keep class in.oshitech.erp.core.notifications.OshitechFirebaseMessagingService { *; }
+
 # Preserve source line numbers for Play Console crash symbolication
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

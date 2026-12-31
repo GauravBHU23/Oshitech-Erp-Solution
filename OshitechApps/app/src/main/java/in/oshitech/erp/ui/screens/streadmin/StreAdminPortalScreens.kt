@@ -83,6 +83,7 @@ fun StreAdminHomeScreen(
                         Triple("stre/questions", "Question Bank", Icons.Filled.Quiz),
                         Triple("stre/payments", "Payments & Emails", Icons.Filled.SyncAlt),
                         Triple("stre/support", "Support Tickets", Icons.Filled.SupportAgent),
+                        Triple("stre/feedback", "Feedback", Icons.Filled.RateReview),
                         Triple("stre/notices", "STRE Notices", Icons.Filled.Campaign),
                     ).mapIndexed { idx, item -> idx to item }
                 ) { (idx, entry), mod ->

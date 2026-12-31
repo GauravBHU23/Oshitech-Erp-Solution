@@ -4,7 +4,9 @@ import `in`.oshitech.erp.core.auth.BackendMode
 import `in`.oshitech.erp.core.auth.Portals
 import `in`.oshitech.erp.core.util.AppUpdateChecker
 import `in`.oshitech.erp.core.util.FormatUtils
+import `in`.oshitech.erp.core.util.OfflineCache
 import `in`.oshitech.erp.core.util.PrintHelper
+import java.io.File
 import `in`.oshitech.erp.ui.screens.public_hub.parsePublicNoticesBoard
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -159,5 +161,20 @@ class OshitechUnitTest {
         assertEquals("Diwali Holiday", items[4].title)
         assertEquals("holiday", items[4].category)
         assertEquals("ABC School", items[4].school)
+    }
+
+    @Test
+    fun offlineCacheAndTimerWorkCorrectly() {
+        assertEquals("05:09", OfflineCache.formatTimer(309))
+        assertEquals("01:02:03", OfflineCache.formatTimer(3723))
+        assertEquals("00:00", OfflineCache.formatTimer(-5))
+
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "oshitech_cache_test_${System.nanoTime()}")
+        val cache = OfflineCache(tempDir)
+        cache.put("pub:/api/v1/public-notices/", "{\"notices\":[]}")
+        assertEquals("{\"notices\":[]}", cache.get("pub:/api/v1/public-notices/"))
+        cache.clear()
+        assertEquals(null, cache.get("pub:/api/v1/public-notices/"))
+        tempDir.deleteRecursively()
     }
 }

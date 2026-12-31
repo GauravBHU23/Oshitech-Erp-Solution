@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "703332690724",
+    "project_id": "oshitech-erp",
+    "storage_bucket": "oshitech-erp.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:703332690724:android:f3f36f7072da58576361b1",
+        "android_client_info": {
+          "package_name": "in.oshitech.erp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDiAfGRxr2kWhcD7Eh0EDlOmsfxmldnL5w"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:703332690724:android:9309a093c3cbe48e6361b1",
+        "android_client_info": {
+          "package_name": "in.oshitech.erp.debug"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDiAfGRxr2kWhcD7Eh0EDlOmsfxmldnL5w"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

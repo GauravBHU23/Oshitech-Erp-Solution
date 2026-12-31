@@ -7,9 +7,14 @@ import coil.decode.SvgDecoder
 import `in`.oshitech.erp.core.auth.AuthRepository
 import `in`.oshitech.erp.core.auth.TokenStorage
 import `in`.oshitech.erp.core.network.ApiClient
+import `in`.oshitech.erp.core.notifications.OshitechFirebaseMessagingService
+import `in`.oshitech.erp.core.util.OfflineCache
+import java.io.File
 
 class OshitechApp : Application(), ImageLoaderFactory {
     lateinit var tokenStorage: TokenStorage
+        private set
+    lateinit var offlineCache: OfflineCache
         private set
     lateinit var apiClient: ApiClient
         private set
@@ -19,8 +24,12 @@ class OshitechApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         tokenStorage = TokenStorage(this)
-        apiClient = ApiClient(tokenStorage)
+        offlineCache = OfflineCache(File(filesDir, "offline_cache"))
+        apiClient = ApiClient(tokenStorage).apply {
+            offlineCache = this@OshitechApp.offlineCache
+        }
         authRepository = AuthRepository(apiClient, tokenStorage)
+        OshitechFirebaseMessagingService.init(this, tokenStorage)
     }
 
     override fun newImageLoader(): ImageLoader {
