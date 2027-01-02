@@ -6,6 +6,16 @@ import { after, before, test } from "node:test";
 import { sessionManager } from "../src/auth/sessionManager.ts";
 import { runWithAuthContext } from "../src/auth/tokenContext.ts";
 import { applySecurityHeaders, createRateLimiter } from "../src/security/middleware.ts";
+import { redactSensitiveData } from "../src/security/redact.ts";
+import { isActionAllowedForRole } from "../src/security/rolePermissions.ts";
+import {
+  checkLoginLockout,
+  clearFailedLogin,
+  createWebSession,
+  destroyWebSession,
+  getActiveWebSession,
+  recordFailedLogin,
+} from "../src/auth/webSessionStore.ts";
 import { DjangoApiService } from "../src/services/djangoService.ts";
 import { FastApiService } from "../src/services/fastapiService.ts";
 import { createOshitechMcpServer } from "../src/server.ts";
@@ -263,6 +273,124 @@ test("Security hardening: disabled shared session blocks cross-user caching and 
   limiter(makeReq(), makeRes(), () => { passed += 1; });
   assert.equal(passed, 2);
   assert.deepEqual(statuses, [429]);
+});
+
+test("WebSessionStore enforces opaque sessions, lockout after 5 failed logins, and clean logout destruction", () => {
+  const s = createWebSession({
+    user: { id: "u1", email: "user@oshitech.in", first_name: "Test", last_name: "User", role: "school_admin", school: "s1" },
+    accessToken: "secret-jwt-never-sent-to-browser",
+    refreshToken: "secret-refresh-never-sent-to-browser",
+  });
+  assert.ok(s.sid.length >= 32);
+  assert.equal(getActiveWebSession(s.sid)?.user.email, "user@oshitech.in");
+  destroyWebSession(s.sid);
+  assert.equal(getActiveWebSession(s.sid), null);
+
+  const lockKey = "127.0.0.1:brute@oshitech.in";
+  clearFailedLogin(lockKey);
+  for (let i = 0; i < 4; i += 1) {
+    recordFailedLogin(lockKey);
+    assert.equal(checkLoginLockout(lockKey), false);
+  }
+  recordFailedLogin(lockKey);
+  assert.equal(checkLoginLockout(lockKey), true);
+  clearFailedLogin(lockKey);
+  assert.equal(checkLoginLockout(lockKey), false);
+});
+
+test("Sensitive payload redaction hashes secrets, tokens, Aadhaar, and inline JWTs deterministically", () => {
+  const sample = {
+    name: "Aarav Kumar",
+    class_level: "10",
+    password: "SuperSecretPassword123!",
+    aadhaar_no: "123456789012",
+    nested: {
+      api_key: "sk-live-secret-key",
+      tokens: { access: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature12345" },
+      note: "Authorization failed for Bearer my-secret-token-value-12345",
+      amount: 5000,
+    },
+    list: [{ totp_secret: "JBSWY3DPEHPK3PXP", status: "active" }],
+  };
+
+  const strict = redactSensitiveData(sample, { strictUi: true }) as Record<string, unknown>;
+  assert.equal(strict.name, "Aarav Kumar");
+  assert.equal(strict.class_level, "10");
+  assert.match(String(strict.password), /^\[sha256:[0-9a-f]{12}\]$/);
+  assert.match(String(strict.aadhaar_no), /^\[sha256:[0-9a-f]{12}\]$/);
+
+  const nested = strict.nested as Record<string, unknown>;
+  assert.match(String(nested.api_key), /^\[sha256:[0-9a-f]{12}\]$/);
+  assert.match(String(nested.tokens), /^\[sha256:[0-9a-f]{12}\]$/);
+  assert.equal(nested.amount, 5000);
+  assert.ok(!String(nested.note).includes("my-secret-token-value-12345"));
+  assert.match(String(nested.note), /Bearer \[sha256:[0-9a-f]{12}\]/);
+
+  const list = strict.list as Array<Record<string, unknown>>;
+  assert.match(String(list[0]!.totp_secret), /^\[sha256:[0-9a-f]{12}\]$/);
+  assert.equal(list[0]!.status, "active");
+
+  // Deterministic hash across calls
+  const strict2 = redactSensitiveData(sample, { strictUi: true }) as Record<string, unknown>;
+  assert.equal(strict2.password, strict.password);
+});
+
+test("Role-based action filtering hides internal plumbing and unauthorized modules per role", () => {
+  // Internal plumbing hidden from ALL roles
+  for (const role of ["super_admin", "school_admin", "stre_admin", "teacher", "student"]) {
+    assert.equal(isActionAllowedForRole(role, "get_login_csrf"), false);
+    assert.equal(isActionAllowedForRole(role, "set_session_tokens"), false);
+  }
+
+  // STRE Admin sees ALL essential read-only STRE + own account actions
+  assert.equal(isActionAllowedForRole("stre_admin", "get_stre_dashboard_analytics"), true);
+  assert.equal(isActionAllowedForRole("stre_admin", "get_stre_exam_attendance"), true);
+  assert.equal(isActionAllowedForRole("stre_admin", "list_stre_registrations"), true);
+  assert.equal(isActionAllowedForRole("stre_admin", "get_stre_exam_payments"), true);
+  assert.equal(isActionAllowedForRole("stre_admin", "list_stre_exam_slots"), true);
+  assert.equal(isActionAllowedForRole("stre_admin", "list_stre_questions"), true);
+  assert.equal(isActionAllowedForRole("stre_admin", "list_stre_feedback"), true);
+  assert.equal(isActionAllowedForRole("stre_admin", "list_stre_email_logs"), true);
+  assert.equal(isActionAllowedForRole("stre_admin", "get_stre_support_counts"), false);
+  assert.equal(isActionAllowedForRole("stre_admin", "export_stre_registrations_report"), false);
+  assert.equal(isActionAllowedForRole("stre_admin", "create_stre_notice"), false);
+  assert.equal(isActionAllowedForRole("stre_admin", "update_profile"), false);
+  assert.equal(isActionAllowedForRole("stre_admin", "search_students"), false);
+  assert.equal(isActionAllowedForRole("stre_admin", "list_fee_invoices"), false);
+  assert.equal(isActionAllowedForRole("stre_admin", "list_security_alerts"), false);
+
+  // School Admin sees ONLY essential school views (no STRE, security alerts, non-essential clutter, or writes)
+  assert.equal(isActionAllowedForRole("school_admin", "search_students"), true);
+  assert.equal(isActionAllowedForRole("school_admin", "list_fee_invoices"), true);
+  assert.equal(isActionAllowedForRole("school_admin", "list_library_books"), false);
+  assert.equal(isActionAllowedForRole("school_admin", "list_payroll_runs"), false);
+  assert.equal(isActionAllowedForRole("school_admin", "delete_notice"), false);
+  assert.equal(isActionAllowedForRole("school_admin", "get_stre_dashboard_analytics"), false);
+  assert.equal(isActionAllowedForRole("school_admin", "get_stre_exam_attendance"), false);
+  assert.equal(isActionAllowedForRole("school_admin", "get_stre_exam_payments"), false);
+  assert.equal(isActionAllowedForRole("school_admin", "list_security_alerts"), false);
+
+  // Accountant only sees fee modules + notifications + own account (matching backend FEE_STAFF)
+  assert.equal(isActionAllowedForRole("accountant", "list_fee_invoices"), true);
+  assert.equal(isActionAllowedForRole("accountant", "list_fee_structures"), true);
+  assert.equal(isActionAllowedForRole("accountant", "search_students"), false);
+  assert.equal(isActionAllowedForRole("accountant", "list_payroll_runs"), false);
+
+  // Parent does not get ALL_SCHOOL_ROLES-only notices endpoint
+  assert.equal(isActionAllowedForRole("parent", "get_parent_portal"), true);
+  assert.equal(isActionAllowedForRole("parent", "list_exam_results"), true);
+  assert.equal(isActionAllowedForRole("parent", "list_notices"), false);
+
+  // Student cannot manage users or fees
+  assert.equal(isActionAllowedForRole("student", "list_attendance"), true);
+  assert.equal(isActionAllowedForRole("student", "list_users"), false);
+  assert.equal(isActionAllowedForRole("student", "record_fee_payment"), false);
+
+  // Super Admin can view both school and STRE and security actions (read-only)
+  assert.equal(isActionAllowedForRole("super_admin", "list_security_alerts"), true);
+  assert.equal(isActionAllowedForRole("super_admin", "get_stre_dashboard_analytics"), true);
+  assert.equal(isActionAllowedForRole("super_admin", "search_students"), true);
+  assert.equal(isActionAllowedForRole("super_admin", "delete_notice"), false);
 });
 
 test("MCP server registers exact 1:1 parity for ALL core + extended tools across Django and FastAPI", async () => {

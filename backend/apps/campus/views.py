@@ -639,6 +639,65 @@ class FeePaymentViewSet(TenantModelViewSet):
             raise ValidationError("A receipt with an adjustment cannot be deleted.")
         super().perform_destroy(instance)
 
+    @action(detail=True, methods=["get"], url_path="receipt-pdf")
+    def receipt_pdf(self, request, pk=None):
+        from django.http import HttpResponse
+        from .fee_receipt_layout import render_fee_receipt_pdf
+
+        payment = self.get_object()
+        invoice = payment.invoice
+        school = payment.school
+        student = invoice.student
+        student_user = student.user
+        adjustments = list(payment.adjustments.all())
+        kind_labels = {
+            "cashfree_refund": "Cashfree refund",
+            "offline_refund": "Refund recorded by school",
+            "correction": "Payment correction",
+        }
+        adj_total = sum((a.amount for a in adjustments), 0)
+        received_by_name = ""
+        if payment.received_by:
+            received_by_name = payment.received_by.get_full_name() or payment.received_by.email
+        pdf_bytes = render_fee_receipt_pdf({
+            "receipt_no": payment.receipt_no,
+            "paid_on": payment.paid_on.isoformat() if payment.paid_on else "-",
+            "invoice_no": invoice.invoice_no,
+            "invoice_title": invoice.title,
+            "invoice_amount": invoice.amount,
+            "invoice_discount": invoice.discount,
+            "invoice_fine": invoice.fine,
+            "invoice_balance": invoice.balance,
+            "mode": payment.mode,
+            "reference": payment.reference,
+            "amount": payment.amount,
+            "adjustment_total": adj_total,
+            "adjustments": [
+                {
+                    "label": kind_labels.get(a.kind, a.kind),
+                    "amount": a.amount,
+                    "effective_date": a.effective_date.isoformat() if a.effective_date else "",
+                    "reference": a.reference,
+                }
+                for a in adjustments
+            ],
+            "student_name": student_user.get_full_name() or student_user.email,
+            "admission_no": student.admission_no,
+            "class_level": student.class_level,
+            "received_by_name": received_by_name,
+            "school_name": school.name,
+            "school_address": school.address,
+            "school_city": school.city,
+            "school_state": school.state,
+            "school_pincode": school.pincode,
+            "school_phone": school.phone,
+        })
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="Fee-Receipt-{payment.receipt_no}.pdf"'
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
     @action(detail=True, methods=["post"], url_path="record-adjustment")
     def record_adjustment(self, request, pk=None):
         payment = self.get_object()

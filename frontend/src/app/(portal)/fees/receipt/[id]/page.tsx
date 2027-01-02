@@ -54,7 +54,10 @@ export default function ReceiptPage() {
     <div className="admit-card-page space-y-5">
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <Link href={user?.role === "parent" ? "/parent-dashboard" : "/fees"} className="btn-ghost"><Icon name="arrow" size={15} className="mr-2 rotate-180" />{user?.role === "parent" ? "Back to family overview" : "Back to fees"}</Link>
-        <button className="btn-primary" onClick={() => window.print()}><Icon name="printer" size={16} className="mr-2" />Print / Save PDF</button>
+        <div className="flex flex-wrap gap-2">
+          <a href={`/api/v1/fee-payments/${id}/receipt-pdf/`} className="btn-primary"><Icon name="download" size={16} className="mr-2" />Download Receipt PDF</a>
+          <button className="btn-ghost" onClick={() => window.print()}><Icon name="printer" size={16} className="mr-2" />Print</button>
+        </div>
       </div>
       <article className="admit-paper print-card mx-auto w-full max-w-[190mm] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-900/10 print:!min-h-0">
         <header className="admit-card-header border-b-4 border-emerald-500 bg-slate-900 px-6 py-5 text-white">

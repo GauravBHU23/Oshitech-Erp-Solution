@@ -771,6 +771,35 @@ async def export_registrations(
 ONLINE_PAYMENT_METHODS = ("phonepe", "cashfree", "razorpay")
 
 
+@router.get("/registrations/{reg_id}/receipt/")
+async def registration_receipt_pdf(
+    reg_id: uuid.UUID,
+    current: AuthenticatedUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    from fastapi.responses import Response as RawResponse
+    from app.config import get_settings
+    from app.stre.pdf import create_payment_receipt_pdf
+
+    _require_admin(current)
+    reg = (await db.execute(select(StreRegistration).where(StreRegistration.id == reg_id))).scalar_one_or_none()
+    if reg is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "Not found.")
+    if reg.status not in (StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED):
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "Payment has not been confirmed yet. Receipt is available after payment.")
+    exam = (await db.execute(select(StreExam).where(StreExam.id == reg.exam_id))).scalar_one()
+    pdf_bytes = create_payment_receipt_pdf(reg, exam, get_settings().site_url)
+    return RawResponse(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="STRE-Fee-Receipt-{reg.registration_no}.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.get("/registrations/payments/")
 async def payment_ledger(
     exam: uuid.UUID | None = None, method: str = "", mode: str = "", q: str = "", export: str = "",

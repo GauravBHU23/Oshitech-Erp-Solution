@@ -33,6 +33,7 @@ urlpatterns = [
     path("admit-card/download/", views.AdmitCardDownloadView.as_view()),
     path("admit-card/", views.AdmitCardView.as_view()),
     path("registration/download/", views.RegistrationDownloadView.as_view()),
+    path("receipt/download/", views.ReceiptDownloadView.as_view()),
     path("question-paper/download/", views.QuestionPaperDownloadView.as_view()),
     path("files/<str:token>/<str:kind>/", views.CandidateFileView.as_view()),
     path("verify/<str:roll_no>/", views.VerifyRollView.as_view()),

@@ -31,8 +31,9 @@ class StatusDataTests(unittest.IsolatedAsyncioTestCase):
     async def test_status_includes_candidate_name_and_date_of_birth(self):
         registration = SimpleNamespace(
             status="payment_pending", status_label=lambda: "Payment pending", access_token="token",
-            registration_no="STRE2027-000123", full_name="Riya Verma", date_of_birth=date(2010, 8, 15),
-            amount=200, payment_reference="", payment_attempts=0, last_payment_status="",
+            registration_no="STRE2027-000123", roll_no="", full_name="Riya Verma", date_of_birth=date(2010, 8, 15),
+            amount=200, payment_method="", payment_reference="", gateway_payment_id="", razorpay_payment_id="",
+            paid_at=None, payment_attempts=0, last_payment_status="",
             last_payment_error="", exam_mode="offline",
         )
         exam = SimpleNamespace(results_published=False)
@@ -138,7 +139,7 @@ class RouteRegistrationTests(unittest.TestCase):
         expected = {
             "/public/", "/register/", "/status/", "/pay/order/", "/pay/verify/", "/pay/failed/",
             "/pay/manual/", "/pay/cashfree-webhook/", "/pay/phonepe-webhook/", "/admit-card/", "/admit-card/download/",
-            "/registration/download/", "/question-paper/download/", "/files/{token}/{kind}/", "/verify/{roll_no}/", "/otp/send/",
+            "/registration/download/", "/receipt/download/", "/question-paper/download/", "/files/{token}/{kind}/", "/verify/{roll_no}/", "/otp/send/",
             "/otp/verify/", "/captcha/", "/notices/", "/notice-files/{notice_id}/", "/support/",
         }
         self.assertEqual(paths, expected)

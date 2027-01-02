@@ -15,7 +15,20 @@ import TurnstileWidget from "@/components/TurnstileWidget";
 import StreCaptcha, { type CaptchaValue } from "@/components/StreCaptcha";
 import DateInput from "@/components/DateInput";
 
-type RegistrationStatus = Pick<StrePublicReg, "access_token" | "status" | "status_label" | "registration_no" | "full_name" | "date_of_birth" | "amount" | "payment_reference" | "payment_attempts" | "last_payment_status" | "last_payment_error" | "exam_mode">;
+type RegistrationStatus = Pick<StrePublicReg, "access_token" | "status" | "status_label" | "registration_no" | "roll_no" | "full_name" | "date_of_birth" | "amount" | "payment_method" | "payment_reference" | "paid_at" | "payment_attempts" | "last_payment_status" | "last_payment_error" | "exam_mode">;
+
+const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  phonepe: "Online · PhonePe",
+  cashfree: "Online · Cashfree",
+  razorpay: "Online · Razorpay",
+  manual: "UPI / bank transfer",
+  upi: "UPI",
+  cash: "Cash",
+  bank: "Bank transfer",
+  cheque: "Cheque / DD",
+  other: "Other",
+  free: "No fee due",
+};
 
 export default function StreStatusPage() {
   const [regNo, setRegNo] = useState("");
@@ -31,6 +44,7 @@ export default function StreStatusPage() {
   const [loadingToken, setLoadingToken] = useState(false);
   const [downloadingAdmitCard, setDownloadingAdmitCard] = useState(false);
   const [downloadingRegistration, setDownloadingRegistration] = useState(false);
+  const [downloadingReceipt, setDownloadingReceipt] = useState(false);
   const [downloadingQuestionPaper, setDownloadingQuestionPaper] = useState(false);
 
   const loadPayment = useCallback(async () => {
@@ -144,6 +158,23 @@ export default function StreStatusPage() {
     }
   };
 
+  const downloadReceipt = async () => {
+    if (!reg || downloadingReceipt) return;
+    setDownloadingReceipt(true);
+    try {
+      await downloadPdf(
+        "/api/v1/stre/receipt/download/",
+        reg.access_token,
+        `STRE-Fee-Receipt-${reg.registration_no}.pdf`,
+        "Could not download the fee receipt. Please try again.",
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not download the fee receipt. Please try again.");
+    } finally {
+      setDownloadingReceipt(false);
+    }
+  };
+
   return (
     <StreShell support={false} notices={false} wide>
       <section className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-xl shadow-slate-200/70">
@@ -225,23 +256,52 @@ export default function StreStatusPage() {
                     </p>
                     <dl className="mt-4 grid gap-3 border-t border-emerald-200 pt-4 text-sm sm:grid-cols-2">
                       <div>
+                        <dt className="text-xs font-medium text-emerald-800">Receipt number</dt>
+                        <dd className="mt-1 font-mono font-semibold text-emerald-950">RCP-{reg.registration_no}</dd>
+                      </div>
+                      <div>
                         <dt className="text-xs font-medium text-emerald-800">Registration number</dt>
                         <dd className="mt-1 font-semibold text-emerald-950">{reg.registration_no}</dd>
                       </div>
+                      {reg.roll_no && (
+                        <div>
+                          <dt className="text-xs font-medium text-emerald-800">Roll number</dt>
+                          <dd className="mt-1 font-mono font-semibold text-emerald-950">{reg.roll_no}</dd>
+                        </div>
+                      )}
                       <div>
                         <dt className="text-xs font-medium text-emerald-800">Payment amount</dt>
                         <dd className="mt-1 font-semibold text-emerald-950">
                           {Number(reg.amount) > 0 ? `₹${Number(reg.amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "No fee due"}
                         </dd>
                       </div>
+                      <div>
+                        <dt className="text-xs font-medium text-emerald-800">Payment method</dt>
+                        <dd className="mt-1 font-semibold text-emerald-950">
+                          {Number(reg.amount) <= 0 ? "No fee due" : (PAYMENT_METHOD_LABELS[(reg.payment_method || "").toLowerCase()] || reg.payment_method || "Online")}
+                        </dd>
+                      </div>
+                      {reg.paid_at && (
+                        <div>
+                          <dt className="text-xs font-medium text-emerald-800">Paid on</dt>
+                          <dd className="mt-1 font-semibold text-emerald-950">
+                            {new Date(reg.paid_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST
+                          </dd>
+                        </div>
+                      )}
                       {reg.payment_reference && (
                         <div className="sm:col-span-2">
-                          <dt className="text-xs font-medium text-emerald-800">Payment reference</dt>
-                          <dd className="mt-1 break-all font-semibold text-emerald-950">{reg.payment_reference}</dd>
+                          <dt className="text-xs font-medium text-emerald-800">Payment reference / transaction ID</dt>
+                          <dd className="mt-1 break-all font-mono font-semibold text-emerald-950">{reg.payment_reference}</dd>
                         </div>
                       )}
                     </dl>
-                    <p className="mt-2 text-sm leading-6 text-emerald-800">
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <button type="button" onClick={() => void downloadReceipt()} disabled={downloadingReceipt} className="btn-primary !py-2.5 text-sm">
+                        {downloadingReceipt ? <><Spinner className="mr-2" />Downloading…</> : <><Icon name="download" size={16} className="mr-2" />Download payment slip / receipt (PDF)</>}
+                      </button>
+                    </div>
+                    <p className="mt-3 text-sm leading-6 text-emerald-800">
                       {reg.status === "admit_card_issued"
                         ? "Your admit card is ready to download below."
                         : "The exam cell will issue your admit card when it is ready. Check this page for updates."}

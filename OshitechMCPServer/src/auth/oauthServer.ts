@@ -201,61 +201,62 @@ function renderAuthorizePage(params: {
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: "Inter", "Segoe UI", system-ui, sans-serif;
-      background: #070b14;
-      color: #e2e8f0;
+      background: #f1f5f9;
+      color: #0f172a;
       min-height: 100vh;
       display: grid;
       place-items: center;
       padding: 18px;
       background-image:
-        radial-gradient(circle at 18% 15%, rgba(16, 185, 129, 0.16), transparent 40%),
-        radial-gradient(circle at 82% 85%, rgba(6, 182, 212, 0.14), transparent 40%);
+        radial-gradient(circle at 18% 15%, rgba(16, 185, 129, 0.14), transparent 40%),
+        radial-gradient(circle at 82% 85%, rgba(6, 182, 212, 0.12), transparent 40%);
     }
     .card {
       width: 100%;
       max-width: 440px;
-      background: rgba(17, 25, 43, 0.94);
-      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: #ffffff;
+      border: 1px solid rgba(15, 23, 42, 0.14);
       border-radius: 18px;
       padding: 24px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      box-shadow: 0 18px 46px rgba(15, 23, 42, 0.1);
     }
     .logo {
       width: 44px; height: 44px; border-radius: 12px;
-      background: linear-gradient(135deg, #10b981, #06b6d4);
+      background: linear-gradient(135deg, #059669, #0284c7);
       display: grid; place-items: center; font-weight: 800; color: #fff;
       margin-bottom: 12px;
     }
-    h1 { font-size: 19px; font-weight: 700; margin-bottom: 4px; }
-    .sub { font-size: 13px; color: #94a3b8; margin-bottom: 16px; }
+    h1 { font-size: 19px; font-weight: 700; margin-bottom: 4px; color: #0f172a; }
+    .sub { font-size: 13px; color: #334155; margin-bottom: 16px; }
     .client-pill {
       display: inline-block; padding: 4px 10px; border-radius: 999px;
-      background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.4);
-      color: #86efac; font-size: 12px; font-weight: 600; margin-bottom: 14px;
+      background: rgba(5, 150, 105, 0.1); border: 1px solid rgba(5, 150, 105, 0.35);
+      color: #065f46; font-size: 12px; font-weight: 600; margin-bottom: 14px;
     }
     .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
     .tab {
-      padding: 8px; border-radius: 10px; border: 1px solid rgba(148,163,184,.2);
-      background: rgba(30,41,59,.6); color: #cbd5e1; font-size: 12.5px; font-weight: 600;
+      padding: 8px; border-radius: 10px; border: 1px solid rgba(15,23,42,.15);
+      background: #f1f5f9; color: #334155; font-size: 12.5px; font-weight: 600;
       cursor: pointer; text-align: center;
     }
-    .tab.active { background: #10b981; border-color: #10b981; color: #fff; }
+    .tab.active { background: #059669; border-color: #059669; color: #fff; }
     .field { margin-bottom: 12px; }
-    label { display: block; font-size: 12px; font-weight: 600; color: #cbd5e1; margin-bottom: 5px; }
+    label { display: block; font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 5px; }
     input {
       width: 100%; padding: 10px 12px; border-radius: 10px;
-      border: 1px solid rgba(148,163,184,.25); background: rgba(15,23,42,.85);
-      color: #e2e8f0; font-size: 13.5px; outline: none;
+      border: 1px solid rgba(15,23,42,.2); background: #ffffff;
+      color: #0f172a; font-size: 13.5px; outline: none;
     }
-    input:focus { border-color: #10b981; }
+    input::placeholder { color: #64748b; }
+    input:focus { border-color: #059669; box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.16); }
     .captcha {
-      background: #fff; border-radius: 10px; padding: 6px; margin-bottom: 8px;
+      background: #fff; border: 1px solid rgba(15,23,42,.14); border-radius: 10px; padding: 6px; margin-bottom: 8px;
       display: flex; align-items: center; justify-content: center;
     }
     .captcha img { height: 54px; max-width: 220px; }
     .err {
-      background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.45);
-      color: #fca5a5; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; margin-bottom: 12px;
+      background: rgba(220, 38, 38, 0.1); border: 1px solid rgba(220, 38, 38, 0.4);
+      color: #991b1b; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; margin-bottom: 12px;
     }
     .btn {
       width: 100%; padding: 11px; border: none; border-radius: 10px;
@@ -271,7 +272,7 @@ function renderAuthorizePage(params: {
   <div class="card">
     <div class="logo">OM</div>
     <h1>Authorize Oshitech MCP</h1>
-    <p class="sub">Approve secure OAuth 2.1 access to your Oshitech ERP tools.</p>
+    <p class="sub">Approve secure access to your Oshitech workspace.</p>
     <div class="client-pill">App: ${escapeHtml(params.clientName)}</div>
     ${errBlock}
     <div class="tabs">
@@ -305,7 +306,7 @@ function renderAuthorizePage(params: {
         </div>
         ${
           config.turnstileSiteKey
-            ? `<div class="field"><div class="cf-turnstile" data-sitekey="${escapeHtml(config.turnstileSiteKey)}" data-theme="dark"></div></div><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`
+            ? `<div class="field"><div class="cf-turnstile" data-sitekey="${escapeHtml(config.turnstileSiteKey)}" data-theme="light"></div></div><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`
             : `<div class="err">TURNSTILE_SITE_KEY is not set in OshitechMCPServer/.env (required by Django login). Use the MCP API Key tab or configure TURNSTILE_SITE_KEY.</div>`
         }
       </div>
@@ -319,7 +320,7 @@ function renderAuthorizePage(params: {
 
       <button class="btn" type="submit">Approve &amp; Connect</button>
     </form>
-    <p class="note">Protected by PKCE S256 · Each user session is strictly isolated.</p>
+    <p class="note">Protected · Secure Sign-In</p>
   </div>
   <script>
     const tabErp = document.getElementById("tab-erp");

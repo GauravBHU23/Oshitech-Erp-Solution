@@ -27,7 +27,13 @@ from apps.core.roles import Role
 from apps.core.throttles import SharedNetworkThrottle, AtomicScopedRateThrottle
 
 from . import emails, payments, question_import, security
-from .pdf import create_admit_card_pdf, create_attendance_sheet_pdf, create_question_paper_pdf, create_registration_pdf
+from .pdf import (
+    create_admit_card_pdf,
+    create_attendance_sheet_pdf,
+    create_payment_receipt_pdf,
+    create_question_paper_pdf,
+    create_registration_pdf,
+)
 from .models import (
     StreEmailLog,
     StreExam,
@@ -329,10 +335,13 @@ class StatusView(APIView):
             "status_label": reg.get_status_display(),
             "access_token": reg.access_token,
             "registration_no": reg.registration_no,
+            "roll_no": reg.roll_no,
             "full_name": reg.full_name,
             "date_of_birth": reg.date_of_birth.isoformat() if reg.date_of_birth else None,
             "amount": reg.amount,
-            "payment_reference": reg.payment_reference,
+            "payment_method": reg.payment_method,
+            "payment_reference": reg.payment_reference or reg.gateway_payment_id or reg.razorpay_payment_id,
+            "paid_at": reg.paid_at.isoformat() if reg.paid_at else None,
             "payment_attempts": reg.payment_attempts,
             "last_payment_status": reg.last_payment_status,
             "last_payment_error": reg.last_payment_error,
@@ -701,6 +710,29 @@ class RegistrationDownloadView(APIView):
         response = HttpResponse(create_registration_pdf(reg, getattr(settings, "SITE_URL", "")), content_type="application/pdf")
         kind = "Registration" if reg.status in self.PAID_STATUSES else "Registration-Slip"
         response["Content-Disposition"] = f'attachment; filename="STRE-{kind}-{reg.registration_no}.pdf"'
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
+
+class ReceiptDownloadView(APIView):
+    """Dedicated STRE fee payment receipt PDF — available once payment is confirmed."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [StreThrottle]
+
+    PAID_STATUSES = (StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED)
+
+    def post(self, request):
+        token = str(request.data.get("token", ""))
+        reg = _by_token(token)
+        if reg.status == StreRegistration.Status.CANCELLED:
+            raise ValidationError({"detail": "This registration was cancelled."})
+        if reg.status not in self.PAID_STATUSES:
+            raise ValidationError({"detail": "Payment has not been confirmed yet. Receipt is available after payment."})
+        response = HttpResponse(create_payment_receipt_pdf(reg, getattr(settings, "SITE_URL", "")), content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="STRE-Fee-Receipt-{reg.registration_no}.pdf"'
         response["Cache-Control"] = "private, no-store"
         response["X-Content-Type-Options"] = "nosniff"
         return response
@@ -1396,6 +1428,17 @@ class StreRegistrationAdminViewSet(viewsets.ReadOnlyModelViewSet):
     MANUAL_METHODS = ("cash", "upi", "bank", "cheque", "offline", "other")
 
     ONLINE_METHODS = ("phonepe", "cashfree", "razorpay")
+
+    @action(detail=True, methods=["get"], url_path="receipt")
+    def receipt(self, request, pk=None):
+        reg = self.get_object()
+        if reg.status not in (StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED):
+            raise ValidationError({"detail": "Payment has not been confirmed yet. Receipt is available after payment."})
+        response = HttpResponse(create_payment_receipt_pdf(reg, getattr(settings, "SITE_URL", "")), content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="STRE-Fee-Receipt-{reg.registration_no}.pdf"'
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @action(detail=False, methods=["get"], url_path="payments")
     def payments(self, request):

@@ -66,7 +66,7 @@ from app.core.tasks import (
     run_scheduled_communication_loop,
     run_scheduled_report_loop,
 )
-from app.core.security.sessions import get_redis
+from app.core.security.sessions import get_redis, rotate_server_boot_id
 from app.db.base import async_session_maker, engine
 from app.exams.router import router as exams_router
 from app.schools.router import router as schools_router
@@ -116,6 +116,10 @@ if settings.sentry_dsn:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     validate_production_security(settings)
+    try:
+        await rotate_server_boot_id()
+    except Exception:
+        pass
     background_tasks = [
         asyncio.create_task(run_security_purge_loop()),
         asyncio.create_task(run_stre_payment_sync_loop()),
@@ -129,10 +133,16 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(run_scheduled_report_loop()),
         asyncio.create_task(run_subscription_expiry_reminder_loop()),
     ]
-    yield
-    for task in background_tasks:
-        task.cancel()
-    await engine.dispose()
+    try:
+        yield
+    finally:
+        for task in background_tasks:
+            task.cancel()
+        try:
+            await rotate_server_boot_id()
+        except Exception:
+            pass
+        await engine.dispose()
 
 
 app = FastAPI(

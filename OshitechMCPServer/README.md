@@ -6,8 +6,8 @@ It exposes MCP tools to AI clients (ChatGPT, Claude, MCP Inspector, etc.) and ro
 
 | Service | Backend URL | Port | Tools | Responsibility |
 | --- | --- | --- | --- | --- |
-| **Django API Service** (`src/services/djangoService.ts`) | `DJANGO_API_URL` | `8000` | 140 | Full 1:1 parity — Core ERP, Auth/Auto-Refresh & Admin OTP, Academics, Students/ID Cards/Parent Portal/Promotions, Fees & Reports, Attendance, Exams & Admit Cards, Timetable, Homework, Library, Transport, Inventory, Payroll, Communication, Support, Subscriptions, Analytics, Audit, Security & STRE |
-| **FastAPI Service** (`src/services/fastapiService.ts`) | `FASTAPI_API_URL` | `8001` | 140 | Full 1:1 parity — Core ERP, Auth/Auto-Refresh & Admin OTP, Academics, Students/ID Cards/Parent Portal/Promotions, Fees & Reports, Attendance, Exams & Admit Cards, Timetable, Homework, Library, Transport, Inventory, Payroll, Communication, Support, Subscriptions, Analytics, Audit, Security & STRE |
+| **Django API Service** (`src/services/djangoService.ts`) | `DJANGO_API_URL` | `8000` | 146 | Full 1:1 parity — Core ERP, Auth/Auto-Refresh & Admin OTP, Academics, Students/ID Cards/Parent Portal/Promotions, Fees & Reports, Attendance, Exams & Admit Cards, Timetable, Homework, Library, Transport, Inventory, Payroll, Communication, Support, Subscriptions, Analytics, Audit, Security & STRE |
+| **FastAPI Service** (`src/services/fastapiService.ts`) | `FASTAPI_API_URL` | `8001` | 146 | Full 1:1 parity — Core ERP, Auth/Auto-Refresh & Admin OTP, Academics, Students/ID Cards/Parent Portal/Promotions, Fees & Reports, Attendance, Exams & Admit Cards, Timetable, Homework, Library, Transport, Inventory, Payroll, Communication, Support, Subscriptions, Analytics, Audit, Security & STRE |
 
 ## Folder Structure
 
@@ -29,9 +29,9 @@ OshitechMCPServer/
     │   └── fastapiService.ts        # FastAPI Service (Port 8001)
     ├── tools/
     │   ├── registerBackendTools.ts  # Shared registrar defining 58 core + session tools once
-    │   ├── registerExtendedTools.ts # Shared registrar defining 82 extended ERP module tools once
-    │   ├── djangoTools.ts           # Registers 140 django_* tools -> Django (:8000)
-    │   └── fastapiTools.ts          # Registers 140 fastapi_* tools -> FastAPI (:8001)
+    │   ├── registerExtendedTools.ts # Shared registrar defining 88 extended ERP module tools once
+    │   ├── djangoTools.ts           # Registers 146 django_* tools -> Django (:8000)
+    │   └── fastapiTools.ts          # Registers 146 fastapi_* tools -> FastAPI (:8001)
     └── utils/
         └── format.ts                # MCP response/error formatting helpers
 ├── tests/
@@ -86,9 +86,9 @@ Pass ERP credentials on each MCP request via either:
 For local `stdio` clients, set `OSHITECH_ACCESS_TOKEN` in `.env`.
 Optionally set `MCP_API_KEY` in `.env` to require `x-mcp-api-key` on HTTP `/mcp` requests.
 
-## Tool Routing Summary (Exact 1:1 Parity — 280 Total Tools)
+## Tool Routing Summary (Exact 1:1 Parity — 292 Total Tools)
 
-Both prefixes (`django_*` on Port `8000` and `fastapi_*` on Port `8001`) expose the exact same **140 tools** via `src/services/erpBaseService.ts`, `src/tools/registerBackendTools.ts`, and `src/tools/registerExtendedTools.ts`:
+Both prefixes (`django_*` on Port `8000` and `fastapi_*` on Port `8001`) expose the exact same **146 tools** via `src/services/erpBaseService.ts`, `src/tools/registerBackendTools.ts`, and `src/tools/registerExtendedTools.ts`:
 - **Health, Auth & Auto-Refresh Session (15):** `health_check`, `get_login_csrf`, `get_login_captcha`, `login`, `verify_admin_login_otp`, `resend_admin_login_otp`, `refresh_token`, `logout`, `session_status`, `set_session_tokens`, `clear_session_tokens`, `get_current_user`, `get_login_activity`, `list_admin_logins`, `change_password`
 - **Accounts & Users (8):** `get_profile`, `update_profile`, `get_notification_preferences`, `update_notification_preferences`, `list_users`, `manage_user_status`, `list_registration_requests`, `review_registration_request`
 - **Academics (10):** `list_schools`, `list_classrooms`, `list_academic_years`, `create_academic_year`, `list_courses`, `create_course`, `list_subjects`, `create_subject`, `list_teaching_assignments`, `create_teaching_assignment`
@@ -98,4 +98,4 @@ Both prefixes (`django_*` on Port `8000` and `fastapi_*` on Port `8001`) expose 
 - **Exams & Admit Cards (11):** `list_exams`, `list_exam_schedules`, `create_exam_schedule`, `list_admit_cards`, `generate_admit_cards`, `verify_admit_card`, `revoke_admit_card`, `list_exam_results`, `publish_exam_results`, `unlock_exam_results`, `bulk_save_exam_results`
 - **Campus ERP (29):** Notices CRUD, Leave CRUD, Timetable, Homework, Library Books/Loans/Return, Transport Vehicles/Routes/Stops/Assignments, Inventory Items/Transactions, Salary Structures/Payroll Runs/Process/Payslips, Parent-Teacher Appointments
 - **Core, Comms, Teachers & Subscriptions (13):** `list_teachers`, `get_my_teacher_ratings`, `get_admin_teacher_ratings`, `get_communication_hub`, `publish_communication`, `list_notifications`, `mark_notifications_read`, `list_support_requests`, `create_support_request`, `get_public_overview`, `get_subscription_catalog`, `get_subscription_me`, `get_subscription_usage`
-- **Analytics, Audit, Security & STRE (23):** `get_admin_analytics_overview`, Scheduled Reports CRUD, Audit Logs + Export, Security Events/Alerts/Acknowledge, STRE Dashboard/Email Summary/Support Counts/Export, STRE Exams/Subjects/Registrations/Results/Publish/Support/Notices/Online Monitor
+- **Analytics, Audit, Security & STRE (29):** `get_admin_analytics_overview`, Scheduled Reports CRUD, Audit Logs + Export, Security Events/Alerts/Acknowledge, STRE Dashboard/Email Summary/Email Logs/Support Counts/Export, STRE Exams/Exam Slots/Subjects/Question Bank/Registrations/Exam Attendance (Online & Offline)/Fee Payments Ledger/Results/Publish/Support/Notices/Feedback/Online Monitor

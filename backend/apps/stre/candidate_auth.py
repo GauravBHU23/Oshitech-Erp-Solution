@@ -21,6 +21,7 @@ from rest_framework import exceptions as drf_exceptions
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import AccessToken
 
+from apps.accounts.sessions import get_server_boot_id
 from apps.core.audit import get_client_ip, record_security_event
 from apps.core.models import SecurityEvent
 from apps.core.throttles import AtomicScopedRateThrottle, SharedNetworkThrottle
@@ -50,6 +51,7 @@ def _issue_cookie(response, reg):
     token = StreCandidateToken()
     token[REG_ID_CLAIM] = str(reg.pk)
     token["auth_time"] = int(time.time())
+    token["boot_id"] = get_server_boot_id()
     response.set_cookie(
         settings.STRE_CANDIDATE_COOKIE, str(token),
         max_age=settings.STRE_CANDIDATE_SESSION_HOURS * 3600, path="/",
@@ -70,6 +72,8 @@ class StreCandidateJWTAuthentication(BaseAuthentication):
             validated = StreCandidateToken(raw)
         except TokenError as exc:
             raise exceptions.AuthenticationFailed("Your session has expired. Please sign in again.") from exc
+        if validated.get("boot_id") != get_server_boot_id():
+            raise exceptions.AuthenticationFailed("Your session has expired. Please sign in again.")
         reg_id = validated.get(REG_ID_CLAIM)
         if not reg_id:
             raise exceptions.AuthenticationFailed("Invalid session.")

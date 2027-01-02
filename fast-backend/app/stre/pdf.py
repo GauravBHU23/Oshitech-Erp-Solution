@@ -140,3 +140,20 @@ def create_registration_pdf(registration, exam, site_url: str, slot=None) -> byt
     return render_registration_slip(data, photo=reader(registration.photo), signature=reader(registration.signature),
                                     logo_path=LOGO_PATH if LOGO_PATH.is_file() else None,
         authority_signature_path=AUTHORITY_SIGNATURE_PATH if AUTHORITY_SIGNATURE_PATH.is_file() else None)
+
+
+def create_payment_receipt_pdf(registration, exam, site_url: str) -> bytes:
+    """Dedicated fee payment receipt PDF — layout shared with Django in receipt_layout.py."""
+    from app.stre.receipt_layout import payment_receipt_data, render_payment_receipt
+
+    data = payment_receipt_data(
+        registration,
+        exam,
+        site_url,
+        class_label=class_level_label(registration.class_level) or "",
+    )
+    return render_payment_receipt(
+        data,
+        logo_path=LOGO_PATH if LOGO_PATH.is_file() else None,
+        authority_signature_path=AUTHORITY_SIGNATURE_PATH if AUTHORITY_SIGNATURE_PATH.is_file() else None,
+    )

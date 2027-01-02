@@ -1,21 +1,43 @@
-import { timingSafeEqual, createHash } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 
 import { config } from "../config.ts";
 
 /**
- * Constant-time API key comparison using fixed-length SHA-256 digests so neither
+ * Constant-time string comparison using fixed-length SHA-256 digests so neither
  * length nor prefix matching leaks timing information.
  */
-export function isValidMcpApiKey(provided: string | undefined): boolean {
-  if (!config.mcpApiKey) return true;
-  if (!provided) return false;
+export function safeEqualStrings(expected: string, provided: string | undefined): boolean {
+  if (!expected || !provided) return false;
   const trimmed = provided.trim();
   if (!trimmed) return false;
-
-  const expectedHash = createHash("sha256").update(config.mcpApiKey, "utf8").digest();
+  const expectedHash = createHash("sha256").update(expected, "utf8").digest();
   const providedHash = createHash("sha256").update(trimmed, "utf8").digest();
   return timingSafeEqual(expectedHash, providedHash);
+}
+
+export function isValidMcpApiKey(provided: string | undefined): boolean {
+  if (!config.mcpApiKey) return true;
+  return safeEqualStrings(config.mcpApiKey, provided);
+}
+
+/**
+ * Tags every request with a short alphanumeric reference ID matching the ERP
+ * backend's X-Request-ID convention so incidents can be traced without leaking internals.
+ */
+export function attachRequestId(req: Request, res: Response, next: NextFunction): void {
+  const incoming = req.header("x-request-id")?.trim() ?? "";
+  const id =
+    incoming.length >= 8 && incoming.length <= 32 && /^[A-Za-z0-9]+$/.test(incoming)
+      ? incoming
+      : randomBytes(4).toString("hex").toUpperCase();
+  (req as Request & { requestId?: string }).requestId = id;
+  res.setHeader("X-Request-ID", id);
+  next();
+}
+
+export function getRequestId(req: Request): string {
+  return (req as Request & { requestId?: string }).requestId ?? randomBytes(4).toString("hex").toUpperCase();
 }
 
 /**
@@ -26,18 +48,24 @@ export function applySecurityHeaders(req: Request, res: Response, next: NextFunc
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-  if (req.header("x-forwarded-proto") === "https" || req.secure) {
-    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  if (isHttpsRequest(req)) {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
   }
   next();
+}
+
+export function isHttpsRequest(req: Request): boolean {
+  return req.secure || req.header("x-forwarded-proto") === "https";
 }
 
 export const DASHBOARD_CSP = [
   "default-src 'self'",
   "img-src 'self' data:",
   "style-src 'unsafe-inline'",
-  "script-src 'unsafe-inline'",
-  "connect-src 'self'",
+  "script-src 'unsafe-inline' https://challenges.cloudflare.com",
+  "frame-src https://challenges.cloudflare.com",
+  "connect-src 'self' https://challenges.cloudflare.com",
   "frame-ancestors 'none'",
   "base-uri 'none'",
   "form-action 'none'",
@@ -52,9 +80,55 @@ export const OAUTH_AUTHORIZE_CSP = [
   "connect-src 'self' https://challenges.cloudflare.com",
   "frame-ancestors 'none'",
   "base-uri 'none'",
-  // Required so the browser can POST /oauth/authorize and follow the 302 OAuth callback redirect
   "form-action 'self' https: http://localhost:* http://127.0.0.1:*",
 ].join("; ");
+
+export function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+export function verifySameOrigin(req: Request): boolean {
+  const expectedHost = (req.header("x-forwarded-host") || req.header("host") || "").split(",")[0]?.trim().toLowerCase();
+  if (!expectedHost) return false;
+
+  const origin = req.header("origin");
+  if (origin) {
+    try {
+      return new URL(origin).host.toLowerCase() === expectedHost;
+    } catch {
+      return false;
+    }
+  }
+
+  const referer = req.header("referer");
+  if (referer) {
+    try {
+      return new URL(referer).host.toLowerCase() === expectedHost;
+    } catch {
+      return false;
+    }
+  }
+
+  // Browser fetch calls always include Origin or Referer for same-origin POSTs.
+  // Allow only if Sec-Fetch-Site explicitly confirms same-origin.
+  const fetchSite = req.header("sec-fetch-site")?.toLowerCase();
+  if (fetchSite) return fetchSite === "same-origin";
+
+  return false;
+}
 
 interface RateBucket {
   count: number;
@@ -63,9 +137,8 @@ interface RateBucket {
 
 const LOOPBACK_IPS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
-function resolveClientIp(req: Request): string {
+export function resolveClientIp(req: Request): string {
   const remote = req.socket.remoteAddress ?? "unknown";
-  // Only trust proxy headers when the direct peer is loopback (Cloudflare Tunnel / local proxy).
   if (LOOPBACK_IPS.has(remote)) {
     const cfIp = req.header("cf-connecting-ip")?.trim();
     if (cfIp) return cfIp;
@@ -79,6 +152,8 @@ export function createRateLimiter(options: {
   name: string;
   maxRequests: number;
   windowMs: number;
+  keyFn?: (req: Request) => string;
+  message?: string;
 }) {
   const buckets = new Map<string, RateBucket>();
 
@@ -94,8 +169,8 @@ export function createRateLimiter(options: {
 
   return (req: Request, res: Response, next: NextFunction): void => {
     const now = Date.now();
-    const ip = resolveClientIp(req);
-    const key = `${options.name}:${ip}`;
+    const id = options.keyFn ? options.keyFn(req) : resolveClientIp(req);
+    const key = `${options.name}:${id}`;
     const existing = buckets.get(key);
 
     if (!existing || existing.resetAt <= now) {
@@ -115,7 +190,7 @@ export function createRateLimiter(options: {
       const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
       res.setHeader("Retry-After", String(retryAfterSec));
       res.status(429).json({
-        error: `Too many requests. Please retry after ${retryAfterSec}s.`,
+        detail: options.message ?? "Too many requests. Please wait a moment and try again.",
       });
       return;
     }

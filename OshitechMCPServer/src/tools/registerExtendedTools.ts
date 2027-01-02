@@ -97,6 +97,12 @@ export const EXTENDED_TOOL_SUFFIXES = [
   "list_stre_notices",
   "create_stre_notice",
   "get_stre_online_monitor",
+  "get_stre_exam_attendance",
+  "get_stre_exam_payments",
+  "list_stre_exam_slots",
+  "list_stre_questions",
+  "list_stre_email_logs",
+  "list_stre_feedback",
 ] as const;
 
 const AnyPayloadSchema = z.record(z.string(), z.unknown());
@@ -375,5 +381,74 @@ export function registerExtendedBackendTools(
   );
   server.tool(name("get_stre_online_monitor"), desc("STRE: view live online exam monitor (STRE Admin only)."), { page: z.number().int().positive().optional(), exam: z.string().uuid().optional() }, READ_ONLY, (args) =>
     run(() => service.getStreOnlineMonitor(args)),
+  );
+  server.tool(
+    name("get_stre_exam_attendance"),
+    desc("STRE: full online + offline candidate sheet with mode, payment, attendance, and counts (STRE Admin only)."),
+    {
+      exam: z.string().uuid().optional(),
+      mode: z.enum(["online", "offline"]).optional(),
+    },
+    READ_ONLY,
+    (args) => run(() => service.getStreExamAttendance(args)),
+  );
+  server.tool(
+    name("get_stre_exam_payments"),
+    desc("STRE: fee payments ledger with totals, method breakdown, and who recorded each payment (STRE Admin only)."),
+    {
+      exam: z.string().uuid().optional(),
+      method: z.string().optional(),
+      mode: z.enum(["online", "offline"]).optional(),
+      q: z.string().optional(),
+    },
+    READ_ONLY,
+    (args) => run(() => service.getStreExamPayments(args)),
+  );
+  server.tool(
+    name("list_stre_exam_slots"),
+    desc("STRE: list exam shifts/slots and seating schedules (STRE Admin only)."),
+    {
+      page: z.number().int().positive().optional(),
+      exam: z.string().uuid().optional(),
+    },
+    READ_ONLY,
+    (args) => run(() => service.listStreExamSlots(args)),
+  );
+  server.tool(
+    name("list_stre_questions"),
+    desc("STRE: list MCQ question bank items (STRE Admin only)."),
+    {
+      page: z.number().int().positive().optional(),
+      exam: z.string().uuid().optional(),
+      subject: z.string().optional(),
+      section: z.string().optional(),
+      is_active: z.boolean().optional(),
+    },
+    READ_ONLY,
+    (args) => run(() => service.listStreQuestions(args)),
+  );
+  server.tool(
+    name("list_stre_email_logs"),
+    desc("STRE: list individual email delivery logs and failures (STRE Admin only)."),
+    {
+      page: z.number().int().positive().optional(),
+      status: z.string().optional(),
+      kind: z.string().optional(),
+      batch: z.string().optional(),
+      search: z.string().optional(),
+    },
+    READ_ONLY,
+    (args) => run(() => service.listStreEmailLogs(args)),
+  );
+  server.tool(
+    name("list_stre_feedback"),
+    desc("STRE: list candidate exam feedback submissions and ratings (STRE Admin only)."),
+    {
+      page: z.number().int().positive().optional(),
+      rating: z.number().int().min(1).max(5).optional(),
+      search: z.string().optional(),
+    },
+    READ_ONLY,
+    (args) => run(() => service.listStreFeedback(args)),
   );
 }

@@ -1,6 +1,6 @@
 # AI Client Connection Guide — Oshitech MCP Server
 
-Oshitech MCP Server exposes **280 tools (140 Django + 140 FastAPI, exact 1:1 parity)** over both **Streamable HTTP (`:8100/mcp`)** and **stdio**.
+Oshitech MCP Server exposes **292 tools (146 Django + 146 FastAPI, exact 1:1 parity)** over both **Streamable HTTP (`:8100/mcp`)** and **stdio**.
 
 ## 1. Claude Desktop (stdio mode)
 Copy the snippet from `claude_desktop_config.json` into:

@@ -22,6 +22,7 @@ from app.core.errors import ApiError
 from app.core.security.captcha import CaptchaError, check_captcha_and_turnstile
 from app.core.security.jwt import ALGORITHM
 from app.core.security.rate_limit import shared_school_limit
+from app.core.security.sessions import get_server_boot_id
 from app.stre.models import StreExam, StreRegistration
 from app.stre.schemas import StreCandidateLoginIn, StreCandidateLoginOut, StreCandidateMeOut
 
@@ -32,7 +33,7 @@ REG_ID_CLAIM = "stre_reg_id"
 router = APIRouter(prefix="/candidate", tags=["stre-candidate"])
 
 
-def _issue_token(reg: StreRegistration, settings: Settings) -> str:
+async def _issue_token(reg: StreRegistration, settings: Settings) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "token_type": TOKEN_TYPE,
@@ -41,6 +42,7 @@ def _issue_token(reg: StreRegistration, settings: Settings) -> str:
         "jti": uuid.uuid4().hex,
         REG_ID_CLAIM: str(reg.id),
         "auth_time": int(time.time()),
+        "boot_id": await get_server_boot_id(),
     }
     return jose_jwt.encode(payload, settings.django_secret_key, algorithm=ALGORITHM)
 
@@ -68,6 +70,8 @@ async def get_current_candidate(
         raise ApiError(status.HTTP_401_UNAUTHORIZED, "Your session has expired. Please sign in again.")
     if payload.get("token_type") != TOKEN_TYPE:
         raise ApiError(status.HTTP_401_UNAUTHORIZED, "Invalid session.")
+    if payload.get("boot_id") != await get_server_boot_id():
+        raise ApiError(status.HTTP_401_UNAUTHORIZED, "Your session has expired. Please sign in again.")
     reg_id = payload.get(REG_ID_CLAIM)
     if not reg_id:
         raise ApiError(status.HTTP_401_UNAUTHORIZED, "Invalid session.")
@@ -118,7 +122,7 @@ async def candidate_login(
     if not reg.login_enabled:
         raise ApiError(status.HTTP_403_FORBIDDEN, {"detail": "The exam portal has not been opened by the admin yet. Please check back closer to your exam date, or contact the STRE exam cell if you believe this is a mistake.", "code": "portal_not_open"})
 
-    token = _issue_token(reg, settings)
+    token = await _issue_token(reg, settings)
     _set_candidate_cookie(response, token, settings)
     return StreCandidateLoginOut(detail="Logged in.", registration_no=reg.registration_no, full_name=f"{reg.first_name} {reg.last_name}".strip())
 

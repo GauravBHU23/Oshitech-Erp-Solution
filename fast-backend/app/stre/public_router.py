@@ -444,9 +444,11 @@ async def status_view(request: Request, body: dict, db: AsyncSession = Depends(g
 async def _status_data(db: AsyncSession, reg: StreRegistration, exam: StreExam) -> dict:
     return {
         "status": reg.status, "status_label": reg.status_label(), "access_token": reg.access_token,
-        "registration_no": reg.registration_no, "full_name": reg.full_name,
+        "registration_no": reg.registration_no, "roll_no": reg.roll_no, "full_name": reg.full_name,
         "date_of_birth": reg.date_of_birth.isoformat() if reg.date_of_birth else None,
-        "amount": reg.amount, "payment_reference": reg.payment_reference,
+        "amount": reg.amount, "payment_method": reg.payment_method,
+        "payment_reference": reg.payment_reference or reg.gateway_payment_id or reg.razorpay_payment_id,
+        "paid_at": reg.paid_at.isoformat() if reg.paid_at else None,
         "payment_attempts": reg.payment_attempts, "last_payment_status": reg.last_payment_status,
         "last_payment_error": reg.last_payment_error, "results_published": exam.results_published,
         "exam_mode": reg.exam_mode,
@@ -800,6 +802,27 @@ async def registration_download(body: dict, db: AsyncSession = Depends(get_db_se
         content=pdf_bytes, media_type="application/pdf",
         headers={
             "Content-Disposition": f'attachment; filename="STRE-{kind}-{reg.registration_no}.pdf"',
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post("/receipt/download/")
+async def receipt_download(body: dict, db: AsyncSession = Depends(get_db_session)):
+    from app.stre.pdf import create_payment_receipt_pdf
+
+    token = str(body.get("token", ""))
+    reg = await _by_token(db, token)
+    if reg.status == StreRegistration.Status.CANCELLED:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "This registration was cancelled.")
+    if reg.status not in (StreRegistration.Status.PAID, StreRegistration.Status.ADMIT_CARD_ISSUED):
+        raise ApiError(status.HTTP_400_BAD_REQUEST, "Payment has not been confirmed yet. Receipt is available after payment.")
+    exam, _slot = await _exam_and_slot(db, reg)
+    pdf_bytes = create_payment_receipt_pdf(reg, exam, get_settings().site_url)
+    return RawResponse(
+        content=pdf_bytes, media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="STRE-Fee-Receipt-{reg.registration_no}.pdf"',
             "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
         },
     )

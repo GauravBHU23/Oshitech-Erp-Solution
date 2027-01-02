@@ -12,6 +12,7 @@ import { extractAuthContext, runWithAuthContext } from "./auth/tokenContext.ts";
 import { config } from "./config.ts";
 import {
   applySecurityHeaders,
+  attachRequestId,
   createRateLimiter,
   DASHBOARD_CSP,
   isValidMcpApiKey,
@@ -20,6 +21,7 @@ import { createOshitechMcpServer, SERVICE_ROUTING_MAP } from "./server.ts";
 import { djangoService } from "./services/djangoService.ts";
 import { fastApiService } from "./services/fastapiService.ts";
 import { renderDashboardHtml } from "./ui/dashboard.ts";
+import { registerWebApiRoutes } from "./ui/webApiRoutes.ts";
 
 interface AuthedRequest extends Request {
   oauthErpAccessToken?: string;
@@ -87,10 +89,14 @@ function applyCors(req: Request, res: Response, next: NextFunction): void {
 async function startHttpServer(): Promise<void> {
   const app = express();
   app.disable("x-powered-by");
+  app.use(attachRequestId);
   app.use(applySecurityHeaders);
   app.use(express.json({ limit: "2mb" }));
   app.use(express.urlencoded({ extended: false, limit: "256kb" }));
   app.use(applyCors);
+
+  // Cookie + CSRF secured workspace APIs (Sign-in, OTP, Chat, Overview, Console)
+  registerWebApiRoutes(app);
 
   const mcpRateLimiter = createRateLimiter({
     name: "mcp",
@@ -117,38 +123,32 @@ async function startHttpServer(): Promise<void> {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Security-Policy", DASHBOARD_CSP);
-    res.status(200).send(renderDashboardHtml(config.port));
+    res.status(200).send(renderDashboardHtml());
   };
   app.get("/", publicRateLimiter, sendDashboard);
   app.get("/dashboard", publicRateLimiter, sendDashboard);
 
-  // Public /health returns minimal status only (no internal URLs, version, or session flags).
+  // Public /health returns strictly {"status":"ok"} (no internal URLs, backend names, or session info).
   // Callers presenting a valid X-MCP-API-Key receive full diagnostic details.
   app.get("/health", publicRateLimiter, async (req: Request, res: Response) => {
+    const authenticated = Boolean(config.mcpApiKey) && isValidMcpApiKey(req.header("x-mcp-api-key"));
+    if (!authenticated && config.mcpApiKey) {
+      res.status(200).json({ status: "ok" });
+      return;
+    }
+
     const [django, fastapi] = await Promise.all([
       djangoService.client.probeHealth(),
       fastApiService.client.probeHealth(),
     ]);
 
-    const authenticated = Boolean(config.mcpApiKey) && isValidMcpApiKey(req.header("x-mcp-api-key"));
-    if (authenticated || !config.mcpApiKey) {
-      res.status(200).json({
-        status: "ok",
-        service: "oshitech-mcp-server",
-        version: "1.0.0",
-        port: config.port,
-        session: sessionManager.getStatus(),
-        backends: { django, fastapi },
-      });
-      return;
-    }
-
     res.status(200).json({
       status: "ok",
-      backends: {
-        django: { reachable: django.reachable },
-        fastapi: { reachable: fastapi.reachable },
-      },
+      service: "oshitech-mcp-server",
+      version: "1.0.0",
+      port: config.port,
+      session: sessionManager.getStatus(),
+      backends: { django, fastapi },
     });
   });
 

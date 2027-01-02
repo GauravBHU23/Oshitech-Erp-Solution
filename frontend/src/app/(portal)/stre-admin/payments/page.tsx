@@ -85,7 +85,7 @@ export default function StreFeePaymentsPage() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[920px] text-left text-sm">
               <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                <tr>{["Paid on", "Candidate", "Registration / roll", "Mode", "Amount", "Method", "Receipt / reference", "Recorded by"].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr>
+                <tr>{["Paid on", "Candidate", "Registration / roll", "Mode", "Amount", "Method", "Receipt / reference", "Recorded by", "Receipt"].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {data.results.map((p) => (
@@ -98,6 +98,11 @@ export default function StreFeePaymentsPage() {
                     <td className="px-4 py-3"><span className={`status-pill ${p.method === "cash" ? "status-pill--green" : ["phonepe", "cashfree", "razorpay"].includes(p.method) ? "status-pill--indigo" : "status-pill--amber"}`}>{p.method_label}</span></td>
                     <td className="px-4 py-3 font-mono text-xs text-slate-700">{p.reference || "—"}</td>
                     <td className="px-4 py-3 text-xs text-slate-700">{p.recorded_by}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-xs">
+                      <a href={`/api/v1/stre/admin/registrations/${p.id}/receipt/`} className="btn-ghost !px-2.5 !py-1.5 text-xs">
+                        <Icon name="download" size={14} className="mr-1" />PDF
+                      </a>
+                    </td>
                   </tr>
                 ))}
               </tbody>

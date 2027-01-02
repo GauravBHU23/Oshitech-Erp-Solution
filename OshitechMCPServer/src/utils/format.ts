@@ -1,4 +1,5 @@
 import { BackendApiError } from "../services/httpClient.ts";
+import { redactSensitiveData } from "../security/redact.ts";
 
 export interface McpToolTextResult {
   [key: string]: unknown;
@@ -7,13 +8,14 @@ export interface McpToolTextResult {
 }
 
 export function formatSuccess(service: "django" | "fastapi", data: unknown): McpToolTextResult {
+  const redacted = redactSensitiveData(data, { strictUi: false });
   const payload =
-    typeof data === "string"
-      ? data
+    typeof redacted === "string"
+      ? redacted
       : JSON.stringify(
           {
             service,
-            data,
+            data: redacted,
           },
           null,
           2,
@@ -34,10 +36,10 @@ export function formatError(service: "django" | "fastapi", error: unknown): McpT
           text: JSON.stringify(
             {
               service,
-              error: error.message,
+              error: redactSensitiveData(error.message, { strictUi: true }),
               status: error.status,
               endpoint: error.endpoint,
-              details: error.details,
+              details: redactSensitiveData(error.details, { strictUi: true }),
             },
             null,
             2,
@@ -53,7 +55,7 @@ export function formatError(service: "django" | "fastapi", error: unknown): McpT
     content: [
       {
         type: "text",
-        text: JSON.stringify({ service, error: message }, null, 2),
+        text: JSON.stringify({ service, error: redactSensitiveData(message, { strictUi: true }) }, null, 2),
       },
     ],
   };

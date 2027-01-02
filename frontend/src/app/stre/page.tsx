@@ -11,6 +11,7 @@ import { PHONE_HINT, cleanPhone, fieldErrors, isValidPhone, nameError } from "@/
 import Icon from "@/components/Icon";
 import Spinner from "@/components/Spinner";
 import StrePayment from "@/components/StrePayment";
+import { downloadStrePdf } from "@/lib/streDownload";
 import StreShell from "@/components/StreShell";
 import EmailOtpField from "@/components/EmailOtpField";
 import StreOfflineForm from "@/components/StreOfflineForm";
@@ -362,6 +363,15 @@ export default function StreRegisterPage() {
             <p className="rounded-xl bg-indigo-50 p-3 text-xs leading-5 text-indigo-800">Once the exam cell enables candidate portal login for you, you can also sign in at the candidate portal using your <b>registration number</b> as username and your <b>date of birth (DDMMYYYY)</b> as password.</p>
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
               <Link href={`/stre/status#token=${encodeURIComponent(done.access_token)}`} className="btn-primary w-full !py-3 sm:w-auto">Open my status page</Link>
+              {(done.status === "paid" || done.status === "admit_card_issued") && (
+                <button
+                  type="button"
+                  className="btn-ghost w-full !py-3 sm:w-auto"
+                  onClick={() => void downloadStrePdf("/api/v1/stre/receipt/download/", done.access_token, `STRE-Fee-Receipt-${done.registration_no}.pdf`, "Could not download the payment receipt. Please try again.").catch((err) => toast.error(err instanceof Error ? err.message : "Could not download the payment receipt."))}
+                >
+                  <Icon name="download" size={16} className="mr-2" />Download fee receipt
+                </button>
+              )}
               {info?.exam && <button type="button" className="btn-ghost w-full !py-3 sm:w-auto" onClick={() => void printStreOfflineForm(info.exam, v, interests, done, { photo, signature })}><Icon name="printer" size={16} className="mr-2" />Download / Print PDF</button>}
             </div>
           </div>

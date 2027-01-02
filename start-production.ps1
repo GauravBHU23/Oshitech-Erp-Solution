@@ -171,7 +171,17 @@ if ($Stop) {
     $state = Get-Content -Raw -LiteralPath $stateFile | ConvertFrom-Json
     Stop-RecordedProcesses $state.processes
     Remove-Item -LiteralPath $stateFile -Force
-    Write-Info "Production application processes stopped. PostgreSQL, Redis, and Cloudflared were left running."
+    if (Test-Path $python) {
+        Push-Location $backend
+        try {
+            & $python "manage.py" "rotate_sessions" "--settings=config.settings.prod" | Out-Host
+        } catch {
+            Write-Warning "Could not rotate sessions during stop: $($_.Exception.Message)"
+        } finally {
+            Pop-Location
+        }
+    }
+    Write-Info "Production application processes stopped and portal sessions invalidated. PostgreSQL, Redis, and Cloudflared were left running."
     exit 0
 }
 
@@ -282,6 +292,7 @@ $logs = @{
 }
 
 try {
+    Invoke-Checked $python @("manage.py", "rotate_sessions", "--settings=config.settings.prod") $backend
     $backendProcess = Start-Process -FilePath $python `
         -ArgumentList @($waitressRunner) `
         -WorkingDirectory $backend `

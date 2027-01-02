@@ -1077,4 +1077,28 @@ export class ErpApiService {
   getStreOnlineMonitor(params: { page?: number; exam?: string } = {}) {
     return this.client.get("/api/v1/stre/admin/online-monitor/", params);
   }
+
+  getStreExamAttendance(params: { exam?: string; mode?: "online" | "offline" } = {}) {
+    return this.client.get("/api/v1/stre/admin/registrations/attendance/", params);
+  }
+
+  getStreExamPayments(params: { exam?: string; method?: string; mode?: "online" | "offline"; q?: string } = {}) {
+    return this.client.get("/api/v1/stre/admin/registrations/payments/", params);
+  }
+
+  listStreExamSlots(params: { page?: number; exam?: string } = {}) {
+    return this.client.get("/api/v1/stre/admin/exam-slots/", params);
+  }
+
+  listStreQuestions(params: { page?: number; exam?: string; subject?: string; section?: string; is_active?: boolean } = {}) {
+    return this.client.get("/api/v1/stre/admin/questions/", params);
+  }
+
+  listStreEmailLogs(params: { page?: number; status?: string; kind?: string; batch?: string; search?: string } = {}) {
+    return this.client.get("/api/v1/stre/admin/email-logs/", params);
+  }
+
+  listStreFeedback(params: { page?: number; rating?: number; search?: string } = {}) {
+    return this.client.get("/api/v1/stre/admin/feedback/", params);
+  }
 }

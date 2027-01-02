@@ -19,6 +19,7 @@ Original (unprefixed) key scheme, now wrapped by _django_cache_key():
 import io
 import pickle
 import time
+import uuid
 
 import redis.asyncio as redis
 
@@ -91,8 +92,19 @@ def _loads(raw: bytes | None, *, admin_otp: bool = False):
     return None
 
 
+_SERVER_BOOT_KEY = "auth:server-boot-id"
+
+
+def _server_boot_key() -> str:
+    return _django_cache_key(_SERVER_BOOT_KEY)
+
+
 def _session_key(user_id: str, session_id: str) -> str:
     return _django_cache_key(f"auth:session:{user_id}:{session_id}")
+
+
+def _session_boot_key(user_id: str, session_id: str) -> str:
+    return _django_cache_key(f"auth:session-boot:{user_id}:{session_id}")
 
 
 def _user_sessions_key(user_id: str) -> str:
@@ -111,11 +123,29 @@ def _session_list_timeout() -> int:
     return _settings.session_max_hours * 3600 + _idle_timeout()
 
 
+async def get_server_boot_id() -> str:
+    r = get_redis()
+    boot_id = _loads(await r.get(_server_boot_key()))
+    if not boot_id:
+        boot_id = uuid.uuid4().hex
+        await r.set(_server_boot_key(), _dumps(boot_id))
+    return str(boot_id)
+
+
+async def rotate_server_boot_id() -> str:
+    """Rotate the shared server boot ID so every existing portal session is invalidated."""
+    boot_id = uuid.uuid4().hex
+    await get_redis().set(_server_boot_key(), _dumps(boot_id))
+    return boot_id
+
+
 async def create_session(user_id: str, session_id: str) -> None:
     uid = str(user_id)
     r = get_redis()
-    await r.set(_session_key(uid, session_id), _dumps(time.time()), ex=_idle_timeout())
-    await r.set(_current_session_key(uid), _dumps(session_id), ex=_idle_timeout())
+    timeout = _idle_timeout()
+    await r.set(_session_key(uid, session_id), _dumps(time.time()), ex=timeout)
+    await r.set(_session_boot_key(uid, session_id), _dumps(await get_server_boot_id()), ex=timeout)
+    await r.set(_current_session_key(uid), _dumps(session_id), ex=timeout)
     key = _user_sessions_key(uid)
     session_ids: list[str] = _loads(await r.get(key)) or []
     if session_id not in session_ids:
@@ -124,18 +154,24 @@ async def create_session(user_id: str, session_id: str) -> None:
 
 
 async def touch_session(user_id: str | None, session_id: str | None) -> bool:
-    """False for revoked/idle-expired sessions; renews active ones (sliding window)."""
+    """False for revoked, idle-expired, or pre-restart sessions; renews active ones."""
     if not user_id or not session_id:
         return False
     uid = str(user_id)
     r = get_redis()
     key = _session_key(uid, session_id)
+    boot_key = _session_boot_key(uid, session_id)
     if _loads(await r.get(_current_session_key(uid))) != session_id:
         return False
     if await r.get(key) is None:
         return False
-    await r.set(key, _dumps(time.time()), ex=_idle_timeout())
-    await r.set(_current_session_key(uid), _dumps(session_id), ex=_idle_timeout())
+    current_boot = await get_server_boot_id()
+    if _loads(await r.get(boot_key)) != current_boot:
+        return False
+    timeout = _idle_timeout()
+    await r.set(key, _dumps(time.time()), ex=timeout)
+    await r.set(boot_key, _dumps(current_boot), ex=timeout)
+    await r.set(_current_session_key(uid), _dumps(session_id), ex=timeout)
     return True
 
 
@@ -147,7 +183,9 @@ async def session_is_active(user_id: str | None, session_id: str | None) -> bool
     r = get_redis()
     uid = str(user_id)
     current_sid = _loads(await r.get(_current_session_key(uid)))
-    return current_sid == session_id and await r.get(_session_key(uid, session_id)) is not None
+    if current_sid != session_id or await r.get(_session_key(uid, session_id)) is None:
+        return False
+    return _loads(await r.get(_session_boot_key(uid, session_id))) == await get_server_boot_id()
 
 
 async def revoke_session(user_id: str | None, session_id: str | None) -> None:
@@ -156,6 +194,7 @@ async def revoke_session(user_id: str | None, session_id: str | None) -> None:
     uid = str(user_id)
     r = get_redis()
     await r.delete(_session_key(uid, session_id))
+    await r.delete(_session_boot_key(uid, session_id))
     current_key = _current_session_key(uid)
     if _loads(await r.get(current_key)) == session_id:
         await r.delete(current_key)
@@ -177,4 +216,5 @@ async def revoke_user_sessions(user_id: str) -> None:
     session_ids: list[str] = _loads(await r.get(key)) or []
     for session_id in session_ids:
         await r.delete(_session_key(uid, session_id))
+        await r.delete(_session_boot_key(uid, session_id))
     await r.delete(key)

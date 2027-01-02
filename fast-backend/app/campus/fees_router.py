@@ -575,6 +575,57 @@ async def retrieve_fee_payment(
     return await _payment_out(db, payment)
 
 
+@payment_router.get("/{payment_id}/receipt-pdf/")
+async def fee_payment_receipt_pdf(
+    payment_id: uuid.UUID,
+    current: AuthenticatedUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    from fastapi.responses import Response as RawResponse
+    from app.campus.fee_receipt_layout import render_fee_receipt_pdf
+
+    check_roles(current, FEE_READERS)
+    payment = await _get_payment_or_404(db, current, payment_id)
+    payment_data = await _payment_out(db, payment)
+    invoice = (await db.execute(select(FeeInvoice).where(FeeInvoice.id == payment.invoice_id))).scalar_one_or_none()
+    invoice_data = await _invoice_out(db, invoice) if invoice else {}
+    school = payment_data["school_details"]
+    pdf_bytes = render_fee_receipt_pdf({
+        "receipt_no": payment_data["receipt_no"],
+        "paid_on": payment_data["paid_on"].isoformat() if payment_data["paid_on"] else "-",
+        "invoice_no": payment_data["invoice_no"],
+        "invoice_title": payment_data["invoice_title"],
+        "invoice_amount": invoice_data.get("amount", 0),
+        "invoice_discount": invoice_data.get("discount", 0),
+        "invoice_fine": invoice_data.get("fine", 0),
+        "invoice_balance": invoice_data.get("balance", 0),
+        "mode": payment_data["mode"],
+        "reference": payment_data["reference"],
+        "amount": payment_data["amount"],
+        "adjustment_total": payment_data["adjustment_total"],
+        "adjustments": payment_data["adjustments"],
+        "student_name": payment_data["student_name"],
+        "admission_no": payment_data["admission_no"],
+        "class_level": invoice_data.get("class_level", ""),
+        "received_by_name": payment_data["received_by_name"],
+        "school_name": school["name"],
+        "school_address": school["address"],
+        "school_city": school["city"],
+        "school_state": school["state"],
+        "school_pincode": school["pincode"],
+        "school_phone": school["phone"],
+    })
+    return RawResponse(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="Fee-Receipt-{payment.receipt_no}.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @payment_router.post("/", response_model=FeePaymentOut, status_code=status.HTTP_201_CREATED)
 async def create_fee_payment(
     request: Request,
