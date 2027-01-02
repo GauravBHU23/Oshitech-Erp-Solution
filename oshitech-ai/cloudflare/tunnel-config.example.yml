@@ -1,0 +1,19 @@
+# ============================================================
+# Cloudflare Tunnel (cloudflared) Example Config
+# Copy to ~/.cloudflared/config.yml and replace placeholders.
+# ============================================================
+
+tunnel: YOUR_TUNNEL_UUID
+credentials-file: C:\Users\YOUR_USER\.cloudflared\YOUR_TUNNEL_UUID.json
+
+ingress:
+  # Public HTTPS endpoint for Oshitech AI Service (protected by X-AI-API-Key)
+  - hostname: ai.oshitech.in
+    service: http://127.0.0.1:8200
+
+  # Optional: Only expose raw Ollama if another server calls it directly.
+  # Protect it with Cloudflare Zero Trust Access or keep it local-only (recommended).
+  # - hostname: ollama.oshitech.in
+  #   service: http://127.0.0.1:11434
+
+  - service: http_status:404

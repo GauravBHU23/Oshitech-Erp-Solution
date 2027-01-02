@@ -1,0 +1,98 @@
+[
+  {
+    "id": "erp-login",
+    "scope": "erp",
+    "category": "login",
+    "title": "Portal Login & Password Reset",
+    "tags": ["login", "signin", "password", "forgot", "otp", "portal", "captcha", "mfa", "लॉगिन", "पासवर्ड"],
+    "content": "Choose the portal that matches your role on /login: Super Admin, School Admin, Accountant, Teacher, Student, Parent, Exam Controller, or STRE Exam Admin. Sign in using the email provided by your school. Complete the captcha/Turnstile check. Admins may be asked for a TOTP authenticator code or a 2-step email OTP. To reset a password, use Forgot Password (/forgot-password) for an email OTP reset. Pending student or teacher registrations must be approved by the School Admin before sign-in works. Never share passwords, OTPs, or payment details in chat."
+  },
+  {
+    "id": "erp-registration",
+    "scope": "erp",
+    "category": "admission",
+    "title": "Student & Teacher Self-Registration",
+    "tags": ["register", "registration", "admission", "school", "code", "pending", "approval", "student", "teacher", "पंजीकरण"],
+    "content": "Students and teachers can apply via /register/student or /register/teacher. Search and select your school using the exact school code provided by the school office, verify your email via OTP, upload your photo (and qualification certificate PDF for teachers), and submit. After submission, the School Admin reviews and approves the application, assigns a classroom or teaching subjects, and activates the profile."
+  },
+  {
+    "id": "erp-attendance",
+    "scope": "erp",
+    "category": "attendance",
+    "title": "Daily & Monthly Attendance",
+    "tags": ["attendance", "present", "absent", "late", "leave", "monthly", "csv", "उपस्थिति", "हाजिरी"],
+    "content": "Teachers and School Admins mark daily attendance class-wise under /attendance (Present, Absent, Late, Leave with optional remarks). The attendance page supports offline queuing and automatic sync on reconnect, plus monthly summaries and CSV exports. Students and parents can view attendance percentage and daily history inside their portals."
+  },
+  {
+    "id": "erp-fees",
+    "scope": "erp",
+    "category": "fees",
+    "title": "School Fees, Invoices, Payments & Receipts",
+    "tags": ["fee", "fees", "invoice", "payment", "paid", "receipt", "refund", "due", "overdue", "upi", "cashfree", "phonepe", "फीस"],
+    "content": "School Admins and Accountants manage class-wise fee structures, generate bulk invoices, record cash/UPI/card/bank/cheque payments, issue adjustments/refunds, and export collection or pending-fees CSV reports under /fees. Parents and students can view invoices, pay online when enabled, and download printable receipts with amount in words. If a payment looks wrong, share the invoice number and payment date—never share card numbers or banking passwords."
+  },
+  {
+    "id": "erp-exams",
+    "scope": "erp",
+    "category": "exams",
+    "title": "School Exams, Admit Cards, Marks & Report Cards",
+    "tags": ["exam", "schedule", "admit", "card", "marks", "result", "report", "grade", "rank", "qr", "verify", "परीक्षा", "रिजल्ट"],
+    "content": "School Admins and Exam Controllers create exams, configure subject schedules, generate QR-verified admit cards (/admit-cards), enter bulk marks atomically (/marks-entry), and publish/lock results. Once published, students and parents can view results and print A4 report cards with percentage, grade (A1-E), pass/fail status, and class rank. Anyone can verify an admit card QR at /verify/<code> and an ID card QR at /verify-id/<code>."
+  },
+  {
+    "id": "erp-id-cards",
+    "scope": "erp",
+    "category": "id_cards",
+    "title": "Student & Staff ID Cards",
+    "tags": ["id", "idcard", "card", "qr", "reissue", "revoke", "verify", "आईडी"],
+    "content": "ID cards are automatically issued on student admission and teacher joining. They display front and back details with a unique QR verification code checked at /verify-id/<code>. Admins can issue missing cards, reissue cards (invalidating the old QR), or revoke cards from /id-cards."
+  },
+  {
+    "id": "erp-campus-ops",
+    "scope": "erp",
+    "category": "campus",
+    "title": "Timetable, Homework, Leave, Notices, Library & Promotion",
+    "tags": ["timetable", "homework", "leave", "notice", "circular", "holiday", "library", "book", "promote", "promotion", "import", "excel", "csv", "noticeboard"],
+    "content": "Oshitech ERP includes period-wise timetables (preventing teacher double-booking), teacher homework assignments, leave request & approval workflows, targeted notices with optional PDF attachments, library book issuing/returns, bulk Excel/CSV student imports (/students-import) with 24-hour credential downloads, and end-of-session student promotion with undo support (/promotion)."
+  },
+  {
+    "id": "erp-parent-portal",
+    "scope": "erp",
+    "category": "parent",
+    "title": "Parent Portal & Communication Hub",
+    "tags": ["parent", "child", "children", "family", "appointment", "ptm", "communication", "message", "अभिभावक"],
+    "content": "Parents linked to one or more active students can view each child's attendance, 14-day history, fee balance, online payment option, receipts, timetable, homework, leaves, exam schedule, admit cards, published results, and notices at /parent-dashboard. Parents can also read announcements in /communication and book Parent-Teacher meetings at /appointments."
+  },
+  {
+    "id": "stre-overview",
+    "scope": "stre",
+    "category": "stre",
+    "title": "STRE — Student Talent Recognition Exam Overview & Registration",
+    "tags": ["stre", "talent", "scholarship", "exam", "register", "registration", "fee", "photo", "signature", "aadhaar", "online", "offline", "slot"],
+    "content": "STRE (Student Talent Recognition Exam) is a separate public exam portal at /stre that does not touch school ERP data. Candidates register with email OTP, personal details, class/qualification (Class 3 to PG), exam slot, exam mode (online/offline), interests & aim of life, ID proof (School ID, Aadhaar encrypted, or Govt ID), photo, and signature. Registration is confirmed only after payment (PhonePe/Cashfree/Razorpay/manual UTR verification). Check status anytime at /stre/status using registration number and DOB."
+  },
+  {
+    "id": "stre-exam-admit",
+    "scope": "stre",
+    "category": "stre",
+    "title": "STRE Admit Card, Online Exam & Proctoring",
+    "tags": ["stre", "admit", "card", "online", "exam", "camera", "webcam", "mic", "face", "proctor", "warning", "timer", "disconnected", "login", "candidate"],
+    "content": "After payment confirmation, a roll number and admit card PDF are issued automatically and emailed. Online candidates sign in at /stre/candidate/login (registration number + DOB DDMMYYYY) when the exam window is open. Before starting, candidates pass a 4-step check (details, pattern, instructions, camera/mic/network check). During the exam, fullscreen lock and webcam face monitoring run; sustained no-face, multiple faces, tab switch, or fullscreen exit events record warnings. Answers auto-save with retry."
+  },
+  {
+    "id": "stre-results-cert",
+    "scope": "stre",
+    "category": "stre",
+    "title": "STRE Results, Objections & Certificates",
+    "tags": ["stre", "result", "rank", "percentile", "answer", "key", "objection", "certificate", "merit", "participation", "verify", "qr"],
+    "content": "When results are published, candidates view scores, rank, percentile, and accuracy at /stre/result using roll number and DOB. The answer key shows section-wise breakdowns and allows one-time question objections (up to 10 questions). Printable Certificates of Excellence (1st/2nd/3rd toppers) and Participation include a QR code verifiable at /stre/verify-certificate."
+  },
+  {
+    "id": "public-plans-support",
+    "scope": "public",
+    "category": "plans",
+    "title": "Oshitech Plans, Demo & Contact Support",
+    "tags": ["plan", "plans", "pricing", "price", "basic", "standard", "premium", "demo", "contact", "support", "ticket", "custom", "erp"],
+    "content": "Oshitech ERP offers Basic (Rs 399 / 1 month: core, people, academics, attendance, notices, timetable, homework), Standard (Rs 999 / 3 months: adds exams, fees, library, ID cards, imports, promotion), and Premium (Rs 2999 / 1 year: adds analytics). Schools can request a product demo at /demo, custom ERP projects at /custom-erp, or raise support enquiries at /contact and /support."
+  }
+]
